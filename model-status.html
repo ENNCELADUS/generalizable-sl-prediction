@@ -31,7 +31,6 @@ p { margin: 0; }
 .cap strong, figcaption strong { color: var(--fg); }
 a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ci { white-space: nowrap; color: var(--muted); }
 
 /* key figures: the three numbers that give the status */
 .keys { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -80,7 +79,6 @@ tr.ours td { background: var(--ours); }
 tbody tr:hover td { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
 tbody tr.ours:hover td { background: color-mix(in srgb, var(--accent) 14%, var(--ours)); }
 td b { color: var(--accent); }
-ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 </style>
 </head>
 <body>
@@ -100,14 +98,14 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <section>
 <h2>Model design</h2>
 <figure>
-<a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The earlier default model. Three frozen gene sources give a gene vector. The basal input has two parts: the bulk or pseudo-bulk RNA of the line gives a basal mean token, and the basal cells go through the frozen Tx1-3B model and a linear layer, which gives one basal cell token for each cell. Each gene weights the cells by attention; the mean token plus the weighted cell tokens is the basal state the gene reads. The gene vector times the basal state is the gene-in-line embedding, and its sum is GeneEffect in stage one. In stage two a linear pair head scores a pair from the sum and the product of the two embeddings and the screen type."></a>
-<figcaption><strong>Figure 1.</strong> The earlier default model, the third row of Table 1: the contextual gene-embedding model (code: the gene-knowledge, cell-set model) with Tx1-3B basal cell tokens and a linear pair head (<a href="docs/04-sl-ranking-protocol.md">SL protocol §5–§6</a>). The default since 2026-12-06 (the first row; SL protocol §18.2) has the same gene vector, stage one and stage two, with three changes: the frozen Stack-Large embedding of each cell in place of Tx1-3B; no basal mean token, and each gene reads the line's mean cell embedding (pseudo-cells for a line with bulk RNA only) through a conditional adapter; and the pair head in two parts, a pair part read without cells plus a line part with its own weights. <strong>a</strong>, the basal input has two parts: the bulk or pseudo-bulk RNA of the line, which gives the basal mean token, and the frozen Tx1-3B embedding of each cell, which gives one basal cell token for each cell. Each gene merges them into its own basal state, the mean token plus the cell tokens with the gene's attention weights; the gene vector times this state is the gene-in-line embedding, and stage one trains its sum on GeneEffect. <strong>b</strong>, the SL score is a linear function of the sum and the product of the two embeddings and the screen type, with no hidden layer and no line term. <strong>c</strong>, stage two trains in two phases, and the validation normalized AUPRC chooses the epoch and the phase. <strong>d</strong>, the held-out lines and the four ranking metrics.</figcaption>
+<a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The default contextual gene-embedding model: frozen gene sources and Stack-Large mean cell embeddings fused by a conditional adapter in stage one, and a two-part linear pair head in stage two."></a>
+<figcaption><strong>Figure 1.</strong> Default contextual gene-embedding model (<a href="docs/04-sl-ranking-protocol.md">SL protocol §18.2</a>). <strong>a</strong>, Frozen gene sources and Stack-Large mean cell embeddings (32 offset-aligned pseudo-cells for bulk-only lines, no basal mean token) fuse via a conditional adapter into V(g,c), pretrained on GeneEffect. <strong>b</strong>, A two-part linear pair head sums a no-cell reference prior (h = 0) and a line-deviation term. <strong>c</strong>, Two-phase stage-two training selected by validation normalized AUPRC. <strong>d</strong>, Held-out splits and metrics.</figcaption>
 </figure>
 </section>
 
 <section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark on the two test sets; higher is better, best in bold. All test lines: the 16 test lines. Without measured GeneEffect: the 5 test lines that DepMap has no GeneEffect for (SK-MEL-5, MeWo, HEK-293, MP41, 293T); they are a part of the first set. Each metric is the mean over the lines of the set. NDCG @ top 10%: the recall with each top place weighted by 1 / log2(place + 1), divided by the value of a perfect ranking. Normalized AUPRC: (AUPRC − positive rate) / (1 − positive rate), 0 for a random ranking and 1 for a perfect one. SLIdR: the line joins the lines of its lineage in the test (the published form reads only the lineage and gives 0.115 and 0.095 in recall). Ours: the mean of three seeds (0, 1, 2) of the default model (SL protocol §18.2), of the default with the Cellosaurus text (SL protocol §18.2) and of the best model that reads Tx1-3B alone (SL protocol §16–§17); the validation normalized AUPRC chooses the epoch and the phase (SL protocol §3). The baselines keep the selection rule of their papers.</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 16 test lines and the 5 test lines without measured DepMap GeneEffect (SK-MEL-5, MeWo, HEK-293, MP41, 293T); line means, higher is better, best in bold. Ours: mean of 3 seeds selected by validation normalized AUPRC; baselines: 1 run under each paper's selection rule. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table class="wide">
 <colgroup><col style="width:15.8%"><col style="width:15%"><col style="width:10%"><col span="3" style="width:8.2%"><col style="width:10%"><col span="3" style="width:8.2%"></colgroup>
@@ -115,9 +113,12 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large alone, pair head in two parts (default)</td><td class="what">Gene knowledge; mean Stack-Large cell embedding (wider map), no basal mean token; conditional adapter fusion; a pair part read without cells and a line part with its own weights; 80 training lines</td><td class="n"><b>0.325</b></td><td class="n">0.795</td><td class="n"><b>0.535</b></td><td class="n"><b>0.490</b></td><td class="n"><b>0.299</b></td><td class="n">0.779</td><td class="n">0.458</td><td class="n"><b>0.438</b></td></tr>
-<tr class="ours"><td class="name">Stack-Large alone + Cellosaurus text</td><td class="what">The default's inputs; the text of the line changes each gene vector (conditional adapter, trained after the backbone)</td><td class="n">0.315</td><td class="n">0.795</td><td class="n">0.530</td><td class="n">0.483</td><td class="n">0.286</td><td class="n">0.774</td><td class="n">0.463</td><td class="n">0.434</td></tr>
-<tr class="ours"><td class="name">Tx1-3B alone, pair head in two parts (the best Tx1-3B model)</td><td class="what">The default with the mean Tx1-3B cell embedding in place of Stack-Large</td><td class="n"><b>0.325</b></td><td class="n"><b>0.797</b></td><td class="n">0.525</td><td class="n">0.487</td><td class="n">0.297</td><td class="n"><b>0.788</b></td><td class="n"><b>0.465</b></td><td class="n">0.437</td></tr>
+<tr class="ours"><td class="name">Stack-Large, two-part head (default)</td><td class="what">Gene knowledge; Stack-Large mean cells; adapter; two-part head</td><td class="n"><b>0.325</b></td><td class="n">0.795</td><td class="n"><b>0.535</b></td><td class="n"><b>0.490</b></td><td class="n">0.299</td><td class="n">0.779</td><td class="n">0.458</td><td class="n">0.438</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens, linear head</td><td class="what">Gene knowledge; basal mean token; Tx1-3B cell tokens; linear head</td><td class="n">0.317</td><td class="n"><b>0.802</b></td><td class="n">0.529</td><td class="n">0.482</td><td class="n"><b>0.307</b></td><td class="n"><b>0.803</b></td><td class="n"><b>0.479</b></td><td class="n"><b>0.453</b></td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
+<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n">0.156</td><td class="n">0.716</td><td class="n">0.361</td><td class="n">0.311</td><td class="n">0.125</td><td class="n">0.705</td><td class="n">0.279</td><td class="n">0.243</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Published baselines</span></th></tr>
@@ -130,7 +131,7 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <tr><td class="name">ESM4SL</td><td class="what">Protein sequences (ESM-2)</td><td class="n">0.072</td><td class="n">0.663</td><td class="n">0.276</td><td class="n">0.211</td><td class="n">0.069</td><td class="n">0.656</td><td class="n">0.246</td><td class="n">0.186</td></tr>
 <tr><td class="name">MiT4SL</td><td class="what">Knowledge graph; line-specific graph</td><td class="n">0.021</td><td class="n">0.558</td><td class="n">0.158</td><td class="n">0.129</td><td class="n">0.031</td><td class="n">0.556</td><td class="n">0.161</td><td class="n">0.134</td></tr>
 <tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n">0.012</td><td class="n">0.509</td><td class="n">0.134</td><td class="n">0.131</td><td class="n">0.016</td><td class="n">0.508</td><td class="n">0.113</td><td class="n">0.115</td></tr>
-<tr><td class="name">SLIdR, line in its lineage's test</td><td class="what">GeneEffect and mutations of the lineage; the line's predicted GeneEffect where it has no measured one</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.111</td><td class="n">0.088</td><td class="n">0.001</td><td class="n">0.498</td><td class="n">0.088</td><td class="n">0.063</td></tr>
+<tr><td class="name">SLIdR (lineage test)</td><td class="what">Lineage GeneEffect and mutations; predicted if unmeasured</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.111</td><td class="n">0.088</td><td class="n">0.001</td><td class="n">0.498</td><td class="n">0.088</td><td class="n">0.063</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Control</span></th></tr>
@@ -138,12 +139,45 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 </tbody>
 </table>
 </div>
-<ul>
-<li><strong>Above every published baseline on all test lines:</strong> normalized AUPRC 0.325 against 0.240 for Kebabci (+0.085) and 0.238 for PromptCASL (+0.087); recall 0.535 against 0.447 for PromptCASL (+0.088) and 0.430 for MuSL (+0.105). Each difference is of the means: three seeds of the model, one run of the baseline, no interval.</li>
-<li><strong>The same order in the test lines without measured GeneEffect:</strong> recall 0.458 against 0.406 for PromptCASL (+0.052; five lines). No row reads a test line's measured GeneEffect, so each model reads the two sets in the same way.</li>
-<li><strong>The three rows of our model are equal, and the text adds nothing:</strong> in the mean of the four metrics on the 16 test lines the rows are 0.536 (default: Stack-Large alone with the pair head in two parts), 0.531 (with the Cellosaurus text) and 0.533 (Tx1-3B alone with the same head). Paired by line over the three seeds: the text minus the default −0.006 <span class="ci">[−0.014, +0.001]</span>; Tx1-3B alone minus the default −0.003 <span class="ci">[−0.010, +0.003]</span>. No interval excludes 0; the default is the user's choice (<a href="docs/04-sl-ranking-protocol.md">SL protocol §18.2</a>).</li>
-<li><strong>Another transcriptome encoder gives the same score:</strong> with STATE SE-600M, Stack-Large or EMBER in place of Tx1-3B in the row “Tx1-3B alone” (three seeds each), the mean of the four metrics on the 16 test lines is 0.525, 0.531 and 0.529, against 0.529 for Tx1-3B alone with the linear head. The arm minus that model, paired by line: −0.004 <span class="ci">[−0.010, +0.003]</span>, +0.002 <span class="ci">[−0.005, +0.010]</span> and +0.000 <span class="ci">[−0.006, +0.006]</span>. EMBER’s vector of each gene in the line, as one more input of Tx1-3B alone: 0.527, −0.002 <span class="ci">[−0.006, +0.002]</span>. No arm scores its own line above the mean score on four other lines’ inputs, so the frozen encoder is not what limits the use of the line. The same holds on the two other pair heads (the centred head and the head in two parts; three seeds each): no encoder is above Tx1-3B alone on the same head on validation, and none uses its own line. On the head in two parts, against the best Tx1-3B model (0.533): SE-600M 0.528, Stack-Large 0.536 (+0.003 <span class="ci">[−0.003, +0.010]</span>), EMBER 0.530.</li>
-</ul>
+</section>
+
+<section>
+<h2>Where the result holds: seen and new pairs in unseen lines</h2>
+<p class="cap" id="t2"><strong>Table 2.</strong> Normalized AUPRC and recall @ top 10% by pair set on the 16 unseen test lines; line means, higher is better, best in bold. A pair is seen if the same study labelled it in a training line, else new. Ours: mean of 3 seeds; others: 1 run.</p>
+<div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
+<table>
+<colgroup><col style="width:31%"><col span="6" style="width:11.5%"></colgroup>
+<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="2" scope="colgroup" class="grp">Seen pairs</th><th colspan="2" scope="colgroup" class="grp">New pairs</th><th colspan="2" scope="colgroup" class="grp">Seen pairs, never SL in training</th></tr>
+<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th></tr></thead>
+<tbody>
+<tr class="group"><th colspan="7" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
+<tr class="ours"><td class="name">Stack-Large, two-part head (default)</td><td class="n"><b>0.370</b></td><td class="n"><b>0.569</b></td><td class="n">0.193</td><td class="n">0.411</td><td class="n">0.052</td><td class="n"><b>0.387</b></td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens, linear head</td><td class="n">0.359</td><td class="n">0.552</td><td class="n">0.170</td><td class="n">0.395</td><td class="n">0.072</td><td class="n">0.350</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="7" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
+<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.174</td><td class="n">0.367</td><td class="n"><b>0.269</b></td><td class="n"><b>0.556</b></td><td class="n">0.033</td><td class="n">0.192</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="7" scope="rowgroup"><span>Published baselines</span></th></tr>
+<tr><td class="name">PromptCASL</td><td class="n">0.273</td><td class="n">0.493</td><td class="n">0.156</td><td class="n">0.377</td><td class="n">0.028</td><td class="n">0.290</td></tr>
+<tr><td class="name">MuSL</td><td class="n">0.237</td><td class="n">0.470</td><td class="n">0.167</td><td class="n">0.418</td><td class="n">0.031</td><td class="n">0.273</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.274</td><td class="n">0.432</td><td class="n">0.096</td><td class="n">0.390</td><td class="n">0.022</td><td class="n">0.253</td></tr>
+<tr><td class="name">SLMGAE</td><td class="n">0.164</td><td class="n">0.383</td><td class="n">0.119</td><td class="n">0.404</td><td class="n">0.043</td><td class="n">0.221</td></tr>
+<tr><td class="name">KG4SL</td><td class="n">0.123</td><td class="n">0.333</td><td class="n">0.115</td><td class="n">0.288</td><td class="n"><b>0.077</b></td><td class="n">0.230</td></tr>
+<tr><td class="name">MVGCN-iSL</td><td class="n">0.092</td><td class="n">0.321</td><td class="n">0.118</td><td class="n">0.364</td><td class="n">0.028</td><td class="n">0.306</td></tr>
+<tr><td class="name">ESM4SL</td><td class="n">0.084</td><td class="n">0.300</td><td class="n">0.117</td><td class="n">0.271</td><td class="n">0.027</td><td class="n">0.203</td></tr>
+<tr><td class="name">MiT4SL</td><td class="n">0.023</td><td class="n">0.172</td><td class="n">0.096</td><td class="n">0.277</td><td class="n">0.002</td><td class="n">0.146</td></tr>
+<tr><td class="name">Cilantro-SL</td><td class="n">0.013</td><td class="n">0.135</td><td class="n">0.001</td><td class="n">0.233</td><td class="n">0.003</td><td class="n">0.119</td></tr>
+<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.000</td><td class="n">0.110</td><td class="n">0.024</td><td class="n">0.249</td><td class="n">0.001</td><td class="n">0.163</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="7" scope="rowgroup"><span>Controls</span></th></tr>
+<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.091</td><td class="n">0.283</td><td class="n">0.202</td><td class="n">0.397</td><td class="n">0.057</td><td class="n">0.324</td></tr>
+<tr><td class="name">Random score</td><td class="n">0.009</td><td class="n">0.127</td><td class="n">0.128</td><td class="n">0.219</td><td class="n">0.005</td><td class="n">0.099</td></tr>
+</tbody>
+</table>
+</div>
 </section>
 
 </main>
