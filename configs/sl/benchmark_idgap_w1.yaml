@@ -1,0 +1,166 @@
+# Second-order identification Wave 1 (docs/specs/2026-12-06-sl-second-order-identification-design.md):
+# the re-trained base (Stack-Large alone with the pair head in two parts) and the four reporter arms
+# (`--tag idgap_w1`, seeds 0 to 2), each with its four other-line controls (`_other_lines`). Gives the
+# training-side readings of anti-goal 1 (Table 6 cross-line ordering and training rows) alongside the
+# per-seed paired differences (own minus four other lines; arm minus base at the same seed).
+#   hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1.yaml --run-id benchmark_idgap_w1_seeds012  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  # Base: Stack-Large alone with the pair head in two parts (seeds 0-2)
+  encoder_stack_decoupled_s0: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s1: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s2: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding.parquet
+  # Reporter arm, measured GeneEffect residuals (diagnostic: never chosen, never combined)
+  idgap_reporter_oracle_s0: outputs/sl/embedding/idgap_reporter_oracle_seed0_idgap_w1/scores/embedding.parquet
+  idgap_reporter_oracle_s1: outputs/sl/embedding/idgap_reporter_oracle_seed1_idgap_w1/scores/embedding.parquet
+  idgap_reporter_oracle_s2: outputs/sl/embedding/idgap_reporter_oracle_seed2_idgap_w1/scores/embedding.parquet
+  # Reporter arm, bridged linear residuals
+  idgap_reporter_linear_s0: outputs/sl/embedding/idgap_reporter_linear_seed0_idgap_w1/scores/embedding.parquet
+  idgap_reporter_linear_s1: outputs/sl/embedding/idgap_reporter_linear_seed1_idgap_w1/scores/embedding.parquet
+  idgap_reporter_linear_s2: outputs/sl/embedding/idgap_reporter_linear_seed2_idgap_w1/scores/embedding.parquet
+  # Reporter arm, Stack-Large ridge residuals
+  idgap_reporter_stack_s0: outputs/sl/embedding/idgap_reporter_stack_seed0_idgap_w1/scores/embedding.parquet
+  idgap_reporter_stack_s1: outputs/sl/embedding/idgap_reporter_stack_seed1_idgap_w1/scores/embedding.parquet
+  idgap_reporter_stack_s2: outputs/sl/embedding/idgap_reporter_stack_seed2_idgap_w1/scores/embedding.parquet
+  # Gated reporter arm, bridged linear residuals
+  idgap_reporter_linear_gated_s0: outputs/sl/embedding/idgap_reporter_linear_gated_seed0_idgap_w1/scores/embedding.parquet
+  idgap_reporter_linear_gated_s1: outputs/sl/embedding/idgap_reporter_linear_gated_seed1_idgap_w1/scores/embedding.parquet
+  idgap_reporter_linear_gated_s2: outputs/sl/embedding/idgap_reporter_linear_gated_seed2_idgap_w1/scores/embedding.parquet
+  # Other-line controls: base
+  encoder_stack_decoupled_s0_other_line: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line.parquet
+  encoder_stack_decoupled_s0_other_line_2: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line_2.parquet
+  encoder_stack_decoupled_s0_other_line_3: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line_3.parquet
+  encoder_stack_decoupled_s0_other_line_4: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line_4.parquet
+  encoder_stack_decoupled_s1_other_line: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line.parquet
+  encoder_stack_decoupled_s1_other_line_2: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line_2.parquet
+  encoder_stack_decoupled_s1_other_line_3: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line_3.parquet
+  encoder_stack_decoupled_s1_other_line_4: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line_4.parquet
+  encoder_stack_decoupled_s2_other_line: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line.parquet
+  encoder_stack_decoupled_s2_other_line_2: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line_2.parquet
+  encoder_stack_decoupled_s2_other_line_3: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line_3.parquet
+  encoder_stack_decoupled_s2_other_line_4: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line_4.parquet
+  # Other-line controls: reporter arm, measured GeneEffect residuals (diagnostic)
+  idgap_reporter_oracle_s0_other_line: outputs/sl/embedding/idgap_reporter_oracle_seed0_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_oracle_s0_other_line_2: outputs/sl/embedding/idgap_reporter_oracle_seed0_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_oracle_s0_other_line_3: outputs/sl/embedding/idgap_reporter_oracle_seed0_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_oracle_s0_other_line_4: outputs/sl/embedding/idgap_reporter_oracle_seed0_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_oracle_s1_other_line: outputs/sl/embedding/idgap_reporter_oracle_seed1_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_oracle_s1_other_line_2: outputs/sl/embedding/idgap_reporter_oracle_seed1_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_oracle_s1_other_line_3: outputs/sl/embedding/idgap_reporter_oracle_seed1_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_oracle_s1_other_line_4: outputs/sl/embedding/idgap_reporter_oracle_seed1_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_oracle_s2_other_line: outputs/sl/embedding/idgap_reporter_oracle_seed2_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_oracle_s2_other_line_2: outputs/sl/embedding/idgap_reporter_oracle_seed2_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_oracle_s2_other_line_3: outputs/sl/embedding/idgap_reporter_oracle_seed2_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_oracle_s2_other_line_4: outputs/sl/embedding/idgap_reporter_oracle_seed2_idgap_w1/scores/embedding_other_line_4.parquet
+  # Other-line controls: reporter arm, bridged linear residuals
+  idgap_reporter_linear_s0_other_line: outputs/sl/embedding/idgap_reporter_linear_seed0_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_linear_s0_other_line_2: outputs/sl/embedding/idgap_reporter_linear_seed0_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_linear_s0_other_line_3: outputs/sl/embedding/idgap_reporter_linear_seed0_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_linear_s0_other_line_4: outputs/sl/embedding/idgap_reporter_linear_seed0_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_linear_s1_other_line: outputs/sl/embedding/idgap_reporter_linear_seed1_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_linear_s1_other_line_2: outputs/sl/embedding/idgap_reporter_linear_seed1_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_linear_s1_other_line_3: outputs/sl/embedding/idgap_reporter_linear_seed1_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_linear_s1_other_line_4: outputs/sl/embedding/idgap_reporter_linear_seed1_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_linear_s2_other_line: outputs/sl/embedding/idgap_reporter_linear_seed2_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_linear_s2_other_line_2: outputs/sl/embedding/idgap_reporter_linear_seed2_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_linear_s2_other_line_3: outputs/sl/embedding/idgap_reporter_linear_seed2_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_linear_s2_other_line_4: outputs/sl/embedding/idgap_reporter_linear_seed2_idgap_w1/scores/embedding_other_line_4.parquet
+  # Other-line controls: reporter arm, Stack-Large ridge residuals
+  idgap_reporter_stack_s0_other_line: outputs/sl/embedding/idgap_reporter_stack_seed0_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_stack_s0_other_line_2: outputs/sl/embedding/idgap_reporter_stack_seed0_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_stack_s0_other_line_3: outputs/sl/embedding/idgap_reporter_stack_seed0_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_stack_s0_other_line_4: outputs/sl/embedding/idgap_reporter_stack_seed0_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_stack_s1_other_line: outputs/sl/embedding/idgap_reporter_stack_seed1_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_stack_s1_other_line_2: outputs/sl/embedding/idgap_reporter_stack_seed1_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_stack_s1_other_line_3: outputs/sl/embedding/idgap_reporter_stack_seed1_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_stack_s1_other_line_4: outputs/sl/embedding/idgap_reporter_stack_seed1_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_stack_s2_other_line: outputs/sl/embedding/idgap_reporter_stack_seed2_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_stack_s2_other_line_2: outputs/sl/embedding/idgap_reporter_stack_seed2_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_stack_s2_other_line_3: outputs/sl/embedding/idgap_reporter_stack_seed2_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_stack_s2_other_line_4: outputs/sl/embedding/idgap_reporter_stack_seed2_idgap_w1/scores/embedding_other_line_4.parquet
+  # Other-line controls: gated reporter arm, bridged linear residuals
+  idgap_reporter_linear_gated_s0_other_line: outputs/sl/embedding/idgap_reporter_linear_gated_seed0_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_linear_gated_s0_other_line_2: outputs/sl/embedding/idgap_reporter_linear_gated_seed0_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_linear_gated_s0_other_line_3: outputs/sl/embedding/idgap_reporter_linear_gated_seed0_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_linear_gated_s0_other_line_4: outputs/sl/embedding/idgap_reporter_linear_gated_seed0_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_linear_gated_s1_other_line: outputs/sl/embedding/idgap_reporter_linear_gated_seed1_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_linear_gated_s1_other_line_2: outputs/sl/embedding/idgap_reporter_linear_gated_seed1_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_linear_gated_s1_other_line_3: outputs/sl/embedding/idgap_reporter_linear_gated_seed1_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_linear_gated_s1_other_line_4: outputs/sl/embedding/idgap_reporter_linear_gated_seed1_idgap_w1/scores/embedding_other_line_4.parquet
+  idgap_reporter_linear_gated_s2_other_line: outputs/sl/embedding/idgap_reporter_linear_gated_seed2_idgap_w1/scores/embedding_other_line.parquet
+  idgap_reporter_linear_gated_s2_other_line_2: outputs/sl/embedding/idgap_reporter_linear_gated_seed2_idgap_w1/scores/embedding_other_line_2.parquet
+  idgap_reporter_linear_gated_s2_other_line_3: outputs/sl/embedding/idgap_reporter_linear_gated_seed2_idgap_w1/scores/embedding_other_line_3.parquet
+  idgap_reporter_linear_gated_s2_other_line_4: outputs/sl/embedding/idgap_reporter_linear_gated_seed2_idgap_w1/scores/embedding_other_line_4.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # Line use: each run minus its four other lines
+  - [encoder_stack_decoupled_s0, encoder_stack_decoupled_s0_other_lines]
+  - [encoder_stack_decoupled_s1, encoder_stack_decoupled_s1_other_lines]
+  - [encoder_stack_decoupled_s2, encoder_stack_decoupled_s2_other_lines]
+  - [idgap_reporter_oracle_s0, idgap_reporter_oracle_s0_other_lines]
+  - [idgap_reporter_oracle_s1, idgap_reporter_oracle_s1_other_lines]
+  - [idgap_reporter_oracle_s2, idgap_reporter_oracle_s2_other_lines]
+  - [idgap_reporter_linear_s0, idgap_reporter_linear_s0_other_lines]
+  - [idgap_reporter_linear_s1, idgap_reporter_linear_s1_other_lines]
+  - [idgap_reporter_linear_s2, idgap_reporter_linear_s2_other_lines]
+  - [idgap_reporter_stack_s0, idgap_reporter_stack_s0_other_lines]
+  - [idgap_reporter_stack_s1, idgap_reporter_stack_s1_other_lines]
+  - [idgap_reporter_stack_s2, idgap_reporter_stack_s2_other_lines]
+  - [idgap_reporter_linear_gated_s0, idgap_reporter_linear_gated_s0_other_lines]
+  - [idgap_reporter_linear_gated_s1, idgap_reporter_linear_gated_s1_other_lines]
+  - [idgap_reporter_linear_gated_s2, idgap_reporter_linear_gated_s2_other_lines]
+  # Arm minus base at the same seed
+  - [idgap_reporter_oracle_s0, encoder_stack_decoupled_s0]
+  - [idgap_reporter_oracle_s1, encoder_stack_decoupled_s1]
+  - [idgap_reporter_oracle_s2, encoder_stack_decoupled_s2]
+  - [idgap_reporter_linear_s0, encoder_stack_decoupled_s0]
+  - [idgap_reporter_linear_s1, encoder_stack_decoupled_s1]
+  - [idgap_reporter_linear_s2, encoder_stack_decoupled_s2]
+  - [idgap_reporter_stack_s0, encoder_stack_decoupled_s0]
+  - [idgap_reporter_stack_s1, encoder_stack_decoupled_s1]
+  - [idgap_reporter_stack_s2, encoder_stack_decoupled_s2]
+  - [idgap_reporter_linear_gated_s0, encoder_stack_decoupled_s0]
+  - [idgap_reporter_linear_gated_s1, encoder_stack_decoupled_s1]
+  - [idgap_reporter_linear_gated_s2, encoder_stack_decoupled_s2]
+scorer_means:
+  encoder_stack_decoupled_s0_other_lines: [encoder_stack_decoupled_s0_other_line, encoder_stack_decoupled_s0_other_line_2, encoder_stack_decoupled_s0_other_line_3, encoder_stack_decoupled_s0_other_line_4]
+  encoder_stack_decoupled_s1_other_lines: [encoder_stack_decoupled_s1_other_line, encoder_stack_decoupled_s1_other_line_2, encoder_stack_decoupled_s1_other_line_3, encoder_stack_decoupled_s1_other_line_4]
+  encoder_stack_decoupled_s2_other_lines: [encoder_stack_decoupled_s2_other_line, encoder_stack_decoupled_s2_other_line_2, encoder_stack_decoupled_s2_other_line_3, encoder_stack_decoupled_s2_other_line_4]
+  idgap_reporter_oracle_s0_other_lines: [idgap_reporter_oracle_s0_other_line, idgap_reporter_oracle_s0_other_line_2, idgap_reporter_oracle_s0_other_line_3, idgap_reporter_oracle_s0_other_line_4]
+  idgap_reporter_oracle_s1_other_lines: [idgap_reporter_oracle_s1_other_line, idgap_reporter_oracle_s1_other_line_2, idgap_reporter_oracle_s1_other_line_3, idgap_reporter_oracle_s1_other_line_4]
+  idgap_reporter_oracle_s2_other_lines: [idgap_reporter_oracle_s2_other_line, idgap_reporter_oracle_s2_other_line_2, idgap_reporter_oracle_s2_other_line_3, idgap_reporter_oracle_s2_other_line_4]
+  idgap_reporter_linear_s0_other_lines: [idgap_reporter_linear_s0_other_line, idgap_reporter_linear_s0_other_line_2, idgap_reporter_linear_s0_other_line_3, idgap_reporter_linear_s0_other_line_4]
+  idgap_reporter_linear_s1_other_lines: [idgap_reporter_linear_s1_other_line, idgap_reporter_linear_s1_other_line_2, idgap_reporter_linear_s1_other_line_3, idgap_reporter_linear_s1_other_line_4]
+  idgap_reporter_linear_s2_other_lines: [idgap_reporter_linear_s2_other_line, idgap_reporter_linear_s2_other_line_2, idgap_reporter_linear_s2_other_line_3, idgap_reporter_linear_s2_other_line_4]
+  idgap_reporter_stack_s0_other_lines: [idgap_reporter_stack_s0_other_line, idgap_reporter_stack_s0_other_line_2, idgap_reporter_stack_s0_other_line_3, idgap_reporter_stack_s0_other_line_4]
+  idgap_reporter_stack_s1_other_lines: [idgap_reporter_stack_s1_other_line, idgap_reporter_stack_s1_other_line_2, idgap_reporter_stack_s1_other_line_3, idgap_reporter_stack_s1_other_line_4]
+  idgap_reporter_stack_s2_other_lines: [idgap_reporter_stack_s2_other_line, idgap_reporter_stack_s2_other_line_2, idgap_reporter_stack_s2_other_line_3, idgap_reporter_stack_s2_other_line_4]
+  idgap_reporter_linear_gated_s0_other_lines: [idgap_reporter_linear_gated_s0_other_line, idgap_reporter_linear_gated_s0_other_line_2, idgap_reporter_linear_gated_s0_other_line_3, idgap_reporter_linear_gated_s0_other_line_4]
+  idgap_reporter_linear_gated_s1_other_lines: [idgap_reporter_linear_gated_s1_other_line, idgap_reporter_linear_gated_s1_other_line_2, idgap_reporter_linear_gated_s1_other_line_3, idgap_reporter_linear_gated_s1_other_line_4]
+  idgap_reporter_linear_gated_s2_other_lines: [idgap_reporter_linear_gated_s2_other_line, idgap_reporter_linear_gated_s2_other_line_2, idgap_reporter_linear_gated_s2_other_line_3, idgap_reporter_linear_gated_s2_other_line_4]
+cross_line_ordering:
+  - encoder_stack_decoupled_s0
+  - encoder_stack_decoupled_s1
+  - encoder_stack_decoupled_s2
+  - idgap_reporter_oracle_s0
+  - idgap_reporter_oracle_s1
+  - idgap_reporter_oracle_s2
+  - idgap_reporter_linear_s0
+  - idgap_reporter_linear_s1
+  - idgap_reporter_linear_s2
+  - idgap_reporter_stack_s0
+  - idgap_reporter_stack_s1
+  - idgap_reporter_stack_s2
+  - idgap_reporter_linear_gated_s0
+  - idgap_reporter_linear_gated_s1
+  - idgap_reporter_linear_gated_s2
+bulk_training_lines: true

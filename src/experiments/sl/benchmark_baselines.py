@@ -346,6 +346,30 @@ NAMES |= {
     )
     if f"{run}{suffix}" not in NAMES
 }  # fmt: skip
+# the second-order pair channels (SL protocol §19): each run of the three seeds of the
+# default and of the reporter arms, with its other-line controls
+NAMES |= {
+    f"{run}_s{seed}{suffix}": f"Gene-knowledge model, {model}, seed {seed}{control}"
+    for run, model in (
+        ("encoder_stack_decoupled",
+         "Stack-Large alone, pair head in two parts (the default)"),
+        ("idgap_reporter_oracle",
+         "reporter channel on the measured GeneEffect residuals (diagnostic)"),
+        ("idgap_reporter_linear",
+         "reporter channel on the bridged linear residuals"),
+        ("idgap_reporter_stack",
+         "reporter channel on the Stack-Large ridge residuals"),
+        ("idgap_reporter_linear_gated",
+         "reporter channel on the bridged linear residuals, with the paralog gate"),
+    )
+    for seed in (0, 1, 2)
+    for suffix, control in (
+        ("", ""),
+        *((f"_other_line{k}", ", scored on another line's input (control)")
+          for k in ("", "_2", "_3", "_4")),
+        ("_other_lines", ", scored on another line's input, mean of four (control)"),
+    )
+}  # fmt: skip
 # the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
@@ -360,7 +384,9 @@ NOT_MODELS = {
     *(name for name in NAMES
       if name.endswith(("_no_cells", "_before_fixes", "_pooled_cells",
                         "_no_context", "_mean_input", "_other_lines"))
-      or "_other_line" in name),
+      or "_other_line" in name
+      # the oracle arm reads measured GeneEffect: a diagnostic, never a candidate
+      or name.startswith("idgap_reporter_oracle")),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")

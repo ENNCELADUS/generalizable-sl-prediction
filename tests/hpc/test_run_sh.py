@@ -38,6 +38,16 @@ with open(os.environ["ARG_LOG"], "a") as handle:
             ["sl-slidr", "a b.yaml", "--run-id", "r"],
             ["-m", "src.experiments.sl.slidr", "a b.yaml", "--run-id", "r"],
         ),
+        (
+            ["sl-second-order", "a b.yaml", "--steps", "residuals"],
+            [
+                "-m",
+                "src.experiments.sl.second_order",
+                "a b.yaml",
+                "--steps",
+                "residuals",
+            ],
+        ),
     ],
 )
 def test_dispatch(executable, command, expected):
