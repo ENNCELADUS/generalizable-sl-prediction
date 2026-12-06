@@ -14,22 +14,36 @@ import argparse
 import hashlib
 import logging
 import math
+import warnings
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
 import pandas as pd
 import torch
+from sklearn.kernel_ridge import KernelRidge
 
+from src.data.depmap import read_depmap_matrix
 from src.data.io import read_json, write_json, write_npy, write_parquet
 from src.data.splits import FixedSplit, assert_fit_eligible
+from src.eval.accuracy import line_spearmans
 from src.experiments.config import read_yaml, require_keys
+from src.experiments.linear_model.base import linear_model_inputs, stages
 from src.experiments.run_dir import open_manifest, record_step
 from src.experiments.sl import embedding
-from src.experiments.sl.gene_in_line import as_float16
-from src.linear_model.targets import Definitions, fit_definitions_on
+from src.experiments.sl.conditional import FULL, bridged_rows, predictions
+from src.experiments.sl.gene_in_line import (
+    as_float16,
+    read_copy_number,
+    read_mutation_matrix,
+)
+from src.linear_model.bridge import affine_inputs
+from src.linear_model.folds import patient_folds
+from src.linear_model.linear_model import LinearModelSpec, fit_linear_model
+from src.linear_model.space import quantile_normalize
+from src.linear_model.targets import Definitions, fit_definitions_on, residual_frame
 
 log = logging.getLogger(__name__)
 
@@ -495,6 +509,371 @@ def read_pair_channel(
     return values, positions, lines_without_value
 
 
+def _all_lines(context: FitContext) -> list[str]:
+    """Fit lines followed by benchmark (SL) lines, verified disjoint."""
+    overlap = sorted(set(context.fit) & set(context.sl))
+    if overlap:
+        raise ValueError(f"SL lines among the fit lines: {overlap[:10]}")
+    return [*context.fit, *context.sl]
+
+
+def fit_folds(context: FitContext) -> dict[str, int]:
+    """Patient-grouped folds over ``context.fit``."""
+    patients = context.base.models["patient_id"].to_dict()
+    return patient_folds(
+        context.fit,
+        patients,
+        n_folds=int(context.config["folds"]),
+        seed=int(context.config["seed"]),
+    )
+
+
+def measured_residuals(context: FitContext) -> pd.DataFrame:
+    """Measured GeneEffect residuals ``(y - mu_fit) / sigma_fit`` for fit + SL lines.
+
+    A line absent from ``base.gene_effect`` receives a row of NaN.
+    """
+    lines = _all_lines(context)
+    frame = residual_frame(context.base.gene_effect, lines, context.definitions)
+    return frame.div(context.definitions.residual_scale, axis=1)
+
+
+def _linear_input_rows(context: FitContext, lines: Sequence[str]) -> pd.DataFrame:
+    """Expression input rows for the bridged linear model: bridged pseudo-bulk for
+    single-cell lines, ``base.bridge.bulk`` for bulk-only lines in it, and DepMap
+    bulk RNA quantile-normalised to ``base.profile`` for any bulk-only SL line
+    outside ``base.bridge.bulk``."""
+    base = context.base
+    _, bridged, _ = bridged_rows(base)
+    space = list(bridged.columns)
+    in_bridged = set(bridged.index)
+    in_bulk = set(base.bridge.bulk.index)
+    sc_lines = [m for m in lines if m in in_bridged]
+    bulk_in_bridge = [m for m in lines if m not in in_bridged and m in in_bulk]
+    extra_bulk = [m for m in lines if m not in in_bridged and m not in in_bulk]
+    parts: list[pd.DataFrame] = []
+    if sc_lines:
+        parts.append(bridged.loc[sc_lines, space])
+    if bulk_in_bridge:
+        parts.append(base.bridge.bulk.loc[bulk_in_bridge, space])
+    if extra_bulk:
+        raw_bulk = read_depmap_matrix(Path(context.config["bulk_expression"]))
+        missing = [m for m in extra_bulk if m not in raw_bulk.index]
+        if missing:
+            raise ValueError(
+                f"lines without bridged pseudo-bulk or DepMap bulk RNA: {missing[:10]}"
+            )
+        parts.append(quantile_normalize(raw_bulk.loc[extra_bulk, space], base.profile))
+    if not parts:
+        return pd.DataFrame(index=pd.Index(lines), columns=space, dtype=np.float64)
+    return pd.concat(parts).loc[list(lines)]
+
+
+def linear_residuals(context: FitContext) -> pd.DataFrame:
+    """Bridged linear-model GeneEffect residuals for fit + SL lines in
+    ``(y - mu_fit) / sigma_fit`` units.
+
+    Fitted strictly on the bulk rows of the fit lines that have bulk RNA (expression
+    components fitted on those rows alone). Fit lines are predicted out of fold over
+    ``fit_folds(context)``; SL lines are predicted by the full fit.
+    """
+    base = context.base
+    lm_config = base.config
+    reference = lm_config["reference"]
+    experiment = lm_config["experiments"][reference["experiment"]]
+    if experiment["kind"] != "affine":
+        raise ValueError(
+            f"linear_residuals requires an affine bridge experiment, got "
+            f"{experiment['kind']!r}"
+        )
+    inputs = affine_inputs(base.bridge, experiment["settings"][0])
+    fit_bulk = [m for m in context.fit if m in inputs.expression.index]
+    if not fit_bulk:
+        raise ValueError("no fit line has bulk RNA in base.bridge.bulk")
+    inputs = replace(inputs, expression=inputs.expression.loc[fit_bulk])
+    # Restrict base.labelled and single_cell_train inside linear_model_inputs so no
+    # SL line's GeneEffect can even be read into lm_inputs.residual.
+    base_fit = replace(
+        base,
+        definitions=context.definitions,
+        labelled=tuple(fit_bulk),
+        bridge=replace(base.bridge, single_cell_train=()),
+    )
+    lm_inputs = linear_model_inputs(base_fit, inputs)
+    spec = LinearModelSpec(
+        tuple(
+            stages(
+                lm_config,
+                reference["block_set"],
+                reference["components_penalty"],
+                reference["gene_penalty"],
+            )
+        )
+    )
+    folds = fit_folds(context)
+    readers = {
+        FULL: fit_linear_model(
+            spec, lm_inputs, fit_lines=fit_bulk, encoder_lines=fit_bulk
+        )
+    }
+    for fold in sorted(set(folds.values())):
+        fold_fit = [m for m in fit_bulk if folds[m] != fold]
+        if not fold_fit:
+            raise ValueError(f"fold {fold} leaves no bulk fit lines")
+        readers[fold] = fit_linear_model(
+            spec, lm_inputs, fit_lines=fold_fit, encoder_lines=fold_fit
+        )
+    all_lines = _all_lines(context)
+    input_rows = _linear_input_rows(context, all_lines)
+    assignment = {**folds, **{m: FULL for m in context.sl}}
+    predicted = predictions(readers, assignment, input_rows)
+    return predicted.loc[all_lines, list(context.definitions.genes)]
+
+
+def mean_cell_embeddings(data: embedding.Data, lines: Sequence[str]) -> pd.DataFrame:
+    """Mean cell embedding of each line in ``lines`` from ``data.cells`` and
+    ``data.offsets`` (weighted by ``data.prior`` when soft subgroups are present)."""
+    position = {m: i for i, m in enumerate(data.lines)}
+    cells = data.cells.detach().cpu().numpy().astype(np.float64)
+    offsets = data.offsets.detach().cpu().numpy()
+    prior = (
+        None
+        if data.prior is None
+        else data.prior.detach().cpu().numpy().astype(np.float64)
+    )
+    rows = np.empty((len(lines), cells.shape[1]), dtype=np.float64)
+    for out_i, model_id in enumerate(lines):
+        if model_id not in position:
+            raise ValueError(f"line {model_id} is absent from data.lines")
+        i = position[model_id]
+        start, stop = int(offsets[i]), int(offsets[i + 1])
+        if stop <= start:
+            raise ValueError(f"line {model_id} has no cell embeddings")
+        block = cells[start:stop]
+        if prior is None:
+            rows[out_i] = block.mean(axis=0)
+        else:
+            weights = prior[start:stop]
+            total = float(weights.sum())
+            if total <= 0.0:
+                raise ValueError(f"line {model_id} has non-positive cell weights")
+            rows[out_i] = (weights[:, None] * block).sum(axis=0) / total
+    return pd.DataFrame(rows, index=list(lines))
+
+
+def _spearman_subset(
+    predicted: pd.DataFrame,
+    measured: pd.DataFrame,
+    lines: Sequence[str],
+    selective: Sequence[str],
+) -> dict[str, Any]:
+    with_truth = [
+        m for m in lines if m in measured.index and bool(measured.loc[m].notna().any())
+    ]
+    if not with_truth or not selective:
+        return {"lines": len(with_truth), "scored": 0, "line_spearman": None}
+    values = line_spearmans(predicted.loc[with_truth], measured, selective)
+    finite = values[np.isfinite(values)]
+    return {
+        "lines": len(with_truth),
+        "scored": int(len(finite)),
+        "line_spearman": float(finite.mean()) if len(finite) else None,
+    }
+
+
+def _spearman_telemetry(
+    predicted: pd.DataFrame, measured: pd.DataFrame, context: FitContext
+) -> dict[str, Any]:
+    """Mean per-line Spearman over selective genes: fit lines (OOF), all SL lines
+    with GeneEffect, and each SL split side."""
+    selective = list(context.definitions.selective)
+    out: dict[str, Any] = {
+        "fit": _spearman_subset(predicted, measured, context.fit, selective),
+        "sl": _spearman_subset(predicted, measured, context.sl, selective),
+    }
+    rows = context.data.rows
+    sl_set = set(context.sl)
+    if "split" in rows.columns and "model_id" in rows.columns:
+        for side in ("train", "val", "test"):
+            members = sorted(
+                set(rows.loc[rows["split"] == side, "model_id"].tolist()) & sl_set
+            )
+            out[side] = _spearman_subset(predicted, measured, members, selective)
+    return out
+
+
+def stack_residuals(context: FitContext) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Multi-output linear kernel ridge from Stack-Large mean cell embeddings to
+    fit-line GeneEffect residuals in ``(y - mu_fit) / sigma_fit`` units.
+
+    Each fold centres X and Y on its training fold only (exact dual ridge with
+    intercept; never reads the held-out fold). ``alpha`` is chosen from
+    ``config["ridge"]["alphas"]`` by minimum out-of-fold squared error over finite
+    targets; the full fit on all fit lines at the chosen ``alpha`` predicts the SL
+    lines.
+    """
+    fit = list(context.fit)
+    sl = list(context.sl)
+    all_lines = _all_lines(context)
+    genes = list(context.definitions.genes)
+    x_all = mean_cell_embeddings(context.data, all_lines)
+    x_fit = x_all.loc[fit].to_numpy(dtype=np.float64)
+    measured = measured_residuals(context)
+    y_raw = measured.loc[fit].to_numpy(dtype=np.float64)
+    finite_mask = np.isfinite(y_raw)
+    if not finite_mask.any():
+        raise ValueError("fit lines have no finite GeneEffect targets")
+    y_fit = np.where(finite_mask, y_raw, 0.0)
+    folds = fit_folds(context)
+    fold_ids = np.array([folds[m] for m in fit], dtype=int)
+    unique_folds = sorted(set(fold_ids.tolist()))
+
+    oof_mse: dict[str, float] = {}
+    best_alpha: float | None = None
+    best_mse = math.inf
+    best_oof: np.ndarray | None = None
+    for raw_alpha in context.config["ridge"]["alphas"]:
+        alpha = float(raw_alpha)
+        oof_pred = np.empty_like(y_fit)
+        for fold in unique_folds:
+            val_mask = fold_ids == fold
+            train_mask = ~val_mask
+            x_tr, y_tr = x_fit[train_mask], y_fit[train_mask]
+            x_mean = x_tr.mean(axis=0)
+            y_mean = y_tr.mean(axis=0)
+            model = KernelRidge(kernel="linear", alpha=alpha)
+            model.fit(x_tr - x_mean, y_tr - y_mean)
+            oof_pred[val_mask] = y_mean + model.predict(x_fit[val_mask] - x_mean)
+        mse = float(np.square(oof_pred[finite_mask] - y_raw[finite_mask]).mean())
+        oof_mse[str(raw_alpha)] = mse
+        if mse < best_mse:
+            best_mse = mse
+            best_alpha = alpha
+            best_oof = oof_pred
+    assert best_alpha is not None and best_oof is not None
+
+    if sl:
+        x_sl = x_all.loc[sl].to_numpy(dtype=np.float64)
+        x_mean = x_fit.mean(axis=0)
+        y_mean = y_fit.mean(axis=0)
+        full_model = KernelRidge(kernel="linear", alpha=best_alpha)
+        full_model.fit(x_fit - x_mean, y_fit - y_mean)
+        sl_pred = y_mean + full_model.predict(x_sl - x_mean)
+        values = np.vstack([best_oof, sl_pred])
+    else:
+        values = best_oof
+
+    frame = pd.DataFrame(values, index=all_lines, columns=genes)
+    report = {
+        "alpha": float(best_alpha),
+        "oof_mse": oof_mse,
+        "line_spearman": _spearman_telemetry(frame, measured, context),
+    }
+    return frame, report
+
+
+def natural_loss(context: FitContext, genes: Sequence[str]) -> pd.DataFrame:
+    """Boolean natural-loss indicator (fit lines x ``genes``).
+
+    A gene is lost in a fit line when any of three rules holds:
+    1. A damaging mutation call (``> 0`` in DepMap damaging mutations).
+    2. A deep copy-number loss (``2^v - 1 < 2^-0.8``, the rule of
+       ``gene_in_line.depmap_copy_number``).
+    3. Expression at or below the per-gene ``bottom_share`` percentile across the
+       fit lines AND strictly below ``floor`` (``log2(TPM + 1) < 1.0``). A fit line
+       without DepMap bulk RNA reads its bridged pseudo-bulk row.
+
+    A gene or line absent from a matrix is "not lost" by that rule.
+    """
+    fit = list(context.fit)
+    gene_list = list(genes)
+    if not fit or not gene_list:
+        return pd.DataFrame(False, index=fit, columns=gene_list, dtype=bool)
+    upper = [str(g).upper() for g in gene_list]
+
+    damaging = read_mutation_matrix(Path(context.config["depmap"]["damaging"]))
+    dam_vals = damaging.reindex(index=fit, columns=upper).to_numpy(dtype=np.float64)
+    is_damaging = np.isfinite(dam_vals) & (dam_vals > 0.0)
+
+    copy_number = read_copy_number(Path(context.config["depmap"]["copy_number"]))
+    cn_vals = copy_number.reindex(index=fit, columns=upper).to_numpy(dtype=np.float64)
+    finite_cn = np.isfinite(cn_vals)
+    is_deep_loss = np.zeros_like(finite_cn, dtype=bool)
+    is_deep_loss[finite_cn] = (2.0 ** cn_vals[finite_cn] - 1.0) < (2.0**-0.8)
+
+    bulk = read_depmap_matrix(Path(context.config["bulk_expression"]))
+    expr = bulk.reindex(index=fit, columns=upper).to_numpy(dtype=np.float64)
+    missing_bulk = [m for m in fit if m not in bulk.index]
+    if missing_bulk:
+        _, bridged, _ = bridged_rows(context.base)
+        bridged_sub = bridged.reindex(index=missing_bulk, columns=upper).to_numpy(
+            dtype=np.float64
+        )
+        fit_pos = {m: i for i, m in enumerate(fit)}
+        for row_i, model_id in enumerate(missing_bulk):
+            expr[fit_pos[model_id]] = bridged_sub[row_i]
+
+    bottom_share = float(context.config["natural_loss"]["bottom_share"])
+    floor = float(context.config["natural_loss"]["floor"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        threshold = np.nanpercentile(expr, 100.0 * bottom_share, axis=0)
+    is_low_expr = (
+        np.isfinite(expr)
+        & np.isfinite(threshold)[None, :]
+        & (expr <= threshold[None, :])
+        & (expr < floor)
+    )
+    lost = is_damaging | is_deep_loss | is_low_expr
+    return pd.DataFrame(lost, index=fit, columns=gene_list, dtype=bool)
+
+
+def residuals(context: FitContext) -> dict[str, Any]:
+    """Step ``residuals``: write linear, stack and measured residual tables
+    (float32) under ``<out>/residuals/`` and return telemetry for the manifest."""
+    measured = measured_residuals(context)
+    linear = linear_residuals(context)
+    stack, stack_report = stack_residuals(context)
+    res_dir = Path(context.config["out"]) / "residuals"
+    tables = (("linear", linear), ("stack", stack), ("measured", measured))
+    for name, frame in tables:
+        write_parquet(res_dir / f"{name}.parquet", frame.astype(np.float32))
+    linear_spearman = _spearman_telemetry(linear, measured, context)
+    payload: dict[str, Any] = {
+        "rows": int(len(measured)),
+        "genes": int(measured.shape[1]),
+        "fit_lines": int(len(context.fit)),
+        "sl_lines": int(len(context.sl)),
+        "tables": {
+            name: {
+                "rows": int(len(frame)),
+                "nan_share": (
+                    float(frame.isna().to_numpy().mean()) if frame.size else 0.0
+                ),
+            }
+            for name, frame in tables
+        },
+        "ridge": {
+            "alpha": stack_report["alpha"],
+            "oof_mse": stack_report["oof_mse"],
+        },
+        "line_spearman": {
+            "linear": linear_spearman,
+            "stack": stack_report["line_spearman"],
+        },
+    }
+    log.info(
+        "residuals: %d lines x %d genes, ridge alpha=%g, fit OOF Spearman "
+        "linear=%s stack=%s",
+        payload["rows"],
+        payload["genes"],
+        stack_report["alpha"],
+        linear_spearman["fit"]["line_spearman"],
+        stack_report["line_spearman"]["fit"]["line_spearman"],
+    )
+    return payload
+
+
 def _unimplemented(step: str) -> dict[str, Any]:
     raise NotImplementedError(f"second_order step {step!r} is not implemented yet")
 
@@ -516,6 +895,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     steps: dict[str, Callable[[], dict[str, Any]]] = {
         step: (lambda step=step: _unimplemented(step)) for step in STEPS
     }
+    steps["residuals"] = lambda: residuals(context)
     payload = steps[args.steps]()
     record_step(manifest, args.steps, payload)
     log.info("%s: done", args.steps)
