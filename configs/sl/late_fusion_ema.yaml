@@ -11,6 +11,7 @@ rows: outputs/sl/benchmark_baselines/benchmark_knowledge_seed0_review/scores.par
 split: configs/benchmarks/cell_line_sl_split.json
 top_k: 20
 bootstrap: 1000
+other_lines: null
 reference: default
 runs:
   default with averaged stage-two weights:

@@ -12,6 +12,7 @@ rows: outputs/sl/benchmark_baselines/benchmark_fusion_seed0/scores.parquet
 split: configs/benchmarks/cell_line_sl_split.json
 top_k: 20
 bootstrap: 1000
+other_lines: null
 # the arm whose single run and two-seed mean are the controls of each mean of two arms
 reference: default
 # each arm and the score file of its run at each seed

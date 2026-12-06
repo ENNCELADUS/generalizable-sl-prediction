@@ -12,6 +12,7 @@ rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parque
 split: configs/benchmarks/cell_line_sl_split.json
 top_k: 20
 bootstrap: 1000
+other_lines: null
 reference: Tx1 alone, head in two parts
 runs:
   default:
