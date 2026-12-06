@@ -57,7 +57,8 @@ that ``pair`` is given (``pair_in_line``, as a difference from the reference inp
 
 The ``centered`` head adds a centred line-deviation term to the ``linear`` head (SL
 protocol §17). ``centre(A, B)`` is the mean over the training lines ``R``
-(``Line.reference``, a block of lines) of ``phi2(V_A(r), V_B(r))``:
+(``Line.reference``, a block of lines) of ``phi2(V_A(r), V_B(r))``, each ``V`` read
+with the gene-level context inputs of the gene in ``r``:
 
     s        = w . [phi(V_A, V_B) ; combinatorial] + b
                + r . (phi2(V_A, V_B) - centre(A, B))
@@ -1031,12 +1032,15 @@ class GeneLineModel(nn.Module):
         x_a: Mapping[str, Tensor] | None = None,
         x_b: Mapping[str, Tensor] | None = None,
         features: Tensor | None = None,
+        xr_a: Mapping[str, Tensor] | None = None,
+        xr_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
         """SL logits (rows,) of rows (A, B) of one line: ``head_score``; with
         ``pair_features``, plus the linear term on ``features`` (rows,
         ``PAIR_WIDTH``), which a model without that term refuses; and, with the
-        pair-level knowledge form, its pair term. The same for (A, B) and (B, A)."""
-        score = self.head_score(u_a, u_b, combinatorial, line, x_a, x_b)
+        pair-level knowledge form, its pair term. The same for (A, B) and (B, A).
+        ``xr_a``, ``xr_b``: ``head_score``."""
+        score = self.head_score(u_a, u_b, combinatorial, line, x_a, x_b, xr_a, xr_b)
         if (features is None) != (self.pair_term is None):
             raise ValueError(
                 "pair features: a model with pair_features reads them, no other does"
@@ -1053,10 +1057,18 @@ class GeneLineModel(nn.Module):
         )
         return score + line.context[-1] * self.knowledge["out"](read).squeeze(-1)
 
-    def pair_centre(self, u_a: Tensor, u_b: Tensor, block: Line) -> Tensor:
+    def pair_centre(
+        self,
+        u_a: Tensor,
+        u_b: Tensor,
+        block: Line,
+        x_a: Mapping[str, Tensor] | None = None,
+        x_b: Mapping[str, Tensor] | None = None,
+    ) -> Tensor:
         """``centre(A, B)`` (rows, ``2 * WIDTH``): the mean over the lines of ``block``
-        of ``[V_A + V_B ; V_A * V_B]``."""
-        v_a, v_b = self.embed(u_a, block), self.embed(u_b, block)
+        of ``[V_A + V_B ; V_A * V_B]``; ``x_a``, ``x_b``: the two genes' gene-level
+        context inputs in those lines (lines, rows, width of each)."""
+        v_a, v_b = self.embed(u_a, block, x_a), self.embed(u_b, block, x_b)
         return torch.cat([(v_a + v_b).mean(0), (v_a * v_b).mean(0)], dim=-1)
 
     def head_score(
@@ -1067,11 +1079,16 @@ class GeneLineModel(nn.Module):
         line: Line,
         x_a: Mapping[str, Tensor] | None = None,
         x_b: Mapping[str, Tensor] | None = None,
+        xr_a: Mapping[str, Tensor] | None = None,
+        xr_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
-        """The pair head, in its form, on ``gene_pair``."""
+        """The pair head, in its form, on ``gene_pair``. A centred head on a block
+        ``line`` gives ``s_pair`` (``x_a``, ``x_b``: (lines, rows, width of each));
+        on one line it reads ``xr_a``, ``xr_b``, the two genes' gene-level context
+        inputs in the lines of ``line.reference`` (``pair_centre``)."""
         f, form = self.head, self.head_form
         if form in CENTERED and line.mean.dim() == 2:
-            centre = self.pair_centre(u_a, u_b, line)
+            centre = self.pair_centre(u_a, u_b, line, x_a, x_b)
             flag = combinatorial.unsqueeze(-1).to(centre.dtype)
             parts = [centre, flag]
             if self.subgroups:
@@ -1117,7 +1134,7 @@ class GeneLineModel(nn.Module):
             if line.reference is None:
                 raise ValueError("a centred head reads Line.reference")
             part = torch.cat([v_a + v_b, v_a * v_b], dim=-1) - self.pair_centre(
-                u_a, u_b, line.reference
+                u_a, u_b, line.reference, xr_a, xr_b
             )
             if form == "centered_detached":
                 part = part.detach()

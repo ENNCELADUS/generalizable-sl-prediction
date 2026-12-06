@@ -78,6 +78,10 @@ def test_each_ember_config_is_tx1_alone_with_one_change():
         "bulk_cell_embeddings": "data/ember_basal_embeddings/v1/bulk",
     }
     gene = {"cache": "data/sl_gene_in_line/v2/ember_gene", "merge": "add"}
-    assert load_config(Path("configs/sl/encoder_ember_gene.yaml")) == base | {
+    with_gene = load_config(Path("configs/sl/encoder_ember_gene.yaml"))
+    assert with_gene == base | {
         "model": base["model"] | {"gene_context_inputs": {"ember_gene": gene}}
     }
+    assert load_config(Path("configs/sl/encoder_ember_gene_centered.yaml")) == (
+        with_gene | {"model": with_gene["model"] | {"head": "centered"}}
+    )

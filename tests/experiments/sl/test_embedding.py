@@ -2333,6 +2333,49 @@ def test_the_centered_head_averages_to_s_pair_over_the_training_lines():
     assert not np.allclose(per_line[0], per_line[1], atol=1e-3)
 
 
+@pytest.mark.parametrize("merge", ("add", "scale"))
+@pytest.mark.parametrize("head", ("centered", "centered_detached"))
+def test_the_centered_head_with_a_gene_input_averages_to_s_pair(head, merge):
+    """SL protocol §17 with a gene-level context input: the centre reads each training
+    line's own gene-level inputs, so the mean of the score over the SL training lines
+    still equals ``s_pair`` (the ``mean_input`` control), and ``s_pair`` changes
+    when those inputs change."""
+    data, *_ = world()
+    generator = torch.Generator().manual_seed(1)
+    lines, genes = len(data.lines), len(data.genes)
+    table = torch.zeros(lines, genes + 1, 2)
+    table[:, :-1, 0] = torch.randn(lines, genes, generator=generator)
+    table[:, :-1, 1] = 1.0
+    data = dataclasses.replace(data, gene_context_inputs={"expression": table})
+    spec = {"expression": {"cache": None, "merge": merge}}
+    config = CONFIG | {
+        "model": CONFIG["model"] | {"head": head, "gene_context_inputs": spec}
+    }
+    pairs = embedding.pair_rows(data, config)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    for layer in (model.mean_token[-1], model.cell_token[-1],
+                  model.gene_input["expression"], model.head[1]):  # fmt: skip
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    controls = embedding.basal_input_controls(model, data, pairs, config)
+    rows = np.arange(0, len(data.rows), 10)
+    per_line = [
+        embedding.pair_scores(
+            model, data, pairs, rows, config,
+            lambda _line, r=r: embedding.one_line(model, data, r, None, None),
+        )
+        for r in data.training_lines.tolist()
+    ]  # fmt: skip
+    assert np.allclose(np.mean(per_line, axis=0), controls["mean_input"][rows],
+                       atol=1e-4)  # fmt: skip
+    assert not np.allclose(per_line[0], per_line[1], atol=1e-3)
+    moved = table.clone()
+    moved[data.training_lines.cpu(), :-1, 0] += 1.0
+    other = dataclasses.replace(data, gene_context_inputs={"expression": moved})
+    s_pair = embedding.basal_input_controls(model, other, pairs, config)["mean_input"]
+    assert not np.allclose(s_pair, controls["mean_input"], atol=1e-3)
+
+
 def test_the_centered_head_freezes_r_in_the_frozen_phase_and_trains_it_jointly():
     """SL protocol §17: ``fit_pairs`` leaves ``r`` at zero when the backbone is
     frozen and trains it in a whole-model phase."""
@@ -2393,8 +2436,9 @@ def test_each_centered_head_config_matches_tx1_and_refuses_unsupported_options(
     tmp_path: Path,
 ):
     """SL protocol §17: the two centred configs match ``head_decoupled_tx1.yaml``
-    except for ``model.head``, and ``load_config`` refuses ``model.pair_features``
-    with a centred head."""
+    except for ``model.head``; ``load_config`` refuses ``model.pair_features``, a
+    pair spread term and a ``head_film`` context input with a centred head, and
+    accepts a gene-level context input."""
     load = embedding.load_config
     base = load(Path("configs/sl/head_decoupled_tx1.yaml"))
     for head in ("centered", "centered_detached"):
@@ -2405,8 +2449,6 @@ def test_each_centered_head_config_matches_tx1_and_refuses_unsupported_options(
     for old, new in (
         ("  pair_features: null", wide),
         ("count: 1", "count: 8"),
-        ("  gene_context_inputs: {}",
-         "  gene_context_inputs: {expression: {cache: null, merge: add}}"),
         ("  context_inputs: {}",
          "  context_inputs: {text: {table: -, components: null, merge: head_film}}"),
     ):
@@ -2414,3 +2456,10 @@ def test_each_centered_head_config_matches_tx1_and_refuses_unsupported_options(
         (tmp_path / "bad.yaml").write_text(text.replace(old, new, 1))
         with pytest.raises(ValueError, match="centred"):
             load(tmp_path / "bad.yaml")
+    gene = "  gene_context_inputs: {expression: {cache: null, merge: add}}"
+    (tmp_path / "gene.yaml").write_text(
+        text.replace("  gene_context_inputs: {}", gene, 1)
+    )
+    assert load(tmp_path / "gene.yaml")["model"]["gene_context_inputs"] == {
+        "expression": {"cache": None, "merge": "add"}
+    }

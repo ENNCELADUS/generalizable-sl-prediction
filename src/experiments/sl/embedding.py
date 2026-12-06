@@ -156,11 +156,11 @@ the predicted dependency is the model's on the reference input). Both need
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
 is the mean of ``phi2`` over the SL training lines (``Data.training_lines``, every
-cell and no draw; ``reference_line``), and ``r`` starts at zero and stays frozen in
-the frozen phase of stage two. The mean of the score over the SL training lines
-equals ``s_pair``, which is the ``mean_input`` control. ``centered_detached``
-detaches ``phi2(c) - centre`` in the ``r`` term, so that term trains ``r`` alone
-and gives no gradient to the backbone.
+cell and no draw, each line with its own gene-level inputs; ``reference_line``), and
+``r`` starts at zero and stays frozen in the frozen phase of stage two. The mean of
+the score over the SL training lines equals ``s_pair``, which is the ``mean_input``
+control. ``centered_detached`` detaches ``phi2(c) - centre`` in the ``r`` term, so
+that term trains ``r`` alone and gives no gradient to the backbone.
 
 Three options widen what the model reads of a line (design
 docs/specs/2026-11-24-context-specific-sl-architecture-design.md, §5.4 and §6).
@@ -429,12 +429,11 @@ def load_config(path: Path) -> dict[str, Any]:
                 "cells.subgroups needs cell_embeddings, the linear, decoupled or "
                 "centred head, no line term, and a count from 1 to cells.per_step"
             )
-    # shortcut: the centre of the pair spread term and of a gene-level input is not
-    # computed; upgrade when the default backbone runs with this head
+    # shortcut: the centre of the pair spread term is not computed; upgrade when the
+    # default backbone runs with this head
     if model["head"] in CENTERED and (
         term is not None
         or features is not None
-        or model["gene_context_inputs"]
         or knowledge is not None
         or any(
             spec["merge"] == "head_film"
@@ -443,9 +442,9 @@ def load_config(path: Path) -> dict[str, Any]:
         or (subgroups is not None and int(subgroups["count"]) != 1)
     ):
         raise ValueError(
-            "a centred head needs line_term: null, model.pair_features: null, no "
-            "model.gene_context_inputs, model.knowledge_context: null, no context "
-            "input with merge head_film, and cells.subgroups null or count 1"
+            "a centred head needs line_term: null, model.pair_features: null, "
+            "model.knowledge_context: null, no context input with merge head_film, "
+            "and cells.subgroups null or count 1"
         )
     if model["fusion"] in ("gated", "loading") and (
         model["cell_token_zero_start"] or rate != 1.0
@@ -780,7 +779,8 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
     the basal mean token (a mean token dropout of 1 and cells for every line) the
     reference has none either: it is the ``no_cells`` control of every line, and
     the token map has no gradient. For a centred head, it is instead the block of
-    the SL training lines (``Data.training_lines``) with every cell and no draw."""
+    the SL training lines (``Data.training_lines``) with every cell, no draw and their
+    own gene-level inputs."""
     if model.head_form in CENTERED:
         return line_tokens(model, data, data.training_lines, None, None)
 
@@ -853,11 +853,14 @@ def row_scores(
     features: Callable[[Tensor, Tensor, Tensor], Tensor] | None,
 ) -> Tensor:
     """The SL logit of the row positions ``at`` read on ``tokens``; ``features``:
-    ``line_features`` of those tokens."""
+    ``line_features`` of those tokens. A centred head on one line also reads the two
+    genes' gene-level inputs in the training lines of its reference block."""
     a, b, flag = pairs.a[at], pairs.b[at], pairs.combinatorial[at]
+    reference = tokens.reference if model.head_form in CENTERED else None
     return model.pair(
         u[a], u[b], flag, tokens, tokens.of(a), tokens.of(b),
         None if features is None else features(a, b, flag),
+        *(() if reference is None else (reference.of(a), reference.of(b))),
     )  # fmt: skip
 
 
