@@ -1018,4 +1018,10 @@ PYTHONPATH=data/models/ember/EMBER:. .venv-tx1/bin/python hpc/ember/embed_lines.
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag encoders configs/sl/encoder_se600m.yaml \
   configs/sl/encoder_stack.yaml configs/sl/encoder_ember_cells.yaml configs/sl/encoder_ember_gene.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_encoders.yaml --run-id late_fusion_encoders_seeds012
+
+# the same arms on the centred head and on the head in two parts (SL protocol §18.1), then the two reports
+for h in centered decoupled; do for s in 0 1 2; do
+  hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag encoders_$h configs/sl/encoder_*_$h.yaml; done; done
+for h in centered decoupled; do .venv-pie/bin/python -m src.experiments.sl.late_fusion \
+  configs/sl/late_fusion_encoders_$h.yaml --run-id late_fusion_encoders_${h}_seeds012; done
 ```

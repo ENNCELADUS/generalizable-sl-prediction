@@ -1107,9 +1107,10 @@ reference, a line without cells, is an input that no line has.
 - **The line part trains its own weights alone** (`model.head: centered_detached`): the same score with the term
   $r \cdot \text{sg}\big(\phi - \bar\phi\big)$, so the term gives a gradient to $r$ and none to the basal read
   and the gene vectors, which get the gradients of the linear head and of GeneEffect.
-- **Limits of the code** (the config refuses the rest): no gene-level context input, pair features, line term,
-  knowledge context or FiLM input of the head, and one subgroup at most (there the pair spread term of the linear
-  head is zero, so its centre is zero).
+- **Limits of the code** (the config refuses the rest): no pair features, line term, knowledge context or FiLM
+  input of the head, and one subgroup at most (there the pair spread term of the linear head is zero, so its
+  centre is zero). A gene-level context input is read in the centre with each training line's own values (since
+  2026-12-06, `811e2d1`; §18).
 - **Runs** (Tx1 alone, `fusion_cell_mean_adapter` backbone; seeds 0 to 2, `--tag centered`, run ids
   `<config>_seed{0,1,2}_centered`): `head_centered_tx1`, `head_centered_detached_tx1`. Base: Tx1 alone with the
   linear head (`fusion_cell_mean_adapter_seed{0,1,2}_pairhead`). Report: `configs/sl/late_fusion_centered.yaml`.
@@ -1312,3 +1313,145 @@ not run).
   frozen; the lines differ in their gene tables, and 216 lines are smaller than a Stack set; EMBER alone reads
   pseudo-cells that are far from its real cells on the bulk-only lines; the 5 test lines without measured
   GeneEffect decide nothing (§3).
+
+### 18.1 The encoders on the heads of Gates 4 and 5, and a nonlinear probe (2026-12-06)
+
+The question: §18 ran the encoders with the linear head and read them with a linear ridge. Does an encoder help on
+the heads of §16 and §17, or hold a nonlinear line part that a linear ridge misses? The caches of §18 are used
+again; the runs of §18 are not changed.
+
+- **Code** (`811e2d1`, written by an Opus subagent from a fixed brief, read here): the centred head reads a
+  gene-level context input. The centre is the mean over the training lines of `[V_A + V_B ; V_A ⊙ V_B]`, each `V`
+  read with that line's own values of the two genes (`pair_centre`; `row_scores` gives them from the reference
+  block). A test shows that the mean of the score over the training lines equals `s_pair` with a gene-level input
+  (merge `add` and `scale`, both centred forms).
+- **Runs.** `configs/sl/encoder_{se600m,stack,ember_cells,ember_gene}_{centered,decoupled}.yaml` (the configs of
+  §18 with `model.head` changed), seeds 0 to 2, `--tag encoders_centered` and `--tag encoders_decoupled` (24 runs,
+  no failure). Bases: Tx1 alone on the same head (`head_centered_tx1_seed{0,1,2}_centered`,
+  `head_decoupled_tx1_seed{0,1,2}_reference`). Reports: `configs/sl/late_fusion_encoders_{centered,decoupled}.yaml`
+  (H20 `outputs/sl/late_fusion/late_fusion_encoders_{centered,decoupled}_seeds012/results.md`); readings: H20
+  `outputs/inspect/code/encoder_head_parts.py` (`outputs/inspect/encoders/head_parts_{centered,decoupled}.{txt,json}`).
+- **Results.** Mean of three seeds, the mean of the four metrics, mean over lines (higher is better; best in bold):
+
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | default (linear head, `head_linear`) | 0.536 | 0.533 | **0.512** |
+  | *Centred head* | | | |
+  | Tx1-3B alone (base) | 0.536 | 0.528 | 0.491 |
+  | SE-600M alone | 0.527 | 0.527 | 0.482 |
+  | Stack-Large alone | 0.538 | **0.536** | 0.496 |
+  | EMBER alone | 0.531 | 0.528 | 0.482 |
+  | Tx1-3B alone with EMBER's gene vectors | 0.535 | 0.530 | 0.491 |
+  | *Head in two parts, fixed reference* | | | |
+  | Tx1-3B alone (base) | 0.539 | 0.533 | 0.497 |
+  | SE-600M alone | 0.535 | 0.528 | 0.490 |
+  | Stack-Large alone | **0.540** | **0.536** | 0.493 |
+  | EMBER alone | 0.532 | 0.530 | 0.485 |
+  | Tx1-3B alone with EMBER's gene vectors | 0.536 | 0.531 | 0.495 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | default | 0.314 | **0.804** | 0.531 | 0.484 | **0.302** | **0.808** | **0.481** | **0.458** |
+  | *Centred head* | | | | | | | | |
+  | Tx1-3B alone | 0.317 | 0.796 | 0.520 | 0.479 | 0.289 | 0.788 | 0.457 | 0.430 |
+  | SE-600M alone | 0.316 | 0.791 | 0.523 | 0.479 | 0.282 | 0.774 | 0.449 | 0.422 |
+  | Stack-Large alone | 0.322 | 0.795 | **0.537** | **0.489** | 0.294 | 0.777 | 0.474 | 0.442 |
+  | EMBER alone | 0.323 | 0.793 | 0.516 | 0.479 | 0.297 | 0.779 | 0.435 | 0.419 |
+  | Tx1-3B alone with EMBER's gene vectors | 0.323 | 0.794 | 0.522 | 0.483 | 0.290 | 0.782 | 0.458 | 0.432 |
+  | *Head in two parts* | | | | | | | | |
+  | Tx1-3B alone | **0.325** | 0.797 | 0.525 | 0.487 | 0.297 | 0.788 | 0.465 | 0.437 |
+  | SE-600M alone | 0.320 | 0.793 | 0.521 | 0.479 | 0.289 | 0.780 | 0.461 | 0.432 |
+  | Stack-Large alone | **0.325** | 0.795 | 0.535 | **0.490** | 0.299 | 0.779 | 0.458 | 0.438 |
+  | EMBER alone | **0.325** | 0.792 | 0.520 | 0.482 | 0.295 | 0.776 | 0.445 | 0.424 |
+  | Tx1-3B alone with EMBER's gene vectors | 0.322 | 0.794 | 0.524 | 0.483 | 0.296 | 0.783 | 0.464 | 0.437 |
+
+  Differences in the mean of the four metrics, paired line bootstrap, validation / 16 test lines:
+
+  | Arm | Minus Tx1-3B alone on the same head | Minus the same encoder on the linear head | Own score minus the mean score on four other lines' inputs |
+  | --- | ---: | ---: | ---: |
+  | *Centred head* | | | |
+  | Tx1-3B alone | | +0.004 [+0.001, +0.007] / −0.001 [−0.005, +0.003] | +0.002 [−0.001, +0.006] / +0.001 [−0.003, +0.005] |
+  | SE-600M alone | −0.009 [−0.016, −0.004] / −0.001 [−0.006, +0.005] | +0.001 [−0.004, +0.006] / +0.002 [−0.002, +0.005] | −0.003 [−0.005, −0.001] / −0.002 [−0.004, +0.001] |
+  | Stack-Large alone | +0.002 [−0.005, +0.008] / +0.008 [+0.004, +0.012] | +0.005 [+0.003, +0.008] / +0.005 [+0.001, +0.009] | +0.003 [−0.000, +0.007] / +0.002 [−0.003, +0.007] |
+  | EMBER alone | −0.005 [−0.010, −0.000] / −0.001 [−0.007, +0.007] | −0.000 [−0.002, +0.001] / −0.002 [−0.003, −0.000] | −0.000 [−0.003, +0.002] / −0.003 [−0.005, −0.001] |
+  | Tx1-3B alone with EMBER's gene vectors | −0.001 [−0.008, +0.005] / +0.002 [−0.003, +0.008] | +0.002 [−0.000, +0.004] / +0.003 [+0.001, +0.005] | +0.003 [−0.000, +0.007] / +0.002 [−0.002, +0.005] |
+  | *Head in two parts* | | | |
+  | Tx1-3B alone | | +0.007 [+0.002, +0.012] / +0.004 [−0.002, +0.009] | +0.002 [−0.002, +0.006] / +0.004 [−0.003, +0.010] |
+  | SE-600M alone | −0.004 [−0.009, +0.001] / −0.005 [−0.011, +0.002] | +0.009 [+0.004, +0.014] / +0.003 [−0.003, +0.009] | +0.001 [−0.003, +0.004] / −0.000 [−0.005, +0.003] |
+  | Stack-Large alone | +0.001 [−0.007, +0.010] / +0.003 [−0.003, +0.010] | +0.008 [+0.003, +0.014] / +0.005 [−0.001, +0.012] | +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] |
+  | EMBER alone | −0.008 [−0.013, −0.002] / −0.003 [−0.011, +0.006] | +0.001 [−0.001, +0.002] / +0.001 [−0.002, +0.004] | +0.000 [−0.001, +0.002] / −0.000 [−0.002, +0.001] |
+  | Tx1-3B alone with EMBER's gene vectors | −0.004 [−0.012, +0.004] / −0.002 [−0.007, +0.003] | +0.003 [−0.001, +0.007] / +0.004 [−0.001, +0.009] | +0.001 [−0.003, +0.005] / +0.001 [−0.002, +0.004] |
+
+  Against the default, the two Stack-Large arms are +0.002 [−0.014, +0.017] / +0.003 [−0.011, +0.015] (centred)
+  and +0.004 [−0.010, +0.018] / +0.003 [−0.012, +0.017] (two parts).
+- **Readings of the line part** (three seeds; held-out lines validation / test):
+  - *Centred head, score minus `s_pair` (the `mean_input` control):* SE-600M −0.004 [−0.007, −0.002] / −0.003
+    [−0.005, −0.001]; Stack-Large −0.000 [−0.002, +0.003] / +0.000 [−0.003, +0.004]; EMBER alone +0.000 [−0.002,
+    +0.002] / −0.002 [−0.003, −0.000]; with EMBER's gene vectors −0.000 [−0.003, +0.003] / +0.000 [−0.002, +0.004].
+    On the 80 training lines: +0.008, +0.015, +0.002, +0.014 (Tx1-3B alone +0.016). The share of the variance of
+    $\Delta s$ inside a line that is the same on five inputs: 0.23 / 0.33, 0.11 / 0.06, 0.14 / 0.12, 0.14 / 0.11
+    (Tx1-3B alone 0.13 / 0.07). $\lVert r \rVert / \lVert w \rVert$: 0.22 to 0.84.
+  - *Head in two parts, score minus the score without cells (here equal to `mean_input`, except with EMBER's gene
+    vectors):* SE-600M +0.021 [+0.013, +0.030] / +0.008 [+0.001, +0.015]; Stack-Large +0.009 [+0.003, +0.015] /
+    +0.006 [+0.000, +0.010]; EMBER alone +0.002 [−0.000, +0.003] / +0.000 [−0.001, +0.001]; with EMBER's gene
+    vectors +0.019 [+0.012, +0.027] / +0.014 [+0.007, +0.021] (Tx1-3B alone +0.007 / +0.002). The share of
+    $\Delta s$ that is the same on five inputs: 0.54 / 0.63, 0.25 / 0.24, 0.25 / 0.25, 0.67 / 0.65 (Tx1-3B alone
+    0.24 / 0.24). $\lVert w_d \rVert / \lVert w_p \rVert$: 1.19 to 4.24.
+  - *Every arm:* `line_dependence` 0.92 to 1.00 (EMBER alone 0.996 to 0.999); the line part of GeneEffect in the
+    trained model −0.02 to 0.07 (per seed); the chosen phase is 1 in every run.
+  - *Late fusion* of two encoders on one head minus the two-seed means of the two arms: −0.002 to +0.002 on
+    validation and on test for every pair (centred and two parts). On the centred head the rank correlation of two
+    runs in a line is 0.68 to 0.76 for two encoders and 0.65 to 0.77 for two seeds of one arm.
+- **Nonlinear probe** (H20 `outputs/inspect/code/encoder_line_part_nonlinear.py`, written and run by an Opus
+  subagent from a fixed brief, read here; `outputs/inspect/encoders/line_part_nonlinear.{json,log}`). The line part
+  of GeneEffect read from each line's mean cell embedding by a linear kernel ridge (the probe of §18; it gives back
+  `line_part.json` to 1e-5), an RBF kernel ridge (bandwidth `1 / (c · median squared distance)`, `c` 0.25 to 16)
+  and a one-hidden-layer MLP (256 or 512 units, GELU, dropout, weight decay, three seeds, the epoch chosen by the
+  validation measure). Two designs: fit on the 928 fit lines and read on the SL lines (every choice on the 12
+  validation lines); and five folds of deposits on the 415 single-cell training lines with GeneEffect (the lines
+  and folds of the cell-set probe; choices on an inner split by deposit; 17,609 genes). Fit → SL lines
+  (validation / test):
+
+  | Input | Linear ridge | RBF ridge | MLP |
+  | --- | ---: | ---: | ---: |
+  | Expression row of the line | 0.178 / 0.161 | 0.179 / 0.162 | 0.218 / 0.137 |
+  | Tx1-3B | 0.126 / 0.157 | 0.127 / 0.150 | 0.154 / 0.164 |
+  | SE-600M, `[CLS]` | 0.163 / 0.158 | 0.163 / 0.154 | 0.192 / 0.151 |
+  | SE-600M, `[CLS]` and the dataset part | 0.167 / 0.152 | 0.166 / 0.156 | 0.194 / 0.146 |
+  | Stack-Large | 0.139 / 0.125 | 0.140 / 0.119 | 0.159 / 0.097 |
+  | EMBER, cells | 0.122 / 0.092 | 0.104 / 0.112 | 0.135 / 0.111 |
+
+  Folds (mean over lines; nonlinear minus linear, paired line bootstrap):
+
+  | Input | Linear | RBF minus linear | MLP minus linear |
+  | --- | ---: | ---: | ---: |
+  | Expression row (413 lines) | 0.109 | −0.002 [−0.002, −0.001] | −0.004 [−0.007, −0.000] |
+  | Tx1-3B | 0.100 | −0.001 [−0.002, −0.000] | −0.004 [−0.009, +0.002] |
+  | SE-600M, `[CLS]` | 0.097 | −0.001 [−0.002, −0.000] | +0.001 [−0.004, +0.006] |
+  | SE-600M, `[CLS]` and the dataset part | 0.101 | −0.002 [−0.003, −0.001] | −0.001 [−0.005, +0.004] |
+  | Stack-Large | 0.092 | +0.001 [+0.000, +0.002] | −0.007 [−0.012, −0.003] |
+  | EMBER, cells | 0.058 | −0.002 [−0.004, +0.002] | +0.005 [+0.001, +0.009] |
+
+  The MLP's validation numbers above are chosen on the same 12 lines and are high by selection; read the MLP on
+  test and in the folds.
+- **What the record shows.**
+  1. *No encoder is above Tx1-3B alone on either head on validation*, the rule that compares arms (§3). Stack-Large
+     on the centred head is above it on the 16 test lines (+0.008 [+0.004, +0.012]) and not on validation (+0.002
+     [−0.005, +0.008]); its score minus `s_pair` is 0.000, so the gain is in the pair part, not in the line. No arm
+     differs from the default.
+  2. *Neither head makes an encoder use the line.* The own score is not above the mean score on four other lines'
+     inputs in any arm (−0.003 to +0.004). On the head in two parts the score with cells is above the score without
+     them (SE-600M +0.021 on validation), and that gain is the same with another line's cells: a term that any
+     line's cells give, as §16 found for Tx1-3B (0.54 to 0.67 of $\Delta s$ is the same on five inputs for SE-600M
+     and for EMBER's gene vectors). On the centred head the line part is a memory of the training lines, as in §17.
+  3. *The encoders make the same errors on every head* (late fusion −0.002 to +0.002 against a two-seed mean).
+  4. *There is no nonlinear line part that the linear probe misses.* In the folds the RBF ridge and the MLP are at
+     or below the linear ridge for every input (largest gains +0.001 and +0.005, Stack-Large and EMBER, the weakest
+     input); on test the RBF ridge is within 0.007 of it and the MLP gains only for EMBER (+0.019) and Tx1-3B
+     (+0.007), neither of which holds in the folds. No input is above the expression row with a linear ridge.
+- **Reading.** The result of §18 holds on the heads of Gates 4 and 5 and with a nonlinear reader of the input: the
+  frozen encoder is not the limit, and neither head gives the line a use in held-out lines. The base stays the
+  default; the next direction is the user's decision.
+- **Limits.** One layout of the basal read (the mean cell embedding with the conditional adapter); frozen encoders;
+  the MLP grid has 12 configurations of one hidden layer; the inner split of a fold holds one large deposit; the 5
+  test lines without measured GeneEffect decide nothing (§3).
