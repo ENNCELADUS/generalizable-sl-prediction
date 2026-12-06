@@ -41,6 +41,7 @@ def model(
     knowledge: tuple[str, int | None] | None = None,
     input_norm: bool = False,
     pair_features: bool = False,
+    pair_channels: dict[str, int] | None = None,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -62,6 +63,7 @@ def model(
         knowledge=knowledge,
         input_norm=input_norm,
         pair_features=pair_features,
+        pair_channels=pair_channels,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -916,12 +918,107 @@ def test_the_centered_head_starts_as_the_linear_head_and_is_symmetric(head):
         moved = built.pair(a, b, flag, one)
         assert not torch.allclose(moved, start, atol=1e-3)
         assert torch.allclose(moved, built.pair(b, a, flag, one), atol=1e-5)
-        per_line = torch.stack([
-            built.pair(a, b, flag, block.one(i)._replace(reference=block))
-            for i in range(len(expression))
-        ])
+        per_line = torch.stack(
+            [
+                built.pair(a, b, flag, block.one(i)._replace(reference=block))
+                for i in range(len(expression))
+            ]
+        )
         assert torch.allclose(
             per_line.mean(0), built.pair(a, b, flag, block), atol=1e-5
         )
     with pytest.raises(ValueError, match="reference"):
         built.pair(a, b, flag, block.one(0))
+
+
+def test_a_model_with_channels_starts_as_the_model_without_them():
+    plain = model(head="decoupled")
+    built = model(head="decoupled", pair_channels={"r": 2, "g": 1})
+    assert set(plain.state_dict()) <= set(built.state_dict())
+    assert all(
+        torch.equal(v, built.state_dict()[k]) for k, v in plain.state_dict().items()
+    )
+    assert not any(t.weight.any() for t in built.pair_channel_terms.values())
+    expression, cells, mask = inputs()
+    block = built.tokens(expression, cells, mask)
+    reference = built.tokens(torch.zeros(1, EXPRESSION)).one(0)
+    line = block.one(0)._replace(reference=reference)
+    u = built.gene_vectors()
+    a, b, flag = u[:4], u[4:8], torch.ones(4, dtype=torch.bool)
+    channels = {"r": torch.randn(4, 2), "g": torch.randn(4, 1)}
+    with torch.no_grad():
+        assert torch.equal(
+            built.pair(a, b, flag, line, channels=channels),
+            plain.pair(a, b, flag, line),
+        )
+
+
+def test_the_channel_term_is_in_the_head_parameters_and_reads_its_columns():
+    built = model(head="decoupled", pair_channels={"r": 2, "g": 1})
+    head_params = built.head_parameters()
+    channel_params = list(built.pair_channel_terms.parameters())
+    assert len(channel_params) == 2
+    assert [id(p) for p in head_params[-2:]] == [id(p) for p in channel_params]
+    assert not ({id(p) for p in channel_params} & {id(p) for p in built.backbone()})
+    expression, cells, mask = inputs()
+    block = built.tokens(expression, cells, mask)
+    reference = built.tokens(torch.zeros(1, EXPRESSION)).one(0)
+    line = block.one(0)._replace(reference=reference)
+    # Line.channels is the last field and is not kept by one() or block()
+    assert Line._fields[-1] == "channels"
+    with_channels = line._replace(channels={"r": torch.randn(4, 2)})
+    assert with_channels.block().channels is None
+    assert block._replace(channels={"r": torch.randn(3, 4, 2)}).one(0).channels is None
+    u = built.gene_vectors()
+    a, b, flag = u[:4], u[4:8], torch.ones(4, dtype=torch.bool)
+    channels = {"r": torch.randn(4, 2), "g": torch.randn(4, 1)}
+    with torch.no_grad():
+        start = built.pair(a, b, flag, line, channels=channels)
+        torch.nn.init.normal_(built.pair_channel_terms["r"].weight, std=0.5)
+        torch.nn.init.normal_(built.pair_channel_terms["g"].weight, std=0.5)
+        expected = (
+            start
+            + channels["r"] @ built.pair_channel_terms["r"].weight[0]
+            + channels["g"] @ built.pair_channel_terms["g"].weight[0]
+        )
+        assert torch.allclose(
+            built.pair(a, b, flag, line, channels=channels), expected, atol=1e-5
+        )
+
+
+def test_a_channel_mismatch_is_refused():
+    plain = model(head="decoupled")
+    built = model(head="decoupled", pair_channels={"r": 2})
+    expression, cells, mask = inputs()
+    reference = built.tokens(torch.zeros(1, EXPRESSION)).one(0)
+    line = built.tokens(expression, cells, mask).one(0)._replace(reference=reference)
+    u = built.gene_vectors()
+    a, b, flag = u[:4], u[4:8], torch.ones(4, dtype=torch.bool)
+    channels = {"r": torch.randn(4, 2)}
+    with pytest.raises(ValueError, match="pair channels"):
+        built.pair(a, b, flag, line)
+    with pytest.raises(ValueError, match="pair channels"):
+        plain.pair(a, b, flag, line, channels=channels)
+    with pytest.raises(ValueError, match="pair channels"):
+        plain.pair(a, b, flag, line, channels={})
+    with pytest.raises(ValueError, match="pair channels"):
+        built.pair(a, b, flag, line, channels={"other": torch.randn(4, 2)})
+    with pytest.raises(ValueError, match="pair channels"):
+        built.pair(
+            a,
+            b,
+            flag,
+            line,
+            channels={"r": torch.randn(4, 2), "extra": torch.randn(4, 1)},
+        )
+    with pytest.raises(ValueError, match="pair channels"):
+        built.pair(a, b, flag, line, channels={})
+
+
+def test_a_model_without_channels_has_no_new_state_key():
+    none_model = model(head="decoupled", pair_channels=None)
+    empty_model = model(head="decoupled", pair_channels={})
+    assert not [k for k in none_model.state_dict() if "pair_channel" in k]
+    assert not [k for k in empty_model.state_dict() if "pair_channel" in k]
+    assert set(none_model.state_dict()) == set(empty_model.state_dict())
+    empty_model.load_state_dict(none_model.state_dict(), strict=True)

@@ -55,6 +55,12 @@ With ``pair_features`` the score adds ``w_x . x``, ``x`` the pair features of th
 that ``pair`` is given (``pair_in_line``, as a difference from the reference input);
 ``w_x`` starts at zero.
 
+With ``pair_channels`` the score adds one linear term ``w_m . x_m`` for each named
+channel ``m``, where ``x_m`` is the per-pair-centred channel value of the line that
+``pair`` is given (``Line.channels`` on the line's pairs). Each ``w_m`` starts at zero
+without a bias, so the untrained model is the model without channels, and the
+reference input reads zeros.
+
 The ``centered`` head adds a centred line-deviation term to the ``linear`` head (SL
 protocol §17). ``centre(A, B)`` is the mean over the training lines ``R``
 (``Line.reference``, a block of lines) of ``phi2(V_A(r), V_B(r))``, each ``V`` read
@@ -232,7 +238,8 @@ class Line(NamedTuple):
     presence flag (None: the line reads no knowledge context); ``reference``, the
     ``Line`` of the reference input, which the ``decoupled`` head reads, or a block
     ``Line`` of the training lines (leading dimension: lines) for a centred head
-    (``one`` and ``block`` do not keep it)."""
+    (``one`` and ``block`` do not keep it); ``channels``, each named pair channel's
+    table of the line (pairs, width; ``one`` and ``block`` do not keep it)."""
 
     mean: Tensor
     cells: Tensor | None = None
@@ -243,6 +250,7 @@ class Line(NamedTuple):
     prior: Tensor | None = None
     context: Tensor | None = None
     reference: Line | None = None
+    channels: Mapping[str, Tensor] | None = None
 
     def of(self, index: Tensor) -> dict[str, Tensor]:
         """The gene-level context inputs of the genes at ``index``."""
@@ -506,7 +514,10 @@ class GeneLineModel(nn.Module):
     ``cell_token_zero_start``: the cell token map ends in a zero layer (false: the
     layer keeps its start weights, so the untrained basal state of a line with cells
     is not 0 and its first gradients change with the line). ``pair_features``: the
-    score adds a linear term on the pair features that ``pair`` is given."""
+    score adds a linear term on the pair features that ``pair`` is given.
+    ``pair_channels``: None or a mapping from each named pair channel to its width;
+    the score adds a zero-initialised bias-free linear term on each channel that
+    ``pair`` is given."""
 
     def __init__(
         self,
@@ -529,6 +540,7 @@ class GeneLineModel(nn.Module):
         state_norm: bool = False,
         cell_token_zero_start: bool = True,
         pair_features: bool = False,
+        pair_channels: Mapping[str, int] | None = None,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -671,6 +683,9 @@ class GeneLineModel(nn.Module):
         # eps = 1: the identity near a zero state, a bounded state far from it
         self.state_norm = nn.RMSNorm(WIDTH, eps=1.0) if state_norm else nn.Identity()
         self.pair_term = _zero_term(PAIR_WIDTH) if pair_features else None
+        self.pair_channel_terms = nn.ModuleDict(
+            {name: _zero_term(width) for name, width in (pair_channels or {}).items()}
+        )
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -682,6 +697,7 @@ class GeneLineModel(nn.Module):
             *(self.knowledge_parameters()
               if self.knowledge_form == "pair_attention" else []),
             *([] if self.pair_term is None else self.pair_term.parameters()),
+            *self.pair_channel_terms.parameters(),
         ]  # fmt: skip
 
     def knowledge_parameters(self) -> list[nn.Parameter]:
@@ -1034,10 +1050,13 @@ class GeneLineModel(nn.Module):
         features: Tensor | None = None,
         xr_a: Mapping[str, Tensor] | None = None,
         xr_b: Mapping[str, Tensor] | None = None,
+        channels: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
         """SL logits (rows,) of rows (A, B) of one line: ``head_score``; with
         ``pair_features``, plus the linear term on ``features`` (rows,
-        ``PAIR_WIDTH``), which a model without that term refuses; and, with the
+        ``PAIR_WIDTH``), which a model without that term refuses; with
+        ``pair_channels``, plus one linear term per named channel in ``channels``
+        (each (rows, width)), refused on any presence or name mismatch; and, with the
         pair-level knowledge form, its pair term. The same for (A, B) and (B, A).
         ``xr_a``, ``xr_b``: ``head_score``."""
         score = self.head_score(u_a, u_b, combinatorial, line, x_a, x_b, xr_a, xr_b)
@@ -1047,6 +1066,19 @@ class GeneLineModel(nn.Module):
             )
         if features is not None:
             score = score + self.pair_term(features).squeeze(-1)
+        if (channels is None) != (len(self.pair_channel_terms) == 0):
+            raise ValueError(
+                "pair channels: a model with pair_channels reads them, no other does"
+            )
+        if channels is not None:
+            if set(channels) != set(self.pair_channel_terms):
+                raise ValueError(
+                    "pair channels: names "
+                    f"{sorted(channels)} do not match "
+                    f"{sorted(self.pair_channel_terms)}"
+                )
+            for name, term in self.pair_channel_terms.items():
+                score = score + term(channels[name]).squeeze(-1)
         if self.knowledge_form != "pair_attention" or line.context is None:
             return score
         tokens = torch.cat([u_a[..., WIDTH:], u_b[..., WIDTH:]], dim=-1)
