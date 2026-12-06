@@ -375,12 +375,12 @@ def test_fit_context_and_manifest_wire_base_data_and_refuse_drift(
     with pytest.raises(ValueError, match="other settings"):
         second_order.open_root_manifest(context)
 
-    # main dispatches to an unimplemented step (reporters is Task 7)
+    # main dispatches to an unimplemented step (hallmark is Task 16)
     monkeypatch.setattr(second_order, "load_config", lambda p: cfg)
-    with pytest.raises(NotImplementedError, match="reporters"):
+    with pytest.raises(NotImplementedError, match="hallmark"):
         context.fit = ["F1", "F2", "F3"]
         monkeypatch.setattr(second_order, "fit_context", lambda c: context)
-        second_order.main(["dummy.yaml", "--steps", "reporters"])
+        second_order.main(["dummy.yaml", "--steps", "hallmark"])
 
 
 # ---------------------------------------------------------------------------
@@ -813,3 +813,1116 @@ def test_natural_loss_is_a_damaging_call_a_deep_loss_or_a_low_and_rare_expressio
     assert bool(loss.loc[fit[-1], "G0"]) is False
     assert bool(loss.loc[fit[-1], "G1"]) is False
     assert not loss["MISSING_GENE"].any()
+
+
+# ---------------------------------------------------------------------------
+# Task 7: reporters and the four reporter caches
+# ---------------------------------------------------------------------------
+
+
+def _make_reporter_context(
+    tmp_path: Path,
+    *,
+    genes: list[str],
+    selective: list[str],
+    fit: list[str],
+    sl_train: list[str],
+    sl_held: list[str],
+    gene_effect: pd.DataFrame,
+    rows: pd.DataFrame,
+    paralogs: pd.DataFrame,
+    complexes: pd.DataFrame,
+    hallmark: pd.DataFrame,
+    lineages: dict[str, str] | None = None,
+) -> second_order.FitContext:
+    """Build a lightweight synthetic FitContext for reporter and coverage tests."""
+    from types import SimpleNamespace
+    import torch
+
+    from src.linear_model.reference import Reference
+    from src.linear_model.targets import Definitions
+
+    sl = [*sl_train, *sl_held]
+    all_lines = [*fit, *sl]
+    line_pos = {m: i for i, m in enumerate(all_lines)}
+    gene_pos = {g: i for i, g in enumerate(genes)}
+
+    mu = gene_effect.reindex(index=fit, columns=genes).mean(axis=0).fillna(0.0)
+    sd = gene_effect.reindex(index=fit, columns=genes).std(axis=0).fillna(1.0)
+    sd = sd.where(sd > 0.0, 1.0)
+    definitions = Definitions(
+        genes=tuple(genes),
+        gene_means=mu,
+        selective=tuple(selective),
+        variable=tuple(genes),
+        residual_scale=sd,
+    )
+    split = FixedSplit(
+        train=tuple([*fit, *sl_train]),
+        val=tuple(sl_held[:1]),
+        test=tuple(sl_held[1:]),
+    )
+    rows_aug = rows.copy()
+    rows_aug["line"] = [line_pos[m] for m in rows_aug["model_id"]]
+    rows_aug["a"] = [gene_pos.get(g, -1) for g in rows_aug["gene_a"]]
+    rows_aug["b"] = [gene_pos.get(g, -1) for g in rows_aug["gene_b"]]
+
+    side = pd.Index(fit, name="model_id")
+    reference = Reference(
+        paralogs=paralogs,
+        complexes=complexes,
+        hallmark=hallmark,
+        progeny=pd.DataFrame({"pathway": [], "gene": [], "weight": []}),
+        drivers=pd.DataFrame({"KRAS": 0}, index=side),
+        msi=pd.Series(0.0, index=side),
+    )
+    lin_map = lineages or {m: "Lung" for m in all_lines}
+    models = pd.DataFrame(
+        {
+            "patient_id": all_lines,
+            "lineage": [lin_map.get(m, "Lung") for m in all_lines],
+        },
+        index=all_lines,
+    )
+    base = SimpleNamespace(
+        split=split,
+        gene_effect=gene_effect,
+        definitions=definitions,
+        models=models,
+        reference=reference,
+        bridge=None,
+        config={},
+    )
+    data = SimpleNamespace(
+        lines=all_lines,
+        genes=list(genes),
+        rows=rows_aug,
+        fit=torch.arange(len(fit), dtype=torch.long),
+        training_lines=torch.tensor([line_pos[m] for m in sl_train], dtype=torch.long),
+    )
+    cfg = second_order.load_config(Path("configs/sl/second_order.yaml"))
+    cfg["out"] = str(tmp_path / "out")
+    cfg["gene_in_line"] = str(tmp_path / "gene_in_line")
+    return second_order.FitContext(
+        config=cfg,
+        data=data,
+        base=base,
+        fit=list(fit),
+        sl=sl,
+        training=list(sl_train),
+        definitions=definitions,
+        split=split,
+    )
+
+
+def _write_gil_cache(
+    root: Path,
+    name: str,
+    genes: list[str],
+    per_line: dict[str, np.ndarray],
+) -> None:
+    """Write a synthetic gene-in-line cache
+    (``<root>/<name>/{genes.json,<ModelID>.npy}``)."""
+    directory = root / name
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "genes.json").write_text(json.dumps(genes))
+    for model_id, arr in per_line.items():
+        np.save(directory / f"{model_id}.npy", np.asarray(arr, dtype=np.float16))
+
+
+def test_reporters_are_selective_and_exclude_the_pair_and_its_paralogs(tmp_path):
+    genes = ["A", "B", "PA", "PB", "NONSEL", "R1", "R2", "R3"]
+    selective = ["A", "B", "PA", "PB", "R1", "R2", "R3"]  # NONSEL excluded
+    fit = [f"F{i}" for i in range(20)]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+
+    rng = np.random.default_rng(10)
+    sig = rng.normal(size=len(fit))
+    ge_data = rng.normal(0.0, 1.0, size=(len(fit) + 2, len(genes)))
+    ge = pd.DataFrame(ge_data, index=[*fit, *sl_train, *sl_held], columns=genes)
+    # Plant perfect correlation on fit lines between B and PA, PB, NONSEL, R2.
+    for col in ("B", "PA", "PB", "NONSEL", "R2"):
+        ge.loc[fit, col] = sig
+
+    paralogs = pd.DataFrame(
+        {"gene": ["A", "B"], "paralog": ["PA", "PB"], "identity": [70.0, 65.0]}
+    )
+    # Complex 1 holds A, B, PA, PB, NONSEL, R1 -> only R1 is a valid candidate.
+    complexes = pd.DataFrame(
+        {"complex_id": [1] * 6, "gene": ["A", "B", "PA", "PB", "NONSEL", "R1"]}
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "val", "train"],
+            "model_id": ["SL0", "SL1", "SL0"],
+            "design": ["combinatorial", "combinatorial", "anchor"],
+            "condition": ["genetic", "genetic", "genetic"],
+            "study_id": ["S0", "S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL1", "S0:SL0:drug"],
+            "gene_a": ["A", "A", "drug:olaparib"],
+            "gene_b": ["B", "B", "B"],
+            "label": [1, 0, 1],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=selective,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    keys, _ = second_order.pair_keys(rows)
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[fit[:18], "A"] = True
+
+    positions, weights, _ = second_order.reporter_sets(ctx, keys, loss)
+    pair_idx = int(keys.index[(keys["gene_a"] == "A") & (keys["gene_b"] == "B")][0])
+    drug_idx = int(keys.index[keys["gene_a"] == "drug:olaparib"][0])
+
+    rep_genes = {genes[i] for i in positions[pair_idx]}
+    assert rep_genes == {"R1", "R2"}
+    assert rep_genes.isdisjoint({"A", "B", "PA", "PB", "NONSEL"})
+    assert rep_genes <= set(selective)
+    # Drug anchor has no reporter even though B is in complex 1.
+    assert len(positions[drug_idx]) == 0
+    assert len(weights[drug_idx]) == 0
+
+
+def test_co_complex_reporters_weigh_one_for_both_genes_and_half_for_one(tmp_path):
+    genes = ["A", "B", "C", "D", "R_BOTH", "R_A", "R_B", "R_C", "P_A"]
+    selective = list(genes)
+    fit = [f"F{i}" for i in range(20)]
+    ge = pd.DataFrame(0.0, index=[*fit, "SL0", "SL1"], columns=genes)
+    # Complex 1: {A, B, R_BOTH}; Complex 2: {A, R_A}; Complex 3: {B, R_B}.
+    # Complex 4: {C, D, P_A} (P_A is a paralog of C so excluded -> no shared candidate);
+    # Complex 5: {C, R_C} -> fallback to weight 0.5 for R_C.
+    complexes = pd.DataFrame(
+        {
+            "complex_id": [1, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5],
+            "gene": [
+                "A",
+                "B",
+                "R_BOTH",
+                "A",
+                "R_A",
+                "B",
+                "R_B",
+                "C",
+                "D",
+                "P_A",
+                "C",
+                "R_C",
+            ],
+        }
+    )
+    paralogs = pd.DataFrame({"gene": ["C"], "paralog": ["P_A"], "identity": [80.0]})
+    # Also test combination with Source 2 to confirm unscaled 1.0 vs 0.5 weights!
+    # Give R_COESS_AB rho = 1.0 with B on S_A, and R_COESS_CD rho = 1.0 with D on S_C,
+    # using orthogonal signals so D is not co-essential with B (and vice versa).
+    rng = np.random.default_rng(11)
+    sig_ab = rng.normal(size=len(fit))
+    sig_cd = rng.normal(size=len(fit))
+    sig_cd -= (np.dot(sig_cd, sig_ab) / np.dot(sig_ab, sig_ab)) * sig_ab
+    genes.extend(["R_COESS_AB", "R_COESS_CD"])
+    selective.extend(["R_COESS_AB", "R_COESS_CD"])
+    ge["R_COESS_AB"] = 0.0
+    ge["R_COESS_CD"] = 0.0
+    ge.loc[fit, "B"] = sig_ab
+    ge.loc[fit, "R_COESS_AB"] = sig_ab
+    ge.loc[fit, "D"] = sig_cd
+    ge.loc[fit, "R_COESS_CD"] = sig_cd
+
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train"],
+            "model_id": ["SL0", "SL0"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL0"],
+            "gene_a": ["A", "C"],
+            "gene_b": ["B", "D"],
+            "label": [1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=selective,
+        fit=fit,
+        sl_train=["SL0"],
+        sl_held=["SL1"],
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    keys, _ = second_order.pair_keys(rows)
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[fit[:16], "A"] = True
+    loss.loc[fit[:16], "C"] = True
+
+    positions, weights, _ = second_order.reporter_sets(ctx, keys, loss)
+    ab_i = int(keys.index[keys["gene_a"] == "A"][0])
+    cd_i = int(keys.index[keys["gene_a"] == "C"][0])
+
+    # For (A, B): R_BOTH (shared, raw weight 1.0) excludes R_A and R_B;
+    # R_COESS_AB has rho=1.0.
+    # Normalized weights: R_BOTH = 1.0 / 2.0 = 0.5, R_COESS_AB = 1.0 / 2.0 = 0.5.
+    ab_map = {genes[p]: float(w) for p, w in zip(positions[ab_i], weights[ab_i])}
+    assert set(ab_map) == {"R_BOTH", "R_COESS_AB"}
+    assert np.isclose(ab_map["R_BOTH"], 0.5)
+    assert np.isclose(ab_map["R_COESS_AB"], 0.5)
+
+    # For (C, D): P_A is excluded as paralog of C, so no candidate shares a complex
+    # with both C and D -> R_C gets fallback raw weight 0.5; R_COESS_CD has rho=1.0.
+    # Normalized weights: R_C = 0.5 / 1.5 = 1/3, R_COESS_CD = 1.0 / 1.5 = 2/3.
+    cd_map = {genes[p]: float(w) for p, w in zip(positions[cd_i], weights[cd_i])}
+    assert set(cd_map) == {"R_C", "R_COESS_CD"}
+    assert np.isclose(cd_map["R_C"], 1.0 / 3.0)
+    assert np.isclose(cd_map["R_COESS_CD"], 2.0 / 3.0)
+
+
+def test_co_essential_reporters_read_the_loss_lines_of_the_other_gene_only(tmp_path):
+    # 15 candidates C0..C14 + pair (A, B) + pair (X, Y) where |S_X| = 14 < 15.
+    cands = [f"C{i}" for i in range(15)]
+    genes = ["A", "B", "X", "Y", *cands]
+    fit = [f"F{i}" for i in range(40)]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+
+    rng = np.random.default_rng(123)
+    ge = pd.DataFrame(
+        rng.normal(0.0, 1.0, size=(len(fit) + 2, len(genes))),
+        index=[*fit, *sl_train, *sl_held],
+        columns=genes,
+    )
+    # S_A = fit[0:20] (20 >= 15), S_B = fit[20:40] (20 >= 15).
+    s_a, s_b = fit[:20], fit[20:40]
+    base_b = np.linspace(-2.0, 2.0, 20)
+    base_a = np.sin(np.linspace(0.0, 6.0, 20))
+    orth = rng.normal(size=20)
+    orth = orth - (np.dot(orth, base_b) / np.dot(base_b, base_b)) * base_b
+    orth = orth / np.std(orth) * np.std(base_b)
+    orth_a = rng.normal(size=20)
+    orth_a = orth_a - (np.dot(orth_a, base_a) / np.dot(base_a, base_a)) * base_a
+    orth_a = orth_a / np.std(orth_a) * np.std(base_a)
+
+    ge.loc[s_a, "B"] = base_b
+    ge.loc[s_b, "A"] = base_a
+
+    # Plant exact correlations on S_A for C0..C11 (descending rho 0.95 to 0.29),
+    # C12 with rho = 0.10 (< 0.20, dropped), C13 with rho = -0.90 (dropped).
+    # On S_B, give C0 a LARGER rho (0.99) and C14 rho = 0.98 (from S_B only) so pooling
+    # keeps 10 largest across both directions and C0 takes its larger rho (0.99).
+    rhos_a = [0.95 - 0.06 * i for i in range(12)]  # 0.95 down to 0.29
+    for i, target_rho in enumerate(rhos_a):
+        ge.loc[s_a, f"C{i}"] = target_rho * base_b + np.sqrt(1 - target_rho**2) * orth
+        ge.loc[s_b, f"C{i}"] = orth_a  # ~0 corr on S_B
+    ge.loc[s_a, "C12"] = 0.10 * base_b + np.sqrt(1 - 0.10**2) * orth
+    ge.loc[s_b, "C12"] = orth_a
+    ge.loc[s_a, "C13"] = -0.90 * base_b + np.sqrt(1 - 0.90**2) * orth
+    ge.loc[s_b, "C13"] = orth_a
+    # Override C0 on S_B with rho = 0.99 and C14 on S_B with rho = 0.98.
+    ge.loc[s_b, "C0"] = 0.99 * base_a + np.sqrt(1 - 0.99**2) * orth_a
+    ge.loc[s_a, "C14"] = orth  # ~0 corr on S_A
+    ge.loc[s_b, "C14"] = 0.98 * base_a + np.sqrt(1 - 0.98**2) * orth_a
+
+    # For (X, Y), keep X and Y outside the selective universe so they cannot become
+    # co-essential reporters of (A, B), and give |S_X| = 14 < 15 with perfect match.
+    ge.loc[fit[:14], "Y"] = base_b[:14]
+    ge.loc[fit[:14], "C14"] = base_b[:14]
+    # Also plant a single NaN in ge to exercise the NaN-aware Pearson path.
+    ge.loc[s_b[0], "C12"] = np.nan
+
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "val"],
+            "model_id": ["SL0", "SL1"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL1"],
+            "gene_a": ["A", "X"],
+            "gene_b": ["B", "Y"],
+            "label": [1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=["A", "B", *cands],
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    keys, _ = second_order.pair_keys(rows)
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[s_a, "A"] = True
+    loss.loc[s_b, "B"] = True
+    loss.loc[fit[:14], "X"] = True  # 14 < 15
+
+    positions, weights, _ = second_order.reporter_sets(ctx, keys, loss)
+    ab_i = int(keys.index[keys["gene_a"] == "A"][0])
+    xy_i = int(keys.index[keys["gene_a"] == "X"][0])
+
+    # |S_X| = 14 < 15 -> no co-essential reporter for (X, Y)
+    assert len(positions[xy_i]) == 0
+
+    # (A, B): at most 10 reporters; C12 (0.10 < 0.20) and C13 (-0.90) excluded;
+    # top 10 pooled are C0 (0.99), C14 (0.98), C1..C8 (0.89..0.47).
+    ab_map = {genes[p]: float(w) for p, w in zip(positions[ab_i], weights[ab_i])}
+    assert len(ab_map) == 10
+    assert "C12" not in ab_map and "C13" not in ab_map
+    assert set(ab_map) == {"C0", "C14", *(f"C{i}" for i in range(1, 9))}
+    # Verify C0 kept its larger rho (0.99 from S_B, not 0.95 from S_A, and not sum).
+    assert ab_map["C0"] > ab_map["C14"]
+    ratio_expected = 0.99 / 0.98
+    assert np.isclose(ab_map["C0"] / ab_map["C14"], ratio_expected, atol=1e-3)
+
+    # Changing a held-out or SL line's GeneEffect never changes a reporter set.
+    ge2 = ge.copy()
+    ge2.loc["SL0"] = 999.0
+    ge2.loc["SL1"] = -999.0
+    ctx2 = _make_reporter_context(
+        tmp_path / "copy",
+        genes=genes,
+        selective=["A", "B", *cands],
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge2,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    pos2, w2, _ = second_order.reporter_sets(ctx2, keys, loss)
+    for p1, p2, wt1, wt2 in zip(positions, pos2, weights, w2, strict=True):
+        np.testing.assert_array_equal(p1, p2)
+        np.testing.assert_allclose(wt1, wt2, atol=1e-12)
+
+
+def test_the_reporter_weights_sum_to_one(tmp_path):
+    genes = ["A", "B", "R1", "R2", "R3", "U", "V"]
+    fit = [f"F{i}" for i in range(20)]
+    sig = np.linspace(-1.0, 1.0, len(fit))
+    ge = pd.DataFrame(0.0, index=[*fit, "SL0"], columns=genes)
+    ge.loc[fit, "B"] = sig
+    ge.loc[fit, "R1"] = sig  # in BOTH co-complex (1.0) and co-essential (1.0)
+    ge.loc[fit, "R2"] = 0.6 * sig + 0.8 * np.cos(np.linspace(0, 10, len(fit)))
+    complexes = pd.DataFrame(
+        {"complex_id": [1, 1, 1, 1], "gene": ["A", "B", "R1", "R3"]}
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train"],
+            "model_id": ["SL0", "SL0"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL0"],
+            "gene_a": ["A", "U"],
+            "gene_b": ["B", "V"],
+            "label": [1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=["SL0"],
+        sl_held=[],
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=complexes,
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    keys, _ = second_order.pair_keys(rows)
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[fit, "A"] = True
+
+    positions, weights, _ = second_order.reporter_sets(ctx, keys, loss)
+    for pos, w in zip(positions, weights, strict=True):
+        if len(pos) > 0:
+            assert np.all(w > 0.0)
+            assert np.isclose(w.sum(), 1.0, atol=1e-12)
+        else:
+            assert len(w) == 0
+
+    # Also verify reporter_values re-normalizes weights when one reporter is NaN,
+    # returns NaN when all reporters are NaN, and returns 0 when a pair has no reporter.
+    ab_i = int(keys.index[keys["gene_a"] == "A"][0])
+    uv_i = int(keys.index[keys["gene_a"] == "U"][0])
+    row_vals = np.zeros(len(genes), dtype=np.float64)
+    row_vals[genes.index("R1")] = np.nan
+    row_vals[genes.index("R2")] = -2.0
+    row_vals[genes.index("R3")] = -4.0
+    vals = second_order.reporter_values((positions, weights), row_vals)
+    assert vals.shape == (len(keys), 2)
+    # Only R2 and R3 remain for (A, B)
+    ab_map = {genes[p]: float(w) for p, w in zip(positions[ab_i], weights[ab_i])}
+    w2, w3 = ab_map["R2"], ab_map["R3"]
+    expected_mean = -(w2 * (-2.0) + w3 * (-4.0)) / (w2 + w3)
+    assert np.isclose(vals[ab_i, 0], expected_mean, atol=1e-12)
+    assert np.isclose(vals[ab_i, 1], 4.0, atol=1e-12)
+    # Pair (U, V) has no reporter -> constant 0
+    np.testing.assert_array_equal(vals[uv_i], [0.0, 0.0])
+
+    # All reporters NaN -> NaN for (A, B), still 0 for (U, V)
+    all_nan = np.full(len(genes), np.nan, dtype=np.float64)
+    vals_nan = second_order.reporter_values((positions, weights), all_nan)
+    assert np.isnan(vals_nan[ab_i]).all()
+    np.testing.assert_array_equal(vals_nan[uv_i], [0.0, 0.0])
+
+
+def test_the_measured_channel_is_zero_on_a_line_without_geneeffect(
+    tmp_path, monkeypatch
+):
+    genes = ["A", "B", "R1", "R2"]
+    fit = [f"F{i}" for i in range(16)]
+    sl_train, sl_held = ["SL0"], ["SL_OK", "SL_NO_GE"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    # Non-zero mean on fit lines for R1, R2 so raw 0 minus pair mean would NOT be 0!
+    ge_lines = [*fit, "SL0", "SL_OK"]  # SL_NO_GE intentionally absent
+    ge = pd.DataFrame(0.0, index=ge_lines, columns=genes)
+    ge.loc[fit, "R1"] = np.linspace(-5.0, -1.0, len(fit))
+    ge.loc[fit, "R2"] = np.linspace(-4.0, -2.0, len(fit))
+    ge.loc["SL0", ["R1", "R2"]] = [-2.0, -3.0]
+    ge.loc["SL_OK", ["R1", "R2"]] = [-6.0, -5.0]
+
+    complexes = pd.DataFrame(
+        {"complex_id": [1, 1, 1, 1], "gene": ["A", "B", "R1", "R2"]}
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "val", "test"],
+            "model_id": ["SL0", "SL_OK", "SL_NO_GE"],
+            "design": ["combinatorial", "combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic", "genetic"],
+            "study_id": ["S0", "S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL_OK", "S0:SL_NO_GE"],
+            "gene_a": ["A", "A", "A"],
+            "gene_b": ["B", "B", "B"],
+            "label": [1, 1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=complexes,
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    # Write residual parquets where fit lines have shifted non-zero residuals
+    # (mean = -3.0 on fit lines so -sum w*r has mean +3.0 != 0).
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    res_dir.mkdir(parents=True, exist_ok=True)
+    meas = pd.DataFrame(0.0, index=all_lines, columns=genes, dtype=np.float64)
+    meas.loc[fit, "R1"] = np.linspace(-4.0, -2.0, len(fit))
+    meas.loc[fit, "R2"] = np.linspace(-3.5, -2.5, len(fit))
+    meas.loc["SL0", ["R1", "R2"]] = [-1.0, -1.0]
+    meas.loc["SL_OK", ["R1", "R2"]] = [-5.0, -5.0]
+    meas.loc["SL_NO_GE"] = np.nan
+    lin = meas.fillna(0.0)
+    lin.loc["SL_NO_GE", ["R1", "R2"]] = [-2.0, -2.0]
+    meas.astype(np.float32).to_parquet(res_dir / "measured.parquet")
+    lin.astype(np.float32).to_parquet(res_dir / "linear.parquet")
+    lin.astype(np.float32).to_parquet(res_dir / "stack.parquet")
+
+    # Minimal wide_expression cache for the gate channel
+    _write_gil_cache(
+        Path(ctx.config["gene_in_line"]),
+        "wide_expression",
+        genes,
+        {m: np.zeros((len(genes), 2), dtype=np.float16) for m in ctx.sl},
+    )
+    # Stub natural_loss to all-False so no DepMap CSVs are needed
+    monkeypatch.setattr(
+        second_order,
+        "natural_loss",
+        lambda c, gs: pd.DataFrame(False, index=c.fit, columns=list(gs), dtype=bool),
+    )
+
+    payload = second_order.reporters(ctx)
+    assert set(payload["channels"]) == {
+        "reporter_measured",
+        "reporter_linear",
+        "reporter_stack",
+        "reporter_gate_linear",
+    }
+
+    chan_dir = Path(ctx.config["out"]) / "reporter_measured"
+    values = np.load(chan_dir / "values.npy")
+    report = json.loads((chan_dir / "report.json").read_text())
+    cached_lines = json.loads((chan_dir / "lines.json").read_text())
+
+    assert report["lines_without_value"] == ["SL_NO_GE"]
+    no_ge_idx = cached_lines.index("SL_NO_GE")
+    ok_idx = cached_lines.index("SL_OK")
+    # Centred oracle value is identically 0 on SL_NO_GE, while non-zero on SL_OK
+    assert np.all(values[no_ge_idx] == 0.0)
+    assert np.all(values[ok_idx] != 0.0)
+    # Confirm raw mean on fit lines was non-zero (+3.0): raw 0 minus mean would NOT be 0
+    assert report["sd"][0] > 0.0
+    assert not np.isclose((0.0 - 3.0) / report["sd"][0], 0.0)
+
+    # End-to-end CLI dispatch for --steps reporters records the step and
+    # read_pair_channel passes.
+    split_path = _write_split(
+        tmp_path / "split_rep.json",
+        {"train": [*fit, *sl_train], "val": sl_held[:1], "test": sl_held[1:]},
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+    assert second_order.main(["dummy.yaml", "--steps", "reporters"]) == 0
+    manifest = json.loads((Path(ctx.config["out"]) / "manifest.json").read_text())
+    assert "reporters" in manifest["steps"]
+    loaded, _, missing = second_order.read_pair_channel(
+        chan_dir, ctx.sl, rows, fit, split_path
+    )
+    assert missing == ["SL_NO_GE"]
+    assert np.all(loaded[ctx.sl.index("SL_NO_GE")] == 0.0)
+
+
+def test_the_gate_is_the_mean_scalar_where_no_other_paralog_is_active(tmp_path):
+    genes = ["A", "B", "P1", "P2", "C", "D"]
+    # (A, B) has two other paralogs P1, P2; (C, D) has no other paralog.
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "A", "B"],
+            "paralog": ["B", "P1", "P2"],
+            "identity": [80.0, 70.0, 60.0],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train"],
+            "model_id": ["SL0", "SL0"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL0"],
+            "gene_a": ["A", "C"],
+            "gene_b": ["B", "D"],
+            "label": [1, 0],
+        }
+    )
+    keys, _ = second_order.pair_keys(rows)
+    ab_i = int(keys.index[keys["gene_a"] == "A"][0])
+    cd_i = int(keys.index[keys["gene_a"] == "C"][0])
+
+    gil = tmp_path / "gil"
+    # wide_expression: col 0 = expr, col 1 = silenced flag (1 = silenced, 0 = active).
+    # L_ALL_SILENCED: P1 silenced (1), P2 silenced (1) -> active = 0 -> gate = x_mean
+    arr_sil = np.array(
+        [[1.0, 0.0], [1.0, 0.0], [0.1, 1.0], [0.1, 1.0], [1.0, 0.0], [1.0, 0.0]],
+        dtype=np.float16,
+    )
+    # L_HALF_ACTIVE: P1 active (0), P2 silenced (1) -> active = 0.5, gate = 0.5*x_mean
+    arr_half = np.array(
+        [[1.0, 0.0], [1.0, 0.0], [2.0, 0.0], [0.1, 1.0], [1.0, 0.0], [1.0, 0.0]],
+        dtype=np.float16,
+    )
+    # L_ALL_ACTIVE: P1 active (0), P2 active (0) -> active = 1.0 -> gate = 0.0
+    arr_act = np.array(
+        [[1.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 0.0], [1.0, 0.0], [1.0, 0.0]],
+        dtype=np.float16,
+    )
+    # L_MISSING_PARALOGS: P1, P2 NaN -> no held paralog -> active = 0, gate = x_mean
+    arr_nan = np.array(
+        [
+            [1.0, 0.0],
+            [1.0, 0.0],
+            [np.nan, np.nan],
+            [np.nan, np.nan],
+            [1.0, 0.0],
+            [1.0, 0.0],
+        ],
+        dtype=np.float16,
+    )
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {
+            "L_ALL_SILENCED": arr_sil,
+            "L_HALF_ACTIVE": arr_half,
+            "L_ALL_ACTIVE": arr_act,
+            "L_MISSING_PARALOGS": arr_nan,
+        },
+    )
+    from src.linear_model.reference import Reference
+
+    ref = Reference(
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+        progeny=pd.DataFrame({"pathway": [], "gene": [], "weight": []}),
+        drivers=pd.DataFrame(),
+        msi=pd.Series(dtype=float),
+    )
+    raw_linear = np.array([[2.5, 4.0], [1.2, 3.0]], dtype=np.float64)
+
+    g_sil = second_order.gate_values(
+        raw_linear, keys, "L_ALL_SILENCED", gene_in_line=gil, reference=ref
+    )
+    g_half = second_order.gate_values(
+        raw_linear, keys, "L_HALF_ACTIVE", gene_in_line=gil, reference=ref
+    )
+    g_act = second_order.gate_values(
+        raw_linear, keys, "L_ALL_ACTIVE", gene_in_line=gil, reference=ref
+    )
+    g_nan = second_order.gate_values(
+        raw_linear, keys, "L_MISSING_PARALOGS", gene_in_line=gil, reference=ref
+    )
+
+    assert g_sil.shape == (len(keys), 1)
+    assert np.isclose(g_sil[ab_i, 0], raw_linear[ab_i, 0])
+    assert np.isclose(g_sil[cd_i, 0], raw_linear[cd_i, 0])
+    assert np.isclose(g_half[ab_i, 0], 0.5 * raw_linear[ab_i, 0])
+    assert np.isclose(g_half[cd_i, 0], raw_linear[cd_i, 0])
+    assert np.isclose(g_act[ab_i, 0], 0.0)
+    assert np.isclose(g_act[cd_i, 0], raw_linear[cd_i, 0])
+    assert np.isclose(g_nan[ab_i, 0], raw_linear[ab_i, 0])
+
+
+# ---------------------------------------------------------------------------
+# Task 8: coverage telemetry, DNA partner loss, Hallmark membership
+# ---------------------------------------------------------------------------
+
+
+def test_a_line_without_dna_reads_the_silenced_flag_alone_and_no_column_marks_it(
+    tmp_path,
+):
+    from src.linear_model.reference import Reference
+
+    genes = ["A", "B", "P1", "P2", "C", "D"]
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "A", "B"],
+            "paralog": ["B", "P1", "P2"],
+            "identity": [80.0, 70.0, 60.0],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "design": ["combinatorial", "combinatorial", "anchor"],
+            "gene_a": ["A", "C", "drug:x"],
+            "gene_b": ["B", "D", "B"],
+        }
+    )
+    keys, _ = second_order.pair_keys(rows)
+    ab_i = int(keys.index[keys["gene_a"] == "A"][0])
+    cd_i = int(keys.index[keys["gene_a"] == "C"][0])
+    drug_i = int(keys.index[keys["gene_a"] == "drug:x"][0])
+
+    gil = tmp_path / "gil"
+    # wide_expression: P1 silenced (1), P2 NOT silenced (0)
+    wide = np.array(
+        [[2.0, 0.0], [2.0, 0.0], [0.1, 1.0], [2.5, 0.0], [2.0, 0.0], [2.0, 0.0]],
+        dtype=np.float16,
+    )
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {"L_DNA": wide, "L_NODNA_NAN": wide, "L_NODNA_ABSENT": wide},
+    )
+    # depmap_mutation: reversed gene order verifies each cache reads its own genes.json.
+    # L_DNA mutates P2 (col 0 = 1); L_NODNA_NAN is all-NaN; L_NODNA_ABSENT has no file.
+    mut_genes = list(reversed(genes))
+    mut_dna = np.zeros((len(mut_genes), 2), dtype=np.float16)
+    mut_dna[mut_genes.index("P2"), 0] = 1.0
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        mut_genes,
+        {
+            "L_DNA": mut_dna,
+            "L_NODNA_NAN": np.full((len(mut_genes), 2), np.nan, dtype=np.float16),
+        },
+    )
+    # depmap_copy_number: L_DNA has no deep loss; L_CN_ONLY has deep loss on P2;
+    # L_NODNA_NAN is all-NaN.
+    cn_p2 = np.zeros((len(genes), 2), dtype=np.float16)
+    cn_p2[genes.index("P2"), 1] = 1.0
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {"L_DNA": wide, "L_CN_ONLY": wide, "L_NODNA_NAN": wide, "L_NODNA_ABSENT": wide},
+    )
+    _write_gil_cache(
+        gil,
+        "depmap_copy_number",
+        genes,
+        {
+            "L_DNA": np.zeros((len(genes), 2), dtype=np.float16),
+            "L_CN_ONLY": cn_p2,
+            "L_NODNA_NAN": np.full((len(genes), 2), np.nan, dtype=np.float16),
+        },
+    )
+    ref = Reference(
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+        progeny=pd.DataFrame({"pathway": [], "gene": [], "weight": []}),
+        drivers=pd.DataFrame(),
+        msi=pd.Series(dtype=float),
+    )
+
+    # Line WITH DNA: P1 silenced + P2 mutated -> [1.0, 1.0] vs RNA-only [0.5, 0.0]
+    dna_on = second_order.partner_loss(
+        keys, "L_DNA", True, gene_in_line=gil, reference=ref, valid_genes=set(genes)
+    )
+    rna_only = second_order.partner_loss(
+        keys, "L_DNA", False, gene_in_line=gil, reference=ref, valid_genes=set(genes)
+    )
+    assert dna_on.shape == (len(keys), 2)
+    assert rna_only.shape == (len(keys), 2)
+    np.testing.assert_allclose(dna_on[ab_i], [1.0, 1.0])
+    np.testing.assert_allclose(rna_only[ab_i], [0.5, 0.0])
+    # Line with deep CN loss on P2 (and no mutation file): also [1.0, 1.0]
+    cn_on = second_order.partner_loss(
+        keys, "L_CN_ONLY", True, gene_in_line=gil, reference=ref, valid_genes=set(genes)
+    )
+    np.testing.assert_allclose(cn_on[ab_i], [1.0, 1.0])
+    # Pair (C, D) with no other paralog and drug anchor -> [0.0, 0.0]
+    np.testing.assert_array_equal(dna_on[cd_i], [0.0, 0.0])
+    np.testing.assert_array_equal(dna_on[drug_i], [0.0, 0.0])
+
+    # Line WITHOUT DNA (all-NaN or absent DNA files): reads silenced flag alone,
+    # equals with_dna=False exactly, and output width stays 2 (no presence column).
+    for line_id in ("L_NODNA_NAN", "L_NODNA_ABSENT"):
+        val_dna = second_order.partner_loss(
+            keys, line_id, True, gene_in_line=gil, reference=ref, valid_genes=set(genes)
+        )
+        val_rna = second_order.partner_loss(
+            keys,
+            line_id,
+            False,
+            gene_in_line=gil,
+            reference=ref,
+            valid_genes=set(genes),
+        )
+        assert val_dna.shape == (len(keys), 2)
+        np.testing.assert_array_equal(val_dna, val_rna)
+        np.testing.assert_allclose(val_dna[ab_i], [0.5, 0.0])
+
+
+def test_the_coverage_has_its_four_items_for_all_and_for_flipping_pairs(
+    tmp_path, monkeypatch
+):
+    # 24 fit lines across 4 lineages (6 each): F0..F21 bulk, F22..F23 bridged only.
+    fit = [f"F{i}" for i in range(24)]
+    sl_train = ["SL0", "SL1"]
+    sl_held = ["SL_VAL"]
+    all_lines = [*fit, *sl_train, *sl_held]
+    lineage_cycle = ["Lung", "Breast", "Skin", "Blood"]
+    lineages = {m: lineage_cycle[i % 4] for i, m in enumerate(fit)}
+    for m in [*sl_train, *sl_held]:
+        lineages[m] = "Lung"
+
+    genes = ["A", "B", "C", "D", "E", "F", "P1", "R1", "R2", "R3"]
+    rng = np.random.default_rng(77)
+    ge = pd.DataFrame(
+        rng.normal(-0.5, 0.4, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    # Pair 0 (A, B) combinatorial — FLIPPING in training (SL0 label=1, SL1 label=0):
+    #   - 3 co-complex reporters (R1, R2, R3) -> >=1 and >=3
+    #   - A lost in 20 fit lines across 4 lineages -> >=10 AND >=20 in >=3 lineages
+    #   - P1 is paralog of A: active in wide_expression, mutated in SL0
+    #     (DNA differs on SL0 row)
+    #   - Both A and B in HALLMARK_1 -> hallmark_both True
+    # Pair 1 (C, D) combinatorial — NOT flipping (0 in SL0 and SL1, flips in val only):
+    #   - 1 co-complex reporter (R1) -> >=1, NOT >=3
+    #   - C lost in 12 fit lines across 2 lineages -> >=10, NOT (>=20 in >=3 lineages)
+    #   - No paralog -> DNA does not differ
+    #   - Only D in HALLMARK_1 (C not in HALLMARK_1) -> hallmark_both False
+    # Pair 2 (E, F) anchor — NOT flipping (single class / non-flipping):
+    #   - 0 reporters
+    #   - Anchor E has 0 loss lines (F has 22, ignored for anchor) -> NOT counted
+    #   - Both E and F in HALLMARK_2 -> hallmark_both True
+    paralogs = pd.DataFrame({"gene": ["A"], "paralog": ["P1"], "identity": [75.0]})
+    complexes = pd.DataFrame(
+        {
+            "complex_id": [1, 1, 1, 1, 1, 2, 2],
+            "gene": ["A", "B", "R1", "R2", "R3", "C", "R1"],
+        }
+    )
+    hallmark = pd.DataFrame(
+        {
+            "gene_set": [
+                "HALLMARK_1",
+                "HALLMARK_1",
+                "HALLMARK_1",
+                "HALLMARK_2",
+                "HALLMARK_2",
+            ],
+            "gene": ["A", "B", "D", "E", "F"],
+        }
+    )
+    # Each training screen (list_id) needs both classes to enter training_rows.
+    rows = pd.DataFrame(
+        {
+            "split": [
+                "train",
+                "train",
+                "train",
+                "train",
+                "train",
+                "train",
+                "val",
+                "val",
+            ],
+            "model_id": ["SL0", "SL0", "SL0", "SL1", "SL1", "SL1", "SL_VAL", "SL_VAL"],
+            "design": [
+                "combinatorial",
+                "combinatorial",
+                "anchor",
+                "combinatorial",
+                "combinatorial",
+                "anchor",
+                "combinatorial",
+                "combinatorial",
+            ],
+            "condition": ["genetic"] * 8,
+            "study_id": ["S0"] * 8,
+            "list_id": [
+                "S0:SL0:c",
+                "S0:SL0:c",
+                "S0:SL0:a",
+                "S0:SL1:c",
+                "S0:SL1:c",
+                "S0:SL1:a",
+                "S0:VAL:c",
+                "S0:VAL:c",
+            ],
+            "gene_a": ["A", "C", "E", "B", "C", "E", "C", "A"],
+            "gene_b": ["B", "D", "F", "A", "D", "F", "D", "B"],
+            # SL0: (A,B)=1, (C,D)=0; SL1: (B,A)=0, (C,D)=0 (extra_rows adds label=1
+            # to S0:SL1:c below so both screens enter training_rows).
+            "label": [1, 0, 1, 0, 0, 0, 1, 0],
+        }
+    )
+    # Add a 4th pair (B, C) with label=1 in both SL0 and SL1 (non-flipping) so both
+    # training screens hold both classes.
+    extra_rows = pd.DataFrame(
+        {
+            "split": ["train", "train"],
+            "model_id": ["SL0", "SL1"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0:c", "S0:SL1:c"],
+            "gene_a": ["B", "B"],
+            "gene_b": ["C", "C"],
+            "label": [1, 1],
+        }
+    )
+    rows = pd.concat([rows, extra_rows], ignore_index=True)
+
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        hallmark=hallmark,
+        lineages=lineages,
+    )
+
+    # Check flipping_keys directly: ONLY (A, B) flips in training rows!
+    # (C, D) has 0 in SL0 and SL1 and 1 in SL_VAL -> held-out MUST NOT make it flipping.
+    keys, _ = second_order.pair_keys(rows)
+    flips = second_order.flipping_keys(rows, keys)
+    ab_i = int(keys.index[(keys["gene_a"] == "A") & (keys["gene_b"] == "B")][0])
+    assert bool(flips[ab_i]) is True
+    assert int(flips.sum()) == 1
+
+    # Check hallmark_membership directly
+    hm = second_order.hallmark_membership(keys, ctx.base.reference)
+    assert hm.dtype == np.dtype(bool)
+    assert hm.shape == (len(keys), 2)
+    cd_i = int(keys.index[(keys["gene_a"] == "C") & (keys["gene_b"] == "D")][0])
+    ef_i = int(keys.index[(keys["gene_a"] == "E") & (keys["gene_b"] == "F")][0])
+    assert list(hm[ab_i]) == [True, False]
+    assert list(hm[cd_i]) == [False, False]  # C only, not D
+    assert list(hm[ef_i]) == [False, True]
+
+    # Write DepMap CSVs for natural_loss:
+    # - A has damaging mutation in 20 fit lines (all 4 lineages)
+    # - C has damaging mutation in 12 fit lines across 2 lineages (i % 4 in {0, 1})
+    # - F has damaging mutation in 22 fit lines (ignored for anchor (E, F))
+    # - Bulk expression omits F22, F23 so bridged floor count = 2.
+    cols = [f"{g} ({i + 1})" for i, g in enumerate(genes)]
+    mut_vals = np.zeros((len(fit), len(genes)), dtype=np.float32)
+    mut_vals[:20, genes.index("A")] = 1.0
+    c_lines = [i for i in range(24) if (i % 4) in (0, 1)]  # 12 lines, 2 lineages
+    mut_vals[c_lines, genes.index("C")] = 1.0
+    mut_vals[:22, genes.index("F")] = 1.0
+    mut_df = pd.DataFrame(mut_vals, columns=cols)
+    mut_df.insert(0, "IsDefaultEntryForMC", "Yes")
+    mut_df.insert(0, "IsDefaultEntryForModel", "Yes")
+    mut_df.insert(0, "ModelID", fit)
+    mut_df.insert(0, "ModelConditionID", [f"MC-{i}" for i in range(len(fit))])
+    mut_df.insert(0, "SequencingID", [f"SEQ-{i}" for i in range(len(fit))])
+    dam_path = tmp_path / "dam.csv"
+    mut_df.to_csv(dam_path, index=False)
+
+    cn_df = pd.DataFrame(
+        np.ones((len(fit), len(genes)), dtype=np.float32), index=fit, columns=cols
+    )
+    cn_path = tmp_path / "cn.csv"
+    cn_df.to_csv(cn_path)
+
+    bulk_fit = fit[:22]  # F22, F23 omitted -> bridged fallback for 2 fit lines
+    bulk_df = pd.DataFrame(
+        np.full((len(bulk_fit), len(genes)), 3.0), index=bulk_fit, columns=cols
+    )
+    bulk_path = tmp_path / "bulk.csv"
+    bulk_df.to_csv(bulk_path)
+
+    ctx.config["depmap"]["damaging"] = str(dam_path)
+    ctx.config["depmap"]["copy_number"] = str(cn_path)
+    ctx.config["bulk_expression"] = str(bulk_path)
+
+    # Provide a stub bridged_rows returning high expression (3.0) for F22 and F23
+    bridged_df = pd.DataFrame(3.0, index=["F22", "F23"], columns=genes)
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, bridged_df, {}))
+    # Prevent accidental co-essential noise in reporter count assertion
+    ctx.config["reporters"]["min_rho"] = 0.999
+
+    # Write gene_in_line caches: P1 active in wide_expression; mutated ONLY in SL0
+    gil = Path(ctx.config["gene_in_line"])
+    wide_arr = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    _write_gil_cache(gil, "wide_expression", genes, {m: wide_arr for m in ctx.sl})
+    mut_sl0 = np.zeros((len(genes), 2), dtype=np.float16)
+    mut_sl0[genes.index("P1"), 0] = 1.0
+    mut_zero = np.zeros((len(genes), 2), dtype=np.float16)
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        genes,
+        {"SL0": mut_sl0, "SL1": mut_zero, "SL_VAL": np.full((len(genes), 2), np.nan)},
+    )
+    _write_gil_cache(
+        gil,
+        "depmap_copy_number",
+        genes,
+        {"SL0": mut_zero, "SL1": mut_zero, "SL_VAL": np.full((len(genes), 2), np.nan)},
+    )
+
+    cov = second_order.coverage(ctx)
+    cov_path = Path(ctx.config["out"]) / "coverage.json"
+    assert cov_path.is_file()
+    assert json.loads(cov_path.read_text()) == cov
+
+    # Verify bridged floor count
+    assert cov["fit_lines"] == 24
+    assert cov["fit_lines_bridged_expression_floor"] == 2
+
+    # 4 unique keys total: (A,B), (B,C), (C,D), (E,F); 1 flipping key: (A,B)
+    assert cov["pairs"] == {"all": 4, "flipping": 1}
+    assert cov["rows"] == {
+        "all": 10,
+        "flipping": 3,
+    }  # (A,B) appears in SL0, SL1, SL_VAL
+
+    # Item 1: reporters (>=1 and >=3, by source)
+    # (A,B): 3 co-complex (R1,R2,R3); (B,C): 1 co-complex (R1 shared between C1 & C2);
+    # (C,D): 1 co-complex (R1 via C); (E,F): 0
+    rep_all = cov["reporters"]["all"]
+    rep_flip = cov["reporters"]["flipping"]
+    assert rep_all["total"]["ge_1"] == 3
+    assert rep_all["total"]["ge_3"] == 1
+    assert rep_all["cocomplex"]["ge_1"] == 3
+    assert rep_all["cocomplex"]["ge_3"] == 1
+    assert rep_all["coessential"]["ge_1"] == 0
+    assert rep_flip["total"]["ge_1"] == 1
+    assert rep_flip["total"]["ge_3"] == 1
+    assert rep_flip["cocomplex"]["ge_3"] == 1
+
+    # Item 2: natural_loss (>=10; >=20 in >=3 lineages)
+    # (A,B): A has 20 in 4 lineages -> both True
+    # (B,C): C has 12 in 2 lineages -> >=10 True, >=20 in >=3 False
+    # (C,D): C has 12 in 2 lineages -> >=10 True, >=20 in >=3 False
+    # (E,F) anchor: anchor E has 0 -> both False
+    nl_all = cov["natural_loss"]["all"]
+    nl_flip = cov["natural_loss"]["flipping"]
+    assert nl_all["ge_min_lines"] == 3
+    assert nl_all["ge_multi_lineage"] == 1
+    assert nl_flip["ge_min_lines"] == 1
+    assert nl_flip["ge_multi_lineage"] == 1
+
+    # Item 3: dna_partner_loss_differs (benchmark rows and share)
+    # Only (A, B) in SL0 has P1 mutated -> 1 of 10 total rows, 1 of 3 flipping rows
+    dna_all = cov["dna_partner_loss_differs"]["all"]
+    dna_flip = cov["dna_partner_loss_differs"]["flipping"]
+    assert dna_all["rows"] == 10
+    assert dna_all["differs"] == 1
+    assert np.isclose(dna_all["share"], 0.1)
+    assert dna_flip["rows"] == 3
+    assert dna_flip["differs"] == 1
+    assert np.isclose(dna_flip["share"], 1.0 / 3.0)
+
+    # Item 4: hallmark_both (pairs and share)
+    # (A,B) in HALLMARK_1, (E,F) in HALLMARK_2 -> 2 of 4 all pairs, 1 of 1 flipping pair
+    hm_all = cov["hallmark_both"]["all"]
+    hm_flip = cov["hallmark_both"]["flipping"]
+    assert hm_all["pairs"] == 4
+    assert hm_all["covered"] == 2
+    assert np.isclose(hm_all["share"], 0.5)
+    assert hm_flip["pairs"] == 1
+    assert hm_flip["covered"] == 1
+    assert np.isclose(hm_flip["share"], 1.0)
+
+    # End-to-end CLI dispatch for --steps coverage records the step in manifest.json
+    split_path = _write_split(
+        tmp_path / "split_cov.json",
+        {"train": [*fit, *sl_train], "val": sl_held, "test": []},
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+    assert second_order.main(["dummy.yaml", "--steps", "coverage"]) == 0
+    manifest = json.loads((Path(ctx.config["out"]) / "manifest.json").read_text())
+    assert "coverage" in manifest["steps"]
+    assert manifest["steps"]["coverage"]["fit_lines_bridged_expression_floor"] == 2

@@ -15,7 +15,7 @@ import hashlib
 import logging
 import math
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
@@ -33,7 +33,12 @@ from src.experiments.config import read_yaml, require_keys
 from src.experiments.linear_model.base import linear_model_inputs, stages
 from src.experiments.run_dir import open_manifest, record_step
 from src.experiments.sl import embedding
-from src.experiments.sl.conditional import FULL, bridged_rows, predictions
+from src.experiments.sl.conditional import (
+    FULL,
+    bridged_rows,
+    predictions,
+    training_rows,
+)
 from src.experiments.sl.gene_in_line import (
     as_float16,
     read_copy_number,
@@ -772,23 +777,19 @@ def stack_residuals(context: FitContext) -> tuple[pd.DataFrame, dict[str, Any]]:
     return frame, report
 
 
-def natural_loss(context: FitContext, genes: Sequence[str]) -> pd.DataFrame:
-    """Boolean natural-loss indicator (fit lines x ``genes``).
-
-    A gene is lost in a fit line when any of three rules holds:
-    1. A damaging mutation call (``> 0`` in DepMap damaging mutations).
-    2. A deep copy-number loss (``2^v - 1 < 2^-0.8``, the rule of
-       ``gene_in_line.depmap_copy_number``).
-    3. Expression at or below the per-gene ``bottom_share`` percentile across the
-       fit lines AND strictly below ``floor`` (``log2(TPM + 1) < 1.0``). A fit line
-       without DepMap bulk RNA reads its bridged pseudo-bulk row.
-
-    A gene or line absent from a matrix is "not lost" by that rule.
-    """
+def _natural_loss_with_stats(
+    context: FitContext, genes: Sequence[str]
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Compute the boolean natural-loss table on ``context.fit`` along with counts
+    of how many fit lines read DepMap bulk RNA vs bridged pseudo-bulk for the
+    expression floor."""
     fit = list(context.fit)
     gene_list = list(genes)
     if not fit or not gene_list:
-        return pd.DataFrame(False, index=fit, columns=gene_list, dtype=bool)
+        return (
+            pd.DataFrame(False, index=fit, columns=gene_list, dtype=bool),
+            {"fit_lines": len(fit), "fit_lines_bridged_expression_floor": 0},
+        )
     upper = [str(g).upper() for g in gene_list]
 
     damaging = read_mutation_matrix(Path(context.config["depmap"]["damaging"]))
@@ -804,8 +805,11 @@ def natural_loss(context: FitContext, genes: Sequence[str]) -> pd.DataFrame:
     bulk = read_depmap_matrix(Path(context.config["bulk_expression"]))
     expr = bulk.reindex(index=fit, columns=upper).to_numpy(dtype=np.float64)
     missing_bulk = [m for m in fit if m not in bulk.index]
+    bridged_count = 0
     if missing_bulk:
         _, bridged, _ = bridged_rows(context.base)
+        bridged_set = set(bridged.index)
+        bridged_count = sum(1 for m in missing_bulk if m in bridged_set)
         bridged_sub = bridged.reindex(index=missing_bulk, columns=upper).to_numpy(
             dtype=np.float64
         )
@@ -825,7 +829,27 @@ def natural_loss(context: FitContext, genes: Sequence[str]) -> pd.DataFrame:
         & (expr < floor)
     )
     lost = is_damaging | is_deep_loss | is_low_expr
-    return pd.DataFrame(lost, index=fit, columns=gene_list, dtype=bool)
+    stats = {
+        "fit_lines": len(fit),
+        "fit_lines_bridged_expression_floor": int(bridged_count),
+    }
+    return pd.DataFrame(lost, index=fit, columns=gene_list, dtype=bool), stats
+
+
+def natural_loss(context: FitContext, genes: Sequence[str]) -> pd.DataFrame:
+    """Boolean natural-loss indicator (fit lines x ``genes``).
+
+    A gene is lost in a fit line when any of three rules holds:
+    1. A damaging mutation call (``> 0`` in DepMap damaging mutations).
+    2. A deep copy-number loss (``2^v - 1 < 2^-0.8``, the rule of
+       ``gene_in_line.depmap_copy_number``).
+    3. Expression at or below the per-gene ``bottom_share`` percentile across the
+       fit lines AND strictly below ``floor`` (``log2(TPM + 1) < 1.0``). A fit line
+       without DepMap bulk RNA reads its bridged pseudo-bulk row.
+
+    A gene or line absent from a matrix is "not lost" by that rule.
+    """
+    return _natural_loss_with_stats(context, genes)[0]
 
 
 def residuals(context: FitContext) -> dict[str, Any]:
@@ -874,6 +898,1014 @@ def residuals(context: FitContext) -> dict[str, Any]:
     return payload
 
 
+def _paralog_sets(reference: Any) -> dict[str, set[str]]:
+    """Directed gene -> set of paralogs from ``reference.paralogs`` (matching
+    ``partner_index`` and ``pair_index``)."""
+    out: dict[str, set[str]] = {}
+    if len(reference.paralogs) == 0:
+        return out
+    for gene, paralog in zip(
+        reference.paralogs["gene"].astype(str),
+        reference.paralogs["paralog"].astype(str),
+        strict=True,
+    ):
+        if paralog != gene:
+            out.setdefault(gene, set()).add(paralog)
+    return out
+
+
+def _complex_co_members(reference: Any) -> dict[str, set[str]]:
+    """Gene -> set of CORUM co-members from ``reference.complexes`` (matching
+    ``partner_index``)."""
+    members: dict[str, set[str]] = {}
+    if len(reference.complexes) == 0:
+        return members
+    for _, rows in reference.complexes.groupby("complex_id", sort=False):
+        group = set(rows["gene"].astype(str))
+        for gene in group:
+            members.setdefault(gene, set()).update(group - {gene})
+    return members
+
+
+def _pearson_matrix(x: np.ndarray, y: np.ndarray, *, min_obs: int = 3) -> np.ndarray:
+    """Pairwise Pearson correlation between columns of ``x`` (n, p) and columns of
+    ``y`` (n, q) using matrix products; NaN where fewer than ``min_obs`` jointly
+    finite rows exist or either column is constant on those rows."""
+    n_rows, p = x.shape
+    q = y.shape[1]
+    if n_rows < min_obs or p == 0 or q == 0:
+        return np.full((p, q), np.nan, dtype=np.float64)
+    if np.isfinite(x).all() and np.isfinite(y).all():
+        xc = x - x.mean(axis=0, keepdims=True)
+        yc = y - y.mean(axis=0, keepdims=True)
+        xn = np.linalg.norm(xc, axis=0)
+        yn = np.linalg.norm(yc, axis=0)
+        x_ok = xn > 1e-12
+        y_ok = yn > 1e-12
+        xc_n = np.divide(xc, xn, out=np.zeros_like(xc), where=x_ok)
+        yc_n = np.divide(yc, yn, out=np.zeros_like(yc), where=y_ok)
+        corr = xc_n.T @ yc_n
+        np.clip(corr, -1.0, 1.0, out=corr)
+        corr[~x_ok, :] = np.nan
+        corr[:, ~y_ok] = np.nan
+        return corr
+
+    mx = np.isfinite(x).astype(np.float64)
+    my = np.isfinite(y).astype(np.float64)
+    nx = mx.sum(axis=0)
+    ny = my.sum(axis=0)
+    x_mean = np.divide(
+        np.where(mx > 0.0, x, 0.0).sum(axis=0),
+        nx,
+        out=np.zeros(p, dtype=np.float64),
+        where=nx > 0.0,
+    )
+    y_mean = np.divide(
+        np.where(my > 0.0, y, 0.0).sum(axis=0),
+        ny,
+        out=np.zeros(q, dtype=np.float64),
+        where=ny > 0.0,
+    )
+    xc = np.where(mx > 0.0, x - x_mean, 0.0)
+    yc = np.where(my > 0.0, y - y_mean, 0.0)
+    n = mx.T @ my
+    sx = xc.T @ my
+    sy = mx.T @ yc
+    sxx = (xc * xc).T @ my
+    syy = mx.T @ (yc * yc)
+    sxy = xc.T @ yc
+    valid_n = n >= float(min_obs)
+    n_safe = np.where(valid_n, n, 1.0)
+    cov = sxy - (sx * sy) / n_safe
+    vx = sxx - (sx * sx) / n_safe
+    vy = syy - (sy * sy) / n_safe
+    ok = valid_n & (vx > 1e-12) & (vy > 1e-12)
+    denom = np.sqrt(np.where(ok, vx * vy, 1.0))
+    corr = np.where(ok, cov / denom, np.nan)
+    return np.where(ok, np.clip(corr, -1.0, 1.0), np.nan)
+
+
+def _share(num: int, den: int) -> float:
+    return float(num / den) if den > 0 else 0.0
+
+
+def _reporter_coverage_summary(
+    per_key: Mapping[str, np.ndarray], mask: np.ndarray
+) -> dict[str, Any]:
+    total_pairs = int(mask.sum())
+    out: dict[str, Any] = {"pairs": total_pairs}
+    for source in ("total", "cocomplex", "coessential"):
+        counts = per_key[source][mask]
+        ge_1 = int((counts >= 1).sum())
+        ge_3 = int((counts >= 3).sum())
+        out[source] = {
+            "ge_1": ge_1,
+            "ge_1_share": _share(ge_1, total_pairs),
+            "ge_3": ge_3,
+            "ge_3_share": _share(ge_3, total_pairs),
+        }
+    return out
+
+
+def reporter_sets(
+    context: FitContext, keys: pd.DataFrame, loss: pd.DataFrame
+) -> tuple[list[np.ndarray], list[np.ndarray], dict[str, Any]]:
+    """Select unbuffered functional reporters and normalized weights for each pair
+    key using fit lines only.
+
+    Candidate universe: ``context.definitions.selective`` minus A, B and all
+    paralogs of A or B.
+    - Source 1 (co-complex): weight 1.0 for candidates sharing a complex with both
+      A and B; only when empty, weight 0.5 for candidates sharing a complex with
+      A or B.
+    - Source 2 (co-essential): on fit lines ``S_A`` where A is lost
+      (``|S_A| >= min_loss_lines``), Pearson correlation of ``y_B`` with each
+      candidate; symmetrically on ``S_B`` for ``y_A``. Pool both directions
+      (keeping the larger ``rho`` if present in both) and keep the ``top_k``
+      largest with ``rho >= min_rho``, weight = ``rho``.
+    - Combined: a gene in both sources takes the sum of its two weights; weights
+      are normalized to sum to 1. A drug anchor row (no gene A) has no reporter.
+    """
+    rep_cfg = context.config["reporters"]
+    top_k = int(rep_cfg["top_k"])
+    min_rho = float(rep_cfg["min_rho"])
+    min_loss_lines = int(rep_cfg["min_loss_lines"])
+
+    genes = list(context.definitions.genes)
+    gene_to_pos = {g: i for i, g in enumerate(genes)}
+    axis_genes = set(genes)
+    sel_genes = [g for g in context.definitions.selective if g in gene_to_pos]
+    sel_pos = np.array([gene_to_pos[g] for g in sel_genes], dtype=np.int64)
+    sel_to_col = {g: i for i, g in enumerate(sel_genes)}
+    sel_set = set(sel_genes)
+
+    paralogs = _paralog_sets(context.base.reference)
+    co_complex_raw = _complex_co_members(context.base.reference)
+    co_complex_sel = {g: ms & sel_set for g, ms in co_complex_raw.items()}
+
+    n_keys = len(keys)
+    ga_list = keys["gene_a"].fillna("").astype(str).tolist()
+    gb_list = keys["gene_b"].fillna("").astype(str).tolist()
+    comb_list = keys["combinatorial"].to_numpy(dtype=bool).tolist()
+    valid_key = [
+        bool(ga and gb and (comb or ga in axis_genes))
+        for ga, gb, comb in zip(ga_list, gb_list, comb_list, strict=True)
+    ]
+
+    # Source 2: strictly fit lines only.
+    fit = list(context.fit)
+    loss_fit = loss.loc[fit]
+    y_fit = context.base.gene_effect.reindex(index=fit, columns=genes).to_numpy(
+        dtype=np.float64
+    )
+    y_sel = y_fit[:, sel_pos] if len(sel_pos) else np.empty((len(fit), 0))
+
+    loss_cols = set(loss_fit.columns)
+    eligible_lost: dict[str, np.ndarray] = {}
+    partners_by_lost: dict[str, set[str]] = {}
+    for ok, ga, gb in zip(valid_key, ga_list, gb_list, strict=True):
+        if not ok:
+            continue
+        for lost_g, partner_g in ((ga, gb), (gb, ga)):
+            if partner_g not in gene_to_pos or lost_g not in loss_cols:
+                continue
+            if lost_g not in eligible_lost:
+                mask = loss_fit[lost_g].to_numpy(dtype=bool)
+                eligible_lost[lost_g] = (
+                    mask if int(mask.sum()) >= min_loss_lines else np.empty(0, bool)
+                )
+            if eligible_lost[lost_g].size:
+                partners_by_lost.setdefault(lost_g, set()).add(partner_g)
+
+    dir_top: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+    if len(sel_pos):
+        min_obs = min(3, min_loss_lines)
+        for lost_g, partner_set in partners_by_lost.items():
+            s_mask = eligible_lost[lost_g]
+            partners_g = sorted(partner_set)
+            p_cols = [gene_to_pos[h] for h in partners_g]
+            corr = _pearson_matrix(
+                y_fit[s_mask][:, p_cols], y_sel[s_mask], min_obs=min_obs
+            )
+            lost_excl = {lost_g} | paralogs.get(lost_g, set())
+            for row_j, partner_g in enumerate(partners_g):
+                row = corr[row_j].copy()
+                excl = lost_excl | {partner_g} | paralogs.get(partner_g, set())
+                for g_excl in excl:
+                    col = sel_to_col.get(g_excl)
+                    if col is not None:
+                        row[col] = np.nan
+                good = np.flatnonzero(np.isfinite(row) & (row >= min_rho))
+                if good.size == 0:
+                    continue
+                order = np.lexsort((sel_pos[good], -row[good]))
+                chosen = good[order[:top_k]]
+                dir_top[(lost_g, partner_g)] = (sel_pos[chosen], row[chosen])
+
+    positions: list[np.ndarray] = []
+    weights: list[np.ndarray] = []
+    cocomplex_count = np.zeros(n_keys, dtype=np.int64)
+    coessential_count = np.zeros(n_keys, dtype=np.int64)
+    total_count = np.zeros(n_keys, dtype=np.int64)
+    cocomplex_both_pairs = 0
+    cocomplex_one_pairs = 0
+
+    for i, (ok, ga, gb) in enumerate(zip(valid_key, ga_list, gb_list, strict=True)):
+        if not ok:
+            positions.append(np.empty(0, dtype=np.int64))
+            weights.append(np.empty(0, dtype=np.float64))
+            continue
+        excl = {ga, gb} | paralogs.get(ga, set()) | paralogs.get(gb, set())
+
+        # Source 1: co-complex
+        ca = co_complex_sel.get(ga, set()) - excl
+        cb = co_complex_sel.get(gb, set()) - excl
+        both = ca & cb
+        if both:
+            s1 = {gene_to_pos[g]: 1.0 for g in both}
+            cocomplex_both_pairs += 1
+            cocomplex_count[i] = len(both)
+        else:
+            one = ca | cb
+            s1 = {gene_to_pos[g]: 0.5 for g in one}
+            if one:
+                cocomplex_one_pairs += 1
+                cocomplex_count[i] = len(one)
+
+        # Source 2: co-essential pooled across both directions
+        pooled: dict[int, float] = {}
+        for pair_dir in ((ga, gb), (gb, ga)):
+            found = dir_top.get(pair_dir)
+            if found is None:
+                continue
+            p_arr, r_arr = found
+            for pos_val, rho_val in zip(p_arr.tolist(), r_arr.tolist(), strict=True):
+                if pos_val not in pooled or rho_val > pooled[pos_val]:
+                    pooled[pos_val] = rho_val
+        if len(pooled) > top_k:
+            kept = sorted(pooled.items(), key=lambda kv: (-kv[1], kv[0]))[:top_k]
+            pooled = dict(kept)
+        coessential_count[i] = len(pooled)
+
+        # Combine weights and normalize to sum to 1
+        combined: dict[int, float] = dict(s1)
+        for pos_val, rho_val in pooled.items():
+            combined[pos_val] = combined.get(pos_val, 0.0) + rho_val
+        if not combined:
+            positions.append(np.empty(0, dtype=np.int64))
+            weights.append(np.empty(0, dtype=np.float64))
+            continue
+        sorted_pos = sorted(combined)
+        pos_arr = np.array(sorted_pos, dtype=np.int64)
+        w_arr = np.array([combined[p] for p in sorted_pos], dtype=np.float64)
+        w_arr /= float(w_arr.sum())
+        positions.append(pos_arr)
+        weights.append(w_arr)
+        total_count[i] = len(pos_arr)
+
+    per_key = {
+        "total": total_count,
+        "cocomplex": cocomplex_count,
+        "coessential": coessential_count,
+    }
+    summary = _reporter_coverage_summary(per_key, np.ones(n_keys, dtype=bool))
+    summary["cocomplex"]["both_pairs"] = int(cocomplex_both_pairs)
+    summary["cocomplex"]["one_pairs"] = int(cocomplex_one_pairs)
+    summary["per_key"] = per_key
+    return positions, weights, summary
+
+
+@dataclass(frozen=True)
+class PaddedReporters:
+    """Padded (pairs x max_reporters) index and weight arrays for fast per-line
+    scoring."""
+
+    indices: np.ndarray
+    weights: np.ndarray
+    mask: np.ndarray
+    has_reporters: np.ndarray
+
+
+def pad_reporter_sets(
+    positions: Sequence[np.ndarray], weights: Sequence[np.ndarray]
+) -> PaddedReporters:
+    """Pack ragged reporter lists into padded dense arrays for vectorized scoring."""
+    n_pairs = len(positions)
+    if len(weights) != n_pairs:
+        raise ValueError(
+            f"positions ({n_pairs}) and weights ({len(weights)}) length mismatch"
+        )
+    max_r = max((len(p) for p in positions), default=0)
+    indices = np.zeros((n_pairs, max_r), dtype=np.int64)
+    w_arr = np.zeros((n_pairs, max_r), dtype=np.float64)
+    mask = np.zeros((n_pairs, max_r), dtype=bool)
+    has_reporters = np.zeros(n_pairs, dtype=bool)
+    for i, (pos, w) in enumerate(zip(positions, weights, strict=True)):
+        k = len(pos)
+        if k > 0:
+            indices[i, :k] = pos
+            w_arr[i, :k] = w
+            mask[i, :k] = True
+            has_reporters[i] = True
+    return PaddedReporters(indices, w_arr, mask, has_reporters)
+
+
+def reporter_values(
+    sets: PaddedReporters
+    | tuple[Sequence[np.ndarray], Sequence[np.ndarray]]
+    | tuple[Sequence[np.ndarray], Sequence[np.ndarray], Mapping[str, Any]],
+    residual_row: np.ndarray | pd.Series,
+) -> np.ndarray:
+    """Compute ``(pairs, 2)`` reporter scalars ``(-sum w*r, -min r)`` for one
+    line's residual vector.
+
+    A reporter without a finite value leaves that line's mean and minimum (the
+    remaining weights are rescaled to sum to 1). A pair with reporters that all
+    lack values in this line is NaN (so ``centred_channel`` centres it to 0); a
+    pair with no reporter at all is a constant 0.
+    """
+    padded = (
+        sets
+        if isinstance(sets, PaddedReporters)
+        else pad_reporter_sets(sets[0], sets[1])
+    )
+    row = np.asarray(residual_row, dtype=np.float64)
+    if row.ndim != 1:
+        raise ValueError(f"residual_row must be 1D, got shape {row.shape}")
+    n_pairs = len(padded.has_reporters)
+    out = np.zeros((n_pairs, 2), dtype=np.float64)
+    if padded.indices.shape[1] == 0:
+        return out
+    vals = row[padded.indices]
+    valid = padded.mask & np.isfinite(vals)
+    w_valid = np.where(valid, padded.weights, 0.0)
+    w_sum = w_valid.sum(axis=1)
+    has_val = valid.any(axis=1)
+    safe_vals = np.where(valid, vals, 0.0)
+    mean_r = np.divide(
+        (w_valid * safe_vals).sum(axis=1),
+        w_sum,
+        out=np.full(n_pairs, np.nan, dtype=np.float64),
+        where=has_val,
+    )
+    min_r = np.where(valid, vals, np.inf).min(axis=1)
+    out[:, 0] = np.where(padded.has_reporters, np.where(has_val, -mean_r, np.nan), 0.0)
+    out[:, 1] = np.where(padded.has_reporters, np.where(has_val, -min_r, np.nan), 0.0)
+    return out
+
+
+@dataclass(frozen=True)
+class _OtherParalogIndex:
+    """Padded (pairs x max_p) indices of ``(paralogs(A) | paralogs(B)) \\ {A, B}``
+    on a ``wide_expression`` gene axis, padded with ``len(wide_genes)``."""
+
+    wide_genes: tuple[str, ...]
+    padded: np.ndarray
+
+
+@dataclass(frozen=True)
+class _GeneInLineMeta:
+    """Gene axes and alignment arrays of the raw ``gene_in_line`` caches."""
+
+    root: Path
+    wide_genes: tuple[str, ...]
+    mut_align: np.ndarray | None
+    cn_align: np.ndarray | None
+
+
+def _load_gene_in_line_meta(root: Path, *, with_dna: bool) -> _GeneInLineMeta:
+    root = Path(root)
+    wide_genes = tuple(read_json(root / "wide_expression" / "genes.json"))
+    if not with_dna:
+        return _GeneInLineMeta(root, wide_genes, None, None)
+
+    def align(name: str) -> np.ndarray | None:
+        genes_path = root / name / "genes.json"
+        if not genes_path.is_file():
+            return None
+        cache_genes = read_json(genes_path)
+        at = {g: i for i, g in enumerate(cache_genes)}
+        return np.array([at.get(g, -1) for g in wide_genes], dtype=np.int64)
+
+    return _GeneInLineMeta(
+        root, wide_genes, align("depmap_mutation"), align("depmap_copy_number")
+    )
+
+
+def _build_other_paralog_index(
+    keys: pd.DataFrame,
+    reference: Any,
+    wide_genes: Sequence[str],
+    valid_genes: Collection[str] | None = None,
+) -> _OtherParalogIndex:
+    wide_pos = {g: i for i, g in enumerate(wide_genes)}
+    sentinel = len(wide_genes)
+    paralogs = _paralog_sets(reference)
+    valid_set = None if valid_genes is None else set(valid_genes)
+
+    ga_list = keys["gene_a"].fillna("").astype(str).tolist()
+    gb_list = keys["gene_b"].fillna("").astype(str).tolist()
+    comb_list = keys["combinatorial"].to_numpy(dtype=bool).tolist()
+
+    rows_idx: list[list[int]] = []
+    max_p = 0
+    for ga, gb, comb in zip(ga_list, gb_list, comb_list, strict=True):
+        if (
+            not ga
+            or not gb
+            or (not comb and valid_set is not None and ga not in valid_set)
+        ):
+            rows_idx.append([])
+            continue
+        others = (paralogs.get(ga, set()) | paralogs.get(gb, set())) - {ga, gb}
+        mapped = sorted(wide_pos[p] for p in others if p in wide_pos)
+        rows_idx.append(mapped)
+        if len(mapped) > max_p:
+            max_p = len(mapped)
+    padded = np.full((len(keys), max_p), sentinel, dtype=np.int64)
+    for i, mapped in enumerate(rows_idx):
+        if mapped:
+            padded[i, : len(mapped)] = mapped
+    return _OtherParalogIndex(tuple(wide_genes), padded)
+
+
+def _read_wide_flags(
+    root: Path, line: str, n_genes: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(present, silenced)`` boolean arrays of length ``n_genes + 1``
+    (last slot is False sentinel) from raw ``wide_expression/<line>.npy``."""
+    path = root / "wide_expression" / f"{line}.npy"
+    if not path.is_file():
+        raise FileNotFoundError(f"{path}: missing wide_expression cache for {line}")
+    arr = np.load(path, mmap_mode="r").astype(np.float64)
+    if arr.shape != (n_genes, 2):
+        raise ValueError(f"{path}: shape {arr.shape}, expected ({n_genes}, 2)")
+    present = np.zeros(n_genes + 1, dtype=bool)
+    silenced = np.zeros(n_genes + 1, dtype=bool)
+    ok = np.isfinite(arr).all(axis=1)
+    present[:n_genes] = ok
+    silenced[:n_genes] = ok & (arr[:, 1] > 0.0)
+    return present, silenced
+
+
+def _read_dna_loss_flags(
+    root: Path,
+    name: str,
+    line: str,
+    col: int,
+    align: np.ndarray | None,
+    n_wide: int,
+) -> np.ndarray:
+    """Return boolean loss flags aligned to ``wide_genes`` (+ sentinel) from a
+    raw DepMap gene-in-line cache; all-False if the line or cache is absent."""
+    out = np.zeros(n_wide + 1, dtype=bool)
+    if align is None:
+        return out
+    path = root / name / f"{line}.npy"
+    if not path.is_file():
+        return out
+    arr = np.load(path, mmap_mode="r")
+    if arr.ndim != 2 or arr.shape[1] <= col:
+        raise ValueError(f"{path}: unexpected shape {arr.shape} for column {col}")
+    on = align >= 0
+    if not on.any():
+        return out
+    vals = arr[align[on], col].astype(np.float64)
+    out[:n_wide][on] = np.isfinite(vals) & (vals > 0.0)
+    return out
+
+
+def _resolve_paralog_inputs(
+    keys: pd.DataFrame,
+    *,
+    with_dna: bool,
+    context: FitContext | None,
+    gene_in_line: Path | None,
+    reference: Any,
+    valid_genes: Collection[str] | None,
+    meta: _GeneInLineMeta | None,
+    paralog_index: _OtherParalogIndex | None,
+) -> tuple[_GeneInLineMeta, _OtherParalogIndex]:
+    if context is not None:
+        if gene_in_line is None:
+            gene_in_line = Path(context.config["gene_in_line"])
+        if reference is None:
+            reference = context.base.reference
+        if valid_genes is None:
+            valid_genes = context.definitions.genes
+    if meta is None:
+        if gene_in_line is None:
+            raise ValueError("pass either context or gene_in_line")
+        meta = _load_gene_in_line_meta(Path(gene_in_line), with_dna=with_dna)
+    if paralog_index is None:
+        if reference is None:
+            raise ValueError("pass either context or reference")
+        paralog_index = _build_other_paralog_index(
+            keys, reference, meta.wide_genes, valid_genes
+        )
+    return meta, paralog_index
+
+
+def gate_values(
+    raw_linear: np.ndarray,
+    keys: pd.DataFrame,
+    line: str,
+    *,
+    context: FitContext | None = None,
+    gene_in_line: Path | None = None,
+    reference: Any = None,
+    valid_genes: Collection[str] | None = None,
+    meta: _GeneInLineMeta | None = None,
+    paralog_index: _OtherParalogIndex | None = None,
+) -> np.ndarray:
+    """Compute ``(pairs, 1)`` raw gated linear reporter scalar:
+    ``x_mean(A, B, c) * (1 - active(A, B, c))`` where ``active`` is the share of
+    other paralogs ``(paralogs(A) | paralogs(B)) \\ {A, B}`` held in
+    ``wide_expression`` with silenced flag 0 (0 when no such paralog is held)."""
+    raw_arr = np.asarray(raw_linear, dtype=np.float64)
+    if raw_arr.ndim == 2:
+        x_mean = raw_arr[:, 0]
+    elif raw_arr.ndim == 1:
+        x_mean = raw_arr
+    else:
+        raise ValueError(f"raw_linear must be 1D or 2D, got shape {raw_arr.shape}")
+    if len(x_mean) != len(keys):
+        raise ValueError(
+            f"raw_linear length ({len(x_mean)}) != keys length ({len(keys)})"
+        )
+    resolved_meta, resolved_index = _resolve_paralog_inputs(
+        keys,
+        with_dna=False,
+        context=context,
+        gene_in_line=gene_in_line,
+        reference=reference,
+        valid_genes=valid_genes,
+        meta=meta,
+        paralog_index=paralog_index,
+    )
+    n_pairs = len(keys)
+    if resolved_index.padded.shape[1] == 0:
+        return x_mean[:, None].copy()
+    present, silenced = _read_wide_flags(
+        resolved_meta.root, line, len(resolved_meta.wide_genes)
+    )
+    ok = present[resolved_index.padded]
+    n_ok = ok.sum(axis=1)
+    n_active = (ok & ~silenced[resolved_index.padded]).sum(axis=1)
+    active = np.divide(
+        n_active,
+        n_ok,
+        out=np.zeros(n_pairs, dtype=np.float64),
+        where=n_ok > 0,
+    )
+    return (x_mean * (1.0 - active))[:, None]
+
+
+def _read_residual_table(
+    res_dir: Path,
+    name: str,
+    required_lines: Sequence[str],
+    genes: Sequence[str],
+) -> tuple[np.ndarray, dict[str, int]]:
+    path = res_dir / f"{name}.parquet"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"{path}: run --steps residuals before --steps reporters"
+        )
+    frame = pd.read_parquet(path)
+    if list(frame.columns) != list(genes):
+        raise ValueError(f"{path}: gene columns do not match context.definitions.genes")
+    missing = [m for m in required_lines if m not in frame.index]
+    if missing:
+        raise ValueError(f"{path}: missing {len(missing)} lines, e.g. {missing[:10]}")
+    sub = frame.loc[list(required_lines)]
+    return sub.to_numpy(dtype=np.float64), {m: i for i, m in enumerate(required_lines)}
+
+
+def reporters(context: FitContext) -> dict[str, Any]:
+    """Step ``reporters``: select functional reporters on fit lines and write the
+    four reporter channel caches (``reporter_measured``, ``reporter_linear``,
+    ``reporter_stack``, ``reporter_gate_linear``)."""
+    out = Path(context.config["out"])
+    res_dir = out / "residuals"
+    all_lines = _all_lines(context)
+    genes = list(context.definitions.genes)
+
+    keys, _ = pair_keys(context.data.rows)
+    loss_genes = sorted((set(keys["gene_a"]) | set(keys["gene_b"])) & set(genes))
+    loss = natural_loss(context, loss_genes)
+    positions, weights, rep_counts = reporter_sets(context, keys, loss)
+    padded = pad_reporter_sets(positions, weights)
+
+    channel_reports: dict[str, Any] = {}
+    linear_arr: np.ndarray | None = None
+    linear_at: dict[str, int] | None = None
+
+    for source in ("measured", "linear", "stack"):
+        arr, line_at = _read_residual_table(res_dir, source, all_lines, genes)
+        if source == "linear":
+            linear_arr, linear_at = arr, line_at
+        values, report = centred_channel(
+            lambda m, a=arr, at=line_at: reporter_values(padded, a[at[m]]),
+            context.fit,
+            context.sl,
+        )
+        lines_without_value: list[str] = []
+        if source == "measured":
+            for i, model_id in enumerate(context.sl):
+                if not np.isfinite(arr[line_at[model_id]]).any():
+                    values[i] = 0.0
+                    lines_without_value.append(model_id)
+        name = f"reporter_{source}"
+        meta_report = {
+            "columns": ["mean", "min"],
+            "centring": "fit",
+            "source": source,
+            **report,
+        }
+        write_channel(
+            out, name, values, keys, context.sl, lines_without_value, meta_report
+        )
+        channel_reports[name] = {
+            **meta_report,
+            "width": 2,
+            "lines_without_value": lines_without_value,
+        }
+
+    assert linear_arr is not None and linear_at is not None
+    gil_meta = _load_gene_in_line_meta(
+        Path(context.config["gene_in_line"]), with_dna=False
+    )
+    p_index = _build_other_paralog_index(
+        keys, context.base.reference, gil_meta.wide_genes, context.definitions.genes
+    )
+    gate_vals, gate_report = centred_channel(
+        lambda m: gate_values(
+            reporter_values(padded, linear_arr[linear_at[m]]),
+            keys,
+            m,
+            meta=gil_meta,
+            paralog_index=p_index,
+        ),
+        context.training,
+        context.sl,
+    )
+    gate_meta = {
+        "columns": ["mean_gated"],
+        "centring": "training",
+        "source": "linear_gated",
+        **gate_report,
+    }
+    write_channel(
+        out, "reporter_gate_linear", gate_vals, keys, context.sl, [], gate_meta
+    )
+    channel_reports["reporter_gate_linear"] = {
+        **gate_meta,
+        "width": 1,
+        "lines_without_value": [],
+    }
+
+    rep_summary = {k: v for k, v in rep_counts.items() if k != "per_key"}
+    payload = {
+        "pairs": int(len(keys)),
+        "reporters": rep_summary,
+        "channels": channel_reports,
+    }
+    log.info(
+        "reporters: %d pairs, >=1 reporter=%d (>=3=%d), oracle missing lines=%d",
+        len(keys),
+        rep_summary["total"]["ge_1"],
+        rep_summary["total"]["ge_3"],
+        len(channel_reports["reporter_measured"]["lines_without_value"]),
+    )
+    return payload
+
+
+def partner_loss(
+    keys: pd.DataFrame,
+    line: str,
+    with_dna: bool = True,
+    *,
+    context: FitContext | None = None,
+    gene_in_line: Path | None = None,
+    reference: Any = None,
+    valid_genes: Collection[str] | None = None,
+    meta: _GeneInLineMeta | None = None,
+    paralog_index: _OtherParalogIndex | None = None,
+) -> np.ndarray:
+    """Compute ``(pairs, 2)`` partner-loss scalars ``(frac_other_lost,
+    all_other_lost)`` for one line.
+
+    A paralog in ``(paralogs(A) | paralogs(B)) \\ {A, B}`` counts only where the
+    line holds its ``wide_expression`` value. With ``with_dna=True``, a paralog
+    is lost if damaging mutation (col 0 > 0), deep copy-number loss (col 1 > 0),
+    or silenced (``wide_expression`` col 1 > 0); where DNA is absent, falls back
+    directly to ``wide_expression`` col 1 with no presence column. Both scalars
+    are 0 when no paralog counts.
+    """
+    resolved_meta, resolved_index = _resolve_paralog_inputs(
+        keys,
+        with_dna=with_dna,
+        context=context,
+        gene_in_line=gene_in_line,
+        reference=reference,
+        valid_genes=valid_genes,
+        meta=meta,
+        paralog_index=paralog_index,
+    )
+    n_pairs = len(keys)
+    out = np.zeros((n_pairs, 2), dtype=np.float64)
+    if resolved_index.padded.shape[1] == 0:
+        return out
+    n_wide = len(resolved_meta.wide_genes)
+    present, silenced = _read_wide_flags(resolved_meta.root, line, n_wide)
+    lost = silenced
+    if with_dna:
+        mut_lost = _read_dna_loss_flags(
+            resolved_meta.root,
+            "depmap_mutation",
+            line,
+            0,
+            resolved_meta.mut_align,
+            n_wide,
+        )
+        cn_lost = _read_dna_loss_flags(
+            resolved_meta.root,
+            "depmap_copy_number",
+            line,
+            1,
+            resolved_meta.cn_align,
+            n_wide,
+        )
+        lost = silenced | mut_lost | cn_lost
+    ok = present[resolved_index.padded]
+    n_ok = ok.sum(axis=1)
+    n_lost = (ok & lost[resolved_index.padded]).sum(axis=1)
+    has_any = n_ok > 0
+    out[:, 0] = np.divide(
+        n_lost,
+        n_ok,
+        out=np.zeros(n_pairs, dtype=np.float64),
+        where=has_any,
+    )
+    out[:, 1] = np.where(has_any & (n_lost == n_ok), 1.0, 0.0)
+    return out
+
+
+def hallmark_membership(keys: pd.DataFrame, reference: Any) -> np.ndarray:
+    """Boolean ``(pairs, n_sets)`` matrix (50 sets on ``hallmark.tsv``), True
+    only when BOTH ``gene_a`` and ``gene_b`` belong to the set (sets sorted by
+    name)."""
+    table = reference.hallmark
+    sets = sorted(table["gene_set"].dropna().astype(str).unique().tolist())
+    n_keys = len(keys)
+    if not sets or n_keys == 0:
+        return np.zeros((n_keys, len(sets)), dtype=bool)
+    h_genes = sorted(table["gene"].dropna().astype(str).unique().tolist())
+    g_to_i = {g: i for i, g in enumerate(h_genes)}
+    s_to_j = {s: j for j, s in enumerate(sets)}
+    sentinel = len(h_genes)
+    in_set = np.zeros((sentinel + 1, len(sets)), dtype=bool)
+    clean = table.dropna(subset=["gene_set", "gene"])
+    g_idx = [g_to_i[g] for g in clean["gene"].astype(str)]
+    s_idx = [s_to_j[s] for s in clean["gene_set"].astype(str)]
+    in_set[g_idx, s_idx] = True
+
+    idx_a = np.array(
+        [g_to_i.get(g, sentinel) for g in keys["gene_a"].fillna("").astype(str)],
+        dtype=np.int64,
+    )
+    idx_b = np.array(
+        [g_to_i.get(g, sentinel) for g in keys["gene_b"].fillna("").astype(str)],
+        dtype=np.int64,
+    )
+    return in_set[idx_a] & in_set[idx_b]
+
+
+def flipping_keys(rows: pd.DataFrame, keys: pd.DataFrame) -> np.ndarray:
+    """Boolean per pair key: True when some ``(study_id, design, pair_key)`` has
+    both an SL call (label == 1) and a non-SL call (label == 0) in different
+    training lines among ``training_rows(rows)``. No held-out label is read."""
+    n_keys = len(keys)
+    out = np.zeros(n_keys, dtype=bool)
+    if n_keys == 0 or len(rows) == 0:
+        return out
+    keep = training_rows(rows)
+    if not keep.any():
+        return out
+    sub = rows.loc[
+        keep, ["study_id", "design", "model_id", "gene_a", "gene_b", "label"]
+    ]
+    combinatorial = (sub["design"] != "anchor").to_numpy(dtype=bool)
+    raw_a = sub["gene_a"].fillna("").astype(str).to_numpy()
+    raw_b = sub["gene_b"].fillna("").astype(str).to_numpy()
+    swap = combinatorial & (raw_a > raw_b)
+    row_frame = pd.DataFrame(
+        {
+            "gene_a": np.where(swap, raw_b, raw_a),
+            "gene_b": np.where(swap, raw_a, raw_b),
+            "combinatorial": combinatorial,
+        }
+    )
+    lookup = pd.Series(
+        np.arange(n_keys, dtype=np.int64),
+        index=pd.MultiIndex.from_frame(keys[KEY_COLUMNS]),
+    )
+    key_pos = lookup.reindex(pd.MultiIndex.from_frame(row_frame)).to_numpy()
+    in_keys = np.isfinite(key_pos)
+    if not in_keys.any():
+        return out
+    work = pd.DataFrame(
+        {
+            "study_id": sub["study_id"].to_numpy()[in_keys],
+            "design": sub["design"].to_numpy()[in_keys],
+            "key_pos": key_pos[in_keys].astype(np.int64),
+            "model_id": sub["model_id"].to_numpy()[in_keys],
+            "is_pos": (sub["label"].to_numpy()[in_keys] == 1),
+            "is_neg": (sub["label"].to_numpy()[in_keys] == 0),
+        }
+    )
+    # Keep only rows with binary call 0 or 1 so nunique(model_id) reflects lines
+    # participating in an SL or non-SL call (matching cross_line_examples).
+    work = work[work["is_pos"] | work["is_neg"]]
+    if len(work) == 0:
+        return out
+    grouped = work.groupby(["study_id", "design", "key_pos"], sort=False).agg(
+        has_pos=("is_pos", "any"),
+        has_neg=("is_neg", "any"),
+        n_lines=("model_id", "nunique"),
+    )
+    flips = grouped[grouped["has_pos"] & grouped["has_neg"] & (grouped["n_lines"] >= 2)]
+    if len(flips):
+        flip_positions = flips.index.get_level_values("key_pos").to_numpy(
+            dtype=np.int64
+        )
+        out[flip_positions] = True
+    return out
+
+
+def coverage(context: FitContext) -> dict[str, Any]:
+    """Step ``coverage``: compute the four Wave 1 coverage items for all keys and
+    for flipping keys, plus the count of fit lines reading a bridged row for the
+    expression floor, and write ``<out>/coverage.json``."""
+    rows = context.data.rows
+    keys, row_pos = pair_keys(rows)
+    n_keys = len(keys)
+    all_key_mask = np.ones(n_keys, dtype=bool)
+    is_flipping = flipping_keys(rows, keys)
+    flip_row_mask = is_flipping[row_pos] if len(rows) else np.zeros(0, dtype=bool)
+
+    genes = set(context.definitions.genes)
+    loss_genes = sorted((set(keys["gene_a"]) | set(keys["gene_b"])) & genes)
+    loss, loss_stats = _natural_loss_with_stats(context, loss_genes)
+
+    # Item 1: reporters (>=1 and >=3, by source)
+    _, _, rep_counts = reporter_sets(context, keys, loss)
+    rep_all = _reporter_coverage_summary(rep_counts["per_key"], all_key_mask)
+    rep_flip = _reporter_coverage_summary(rep_counts["per_key"], is_flipping)
+
+    # Item 2: natural loss (>= coverage_lines[0], and >= coverage_lines[-1]
+    # across >= coverage_lineages)
+    nl_cfg = context.config["natural_loss"]
+    cov_lines = [int(v) for v in nl_cfg["coverage_lines"]]
+    n_low = cov_lines[0]
+    n_high = cov_lines[-1]
+    min_lineages = int(nl_cfg["coverage_lineages"])
+
+    loss_arr = loss.to_numpy(dtype=bool)
+    loss_col = {g: i for i, g in enumerate(loss.columns)}
+    gene_loss_lines = loss_arr.sum(axis=0)
+    fit_lineages = (
+        context.base.models["lineage"]
+        .reindex(context.fit)
+        .fillna("")
+        .astype(str)
+        .to_numpy()
+    )
+    gene_loss_lineages = np.zeros(len(loss.columns), dtype=np.int64)
+    for lin in sorted({v for v in fit_lineages.tolist() if v}):
+        lin_mask = fit_lineages == lin
+        gene_loss_lineages += loss_arr[lin_mask].any(axis=0).astype(np.int64)
+
+    ge_low = np.zeros(n_keys, dtype=bool)
+    ge_high_lin = np.zeros(n_keys, dtype=bool)
+    ga_list = keys["gene_a"].fillna("").astype(str).tolist()
+    gb_list = keys["gene_b"].fillna("").astype(str).tolist()
+    comb_list = keys["combinatorial"].to_numpy(dtype=bool).tolist()
+    for i, (ga, gb, comb) in enumerate(zip(ga_list, gb_list, comb_list, strict=True)):
+        check_genes = (ga, gb) if comb else (ga,)
+        for g in check_genes:
+            col = loss_col.get(g)
+            if col is None:
+                continue
+            if gene_loss_lines[col] >= n_low:
+                ge_low[i] = True
+            if (
+                gene_loss_lines[col] >= n_high
+                and gene_loss_lineages[col] >= min_lineages
+            ):
+                ge_high_lin[i] = True
+
+    def _nl_summary(mask: np.ndarray) -> dict[str, Any]:
+        pairs_n = int(mask.sum())
+        c_low = int((ge_low & mask).sum())
+        c_multi = int((ge_high_lin & mask).sum())
+        return {
+            "pairs": pairs_n,
+            "ge_min_lines": c_low,
+            "ge_min_lines_share": _share(c_low, pairs_n),
+            "ge_multi_lineage": c_multi,
+            "ge_multi_lineage_share": _share(c_multi, pairs_n),
+        }
+
+    # Item 3: DNA partner loss differs (benchmark ROWS)
+    gil_meta = _load_gene_in_line_meta(
+        Path(context.config["gene_in_line"]), with_dna=True
+    )
+    p_index = _build_other_paralog_index(
+        keys, context.base.reference, gil_meta.wide_genes, context.definitions.genes
+    )
+    row_diff = np.zeros(len(rows), dtype=bool)
+    if len(rows):
+        row_models = rows["model_id"].astype(str).to_numpy()
+        for model_id in context.sl:
+            at = np.flatnonzero(row_models == model_id)
+            if at.size == 0:
+                continue
+            with_dna_vals = partner_loss(
+                keys, model_id, True, meta=gil_meta, paralog_index=p_index
+            )
+            rna_only_vals = partner_loss(
+                keys, model_id, False, meta=gil_meta, paralog_index=p_index
+            )
+            key_diff = np.any(with_dna_vals != rna_only_vals, axis=1)
+            row_diff[at] = key_diff[row_pos[at]]
+
+    def _dna_summary(mask: np.ndarray) -> dict[str, Any]:
+        rows_n = int(mask.sum())
+        diff_n = int((row_diff & mask).sum())
+        return {
+            "rows": rows_n,
+            "differs": diff_n,
+            "share": _share(diff_n, rows_n),
+        }
+
+    # Item 4: Hallmark membership (both genes in >=1 set)
+    hm_any = hallmark_membership(keys, context.base.reference).any(axis=1)
+
+    def _hm_summary(mask: np.ndarray) -> dict[str, Any]:
+        pairs_n = int(mask.sum())
+        cov_n = int((hm_any & mask).sum())
+        return {
+            "pairs": pairs_n,
+            "covered": cov_n,
+            "share": _share(cov_n, pairs_n),
+        }
+
+    payload: dict[str, Any] = {
+        "pairs": {"all": int(n_keys), "flipping": int(is_flipping.sum())},
+        "rows": {"all": int(len(rows)), "flipping": int(flip_row_mask.sum())},
+        "fit_lines": int(loss_stats["fit_lines"]),
+        "fit_lines_bridged_expression_floor": int(
+            loss_stats["fit_lines_bridged_expression_floor"]
+        ),
+        "reporters": {"all": rep_all, "flipping": rep_flip},
+        "natural_loss": {
+            "thresholds": {
+                "lines": n_low,
+                "lines_with_lineages": n_high,
+                "lineages": min_lineages,
+            },
+            "all": _nl_summary(all_key_mask),
+            "flipping": _nl_summary(is_flipping),
+        },
+        "dna_partner_loss_differs": {
+            "all": _dna_summary(np.ones(len(rows), dtype=bool)),
+            "flipping": _dna_summary(flip_row_mask),
+        },
+        "hallmark_both": {
+            "all": _hm_summary(all_key_mask),
+            "flipping": _hm_summary(is_flipping),
+        },
+    }
+    write_json(Path(context.config["out"]) / "coverage.json", payload)
+    log.info(
+        "coverage: %d pairs (%d flipping), reporters>=1=%d, natloss>=%d=%d, "
+        "dna_diff_rows=%d/%d, hallmark=%d, bridged_floor=%d/%d",
+        n_keys,
+        int(is_flipping.sum()),
+        rep_all["total"]["ge_1"],
+        n_low,
+        payload["natural_loss"]["all"]["ge_min_lines"],
+        payload["dna_partner_loss_differs"]["all"]["differs"],
+        len(rows),
+        payload["hallmark_both"]["all"]["covered"],
+        payload["fit_lines_bridged_expression_floor"],
+        payload["fit_lines"],
+    )
+    return payload
+
+
 def _unimplemented(step: str) -> dict[str, Any]:
     raise NotImplementedError(f"second_order step {step!r} is not implemented yet")
 
@@ -896,6 +1928,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         step: (lambda step=step: _unimplemented(step)) for step in STEPS
     }
     steps["residuals"] = lambda: residuals(context)
+    steps["reporters"] = lambda: reporters(context)
+    steps["coverage"] = lambda: coverage(context)
     payload = steps[args.steps]()
     record_step(manifest, args.steps, payload)
     log.info("%s: done", args.steps)
