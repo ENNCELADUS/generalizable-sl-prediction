@@ -1485,3 +1485,11 @@ minus the best Tx1-3B model: +0.001 [−0.007, +0.010] / +0.003 [−0.003, +0.01
 models are equal by the record, and the choice is the user's. The default does not use its own line (§18.1: own score
 minus the mean score on four other lines' inputs: −0.003 to +0.004 over the arms of §18.1). Later studies take it as the base; the records of
 §5 to §18.1 keep "the default" for `head_linear`.
+
+**The default with the Cellosaurus text** (2026-12-06, `configs/sl/encoder_stack_decoupled_text.yaml`, the text read by
+a conditional adapter on each gene vector in a second part of stage one, as in `head_decoupled_tx1_text.yaml`; run ids
+`encoder_stack_decoupled_text_seed{0,1,2}_text`; report `configs/sl/late_fusion_stack_text.yaml`, H20
+`outputs/sl/late_fusion/late_fusion_stack_text_seeds012/`): 0.537 / 0.531 / 0.489; on the 16 test lines nAUPRC 0.315,
+AUROC 0.795, recall 0.530, NDCG 0.483; on the 5, 0.286 / 0.774 / 0.463 / 0.434. Minus the default, validation / 16
+test lines: −0.003 [−0.007, +0.002] / −0.006 [−0.014, +0.001]. The text adds nothing, as on Tx1-3B alone (§16) and on
+the earlier default (§11). Two seeds of it agree at 0.675 / 0.722 in a line, as two seeds of the default (0.676 / 0.734).
