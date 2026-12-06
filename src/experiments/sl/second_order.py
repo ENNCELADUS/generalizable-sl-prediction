@@ -1077,6 +1077,10 @@ def reporter_sets(
             if eligible_lost[lost_g].size:
                 partners_by_lost.setdefault(lost_g, set()).add(partner_g)
 
+    log.info(
+        "reporter sets: %d lost genes with enough loss lines, %d selective genes",
+        len(partners_by_lost), len(sel_pos),
+    )  # fmt: skip
     dir_top: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
     if len(sel_pos):
         min_obs = min(3, min_loss_lines)
@@ -1177,37 +1181,36 @@ def reporter_sets(
 
 @dataclass(frozen=True)
 class PaddedReporters:
-    """Padded (pairs x max_reporters) index and weight arrays for fast per-line
-    scoring."""
+    """The reporter lists of every pair as flat arrays (one segment for each pair
+    with a reporter), for scoring a line without a pair x reporter table."""
 
-    indices: np.ndarray
-    weights: np.ndarray
-    mask: np.ndarray
-    has_reporters: np.ndarray
+    indices: np.ndarray  # (reporters of all pairs,) gene positions
+    weights: np.ndarray  # (reporters of all pairs,)
+    starts: np.ndarray  # (pairs with a reporter,) first entry of each segment
+    pair_at: np.ndarray  # (pairs with a reporter,) the pair of each segment
+    has_reporters: np.ndarray  # (pairs,)
 
 
 def pad_reporter_sets(
     positions: Sequence[np.ndarray], weights: Sequence[np.ndarray]
 ) -> PaddedReporters:
-    """Pack ragged reporter lists into padded dense arrays for vectorized scoring."""
+    """Pack the ragged reporter lists into flat arrays for vectorised scoring."""
     n_pairs = len(positions)
     if len(weights) != n_pairs:
         raise ValueError(
             f"positions ({n_pairs}) and weights ({len(weights)}) length mismatch"
         )
-    max_r = max((len(p) for p in positions), default=0)
-    indices = np.zeros((n_pairs, max_r), dtype=np.int64)
-    w_arr = np.zeros((n_pairs, max_r), dtype=np.float64)
-    mask = np.zeros((n_pairs, max_r), dtype=bool)
-    has_reporters = np.zeros(n_pairs, dtype=bool)
-    for i, (pos, w) in enumerate(zip(positions, weights, strict=True)):
-        k = len(pos)
-        if k > 0:
-            indices[i, :k] = pos
-            w_arr[i, :k] = w
-            mask[i, :k] = True
-            has_reporters[i] = True
-    return PaddedReporters(indices, w_arr, mask, has_reporters)
+    sizes = np.fromiter((len(p) for p in positions), dtype=np.int64, count=n_pairs)
+    has_reporters = sizes > 0
+    pair_at = np.flatnonzero(has_reporters)
+    starts = np.concatenate([[0], np.cumsum(sizes[pair_at])[:-1]]).astype(np.int64)
+    held = [positions[i] for i in pair_at]
+    indices = np.concatenate(held) if held else np.empty(0, dtype=np.int64)
+    flat = np.concatenate([weights[i] for i in pair_at]) if held else np.empty(0)
+    return PaddedReporters(
+        indices.astype(np.int64), flat.astype(np.float64), starts, pair_at,
+        has_reporters,
+    )  # fmt: skip
 
 
 def reporter_values(
@@ -1224,7 +1227,7 @@ def reporter_values(
     lack values in this line is NaN (so ``centred_channel`` centres it to 0); a
     pair with no reporter at all is a constant 0.
     """
-    padded = (
+    packed = (
         sets
         if isinstance(sets, PaddedReporters)
         else pad_reporter_sets(sets[0], sets[1])
@@ -1232,25 +1235,20 @@ def reporter_values(
     row = np.asarray(residual_row, dtype=np.float64)
     if row.ndim != 1:
         raise ValueError(f"residual_row must be 1D, got shape {row.shape}")
-    n_pairs = len(padded.has_reporters)
-    out = np.zeros((n_pairs, 2), dtype=np.float64)
-    if padded.indices.shape[1] == 0:
+    out = np.zeros((len(packed.has_reporters), 2), dtype=np.float64)
+    if len(packed.indices) == 0:
         return out
-    vals = row[padded.indices]
-    valid = padded.mask & np.isfinite(vals)
-    w_valid = np.where(valid, padded.weights, 0.0)
-    w_sum = w_valid.sum(axis=1)
-    has_val = valid.any(axis=1)
-    safe_vals = np.where(valid, vals, 0.0)
-    mean_r = np.divide(
-        (w_valid * safe_vals).sum(axis=1),
-        w_sum,
-        out=np.full(n_pairs, np.nan, dtype=np.float64),
-        where=has_val,
+    vals = row[packed.indices]
+    valid = np.isfinite(vals)
+    # every segment holds at least one entry, so reduceat reads no empty segment
+    w_sum = np.add.reduceat(np.where(valid, packed.weights, 0.0), packed.starts)
+    total = np.add.reduceat(np.where(valid, packed.weights * vals, 0.0), packed.starts)
+    least = np.minimum.reduceat(np.where(valid, vals, np.inf), packed.starts)
+    has_val = np.isfinite(least)
+    out[packed.pair_at, 0] = np.where(
+        has_val, -total / np.where(has_val, w_sum, 1.0), np.nan
     )
-    min_r = np.where(valid, vals, np.inf).min(axis=1)
-    out[:, 0] = np.where(padded.has_reporters, np.where(has_val, -mean_r, np.nan), 0.0)
-    out[:, 1] = np.where(padded.has_reporters, np.where(has_val, -min_r, np.nan), 0.0)
+    out[packed.pair_at, 1] = np.where(has_val, -least, np.nan)
     return out
 
 
@@ -1493,9 +1491,14 @@ def reporters(context: FitContext) -> dict[str, Any]:
 
     keys, _ = pair_keys(context.data.rows)
     loss_genes = sorted((set(keys["gene_a"]) | set(keys["gene_b"])) & set(genes))
+    log.info(
+        "reporters: %d pair keys, natural loss of %d genes", len(keys), len(loss_genes)
+    )
     loss = natural_loss(context, loss_genes)
+    log.info("reporters: natural loss done, choosing the reporter sets")
     positions, weights, rep_counts = reporter_sets(context, keys, loss)
     padded = pad_reporter_sets(positions, weights)
+    log.info("reporters: %d reporter entries in all pairs", len(padded.indices))
 
     channel_reports: dict[str, Any] = {}
     linear_arr: np.ndarray | None = None
@@ -1517,6 +1520,7 @@ def reporters(context: FitContext) -> dict[str, Any]:
                     values[i] = 0.0
                     lines_without_value.append(model_id)
         name = f"reporter_{source}"
+        log.info("reporters: channel %s computed", name)
         meta_report = {
             "columns": ["mean", "min"],
             "centring": "fit",
