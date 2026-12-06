@@ -418,7 +418,9 @@ def load_config(path: Path) -> dict[str, Any]:
         )
     subgroups = config["cells"]["subgroups"]
     if subgroups is not None:
-        require_keys(subgroups, {"count", "hidden", "heads"}, "cells.subgroups")
+        keys = set(subgroups) - {"hvg_cache"}
+        if keys != {"count", "hidden", "heads"}:
+            require_keys(subgroups, {"count", "hidden", "heads"}, "cells.subgroups")
         if (
             config["cell_embeddings"] is None
             or term is not None
@@ -479,13 +481,9 @@ def load_config(path: Path) -> dict[str, Any]:
             "cells.components: null, or a number of components of the mean cell "
             "embedding (cells.subgroups.count: 1)"
         )
-    if config["bulk_cell_embeddings"] is not None and (
-        config["cell_embeddings"] is None
-        or (subgroups is not None and int(subgroups["count"]) != 1)
-    ):
+    if config["bulk_cell_embeddings"] is not None and config["cell_embeddings"] is None:
         raise ValueError(
-            "bulk_cell_embeddings needs cell_embeddings, and raw cells or one "
-            "subgroup: the soft subgroups read the HVG counts of real cells"
+            "bulk_cell_embeddings needs cell_embeddings"
         )
     if not config["gene_sources"]:
         raise ValueError("gene_sources: one source or more")
@@ -1966,23 +1964,30 @@ def subgroup_tokens(
     cells: np.ndarray,
     counts: np.ndarray,
     count: int,
+    single_cell_lines: set[str] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Each line's cells (``read_cells``) replaced by its soft subgroups: the
     centroids stacked (float16; the responsibility-weighted means of the cell
     embeddings), their weights (the mean responsibilities; they sum to 1 in a line),
     each line's number of subgroups, and each line's mean largest responsibility of a
     cell (1: every cell is in one subgroup). A line has ``min(count, cells //
-    SUBGROUP_CELLS)`` subgroups and one at the least: its mean cell embedding. The
-    depth covariates are the log total count and the number of detected genes on the
-    cache's HVG counts (``<cache>/<ModelID>/hvg.npy``). A subgroup with less than one
-    cell of weight is dropped: the readout's largest-subgroup terms do not weight a
-    subgroup, so they must not read an empty one."""
+    SUBGROUP_CELLS)`` subgroups and one at the least: its mean cell embedding. Bulk-only
+    lines (not in ``single_cell_lines``, when given) always use one subgroup (their mean
+    pseudo-cell embedding). The depth covariates are the log total count and the number
+    of detected genes on ``cache``'s HVG counts (``<cache>/<ModelID>/hvg.npy``). A
+    subgroup with less than one cell of weight is dropped: the readout's
+    largest-subgroup terms do not weight a subgroup, so they must not read an empty
+    one."""
     centroids, weights, sizes, sharp = [], [], [], []
     start = 0
     for line, n in zip(lines, counts.tolist()):
         x = cells[start : start + n].astype(np.float32)
         start += n
-        k = min(count, n // SUBGROUP_CELLS)
+        k = (
+            1
+            if single_cell_lines is not None and line not in single_cell_lines
+            else min(count, n // SUBGROUP_CELLS)
+        )
         resp = np.ones((n, 1), np.float32)
         if k > 1:
             hvg = np.load(Path(cache) / line / "hvg.npy", mmap_mode="r")
@@ -2401,8 +2406,14 @@ def load_data(
     total = int(counts.sum())
     subgroups, prior, tokens = config["cells"]["subgroups"], None, counts
     if subgroups is not None:
+        hvg_cache = Path(subgroups.get("hvg_cache") or cache)
         cells, prior, tokens, sharp = subgroup_tokens(
-            Path(cache), token_lines, cells, counts, int(subgroups["count"])
+            hvg_cache,
+            token_lines,
+            cells,
+            counts,
+            int(subgroups["count"]),
+            single_cell_lines=set(cell_lines),
         )
     if config["cells"]["components"] is not None:
         # one subgroup: one row, the mean cell embedding, for each line with cells

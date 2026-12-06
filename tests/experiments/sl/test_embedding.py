@@ -1260,7 +1260,6 @@ def test_each_fusion_arm_is_the_default_on_its_backbone_with_one_fusion(
     text = Path("configs/sl/fusion_cell_mean_film.yaml").read_text()
     for old, new, message in (
         ("fusion: film", "fusion: sum", "fusion"),
-        ("count: 1", "count: 8", "bulk_cell_embeddings"),
         ("cell_embeddings: data/tx1_basal_embeddings/v2_all/real",
          "cell_embeddings: null", "cell_embeddings"),
     ):  # fmt: skip
