@@ -1493,3 +1493,101 @@ a conditional adapter on each gene vector in a second part of stage one, as in `
 AUROC 0.795, recall 0.530, NDCG 0.483; on the 5, 0.286 / 0.774 / 0.463 / 0.434. Minus the default, validation / 16
 test lines: −0.003 [−0.007, +0.002] / −0.006 [−0.014, +0.001]. The text adds nothing, as on Tx1-3B alone (§16) and on
 the earlier default (§11). Two seeds of it agree at 0.675 / 0.722 in a line, as two seeds of the default (0.676 / 0.734).
+
+## 19. Second-order identification: line × pair structure from the stage-one fit lines (2026-12-06)
+
+Design and plan (local): `docs/specs/2026-12-06-sl-second-order-identification-design.md`,
+`docs/specs/2026-12-06-sl-second-order-identification-plan.md`. The question: the 80 training lines cannot teach
+which pairs change with the line, so can structure that is estimated on the 928 stage-one fit lines enter
+the pair score through a few scalars? The seam is `model.pair_channels` (`src/model/sl_embedding.py`,
+`src/experiments/sl/embedding.py`): a named cache of line × pair values, each pair centred on its mean over the
+centring lines and each column divided by one SD, read by a linear term without a bias that starts at 0, in its own
+optimiser group (`weight_decay` of the config). The reference input reads 0 in every channel, an other-line control
+reads the other line's table, and a config with `pair_channels: {}` gives the scores of before (checked: every
+score table of the re-trained default equals the run of §18.2 at each seed). The caches are written by
+`sl-second-order` (`src/experiments/sl/second_order.py`, `configs/sl/second_order.yaml`;
+[card](data/gene-in-line-features.md)). Codex review of the code against the design (`ee84f34..a53760f`): no finding.
+
+**Admission of an arm** (design §2): on validation, arm minus the default has a 95% interval above 0 in the mean of
+the four metrics, or in the use of the own line (own score minus the score on four other lines' inputs) with a point
+estimate of arm minus the default of 0 or above in the mean of the four. The next step is the user's decision.
+
+### 19.1 Reporter channels (first wave)
+
+- **Channels.** For each of the 951,519 pair keys, the reporter genes are selective genes that are not
+  the pair and not its paralogs: the genes that share a complex with the two genes (weight 1; with one gene, weight
+  0.5, only when no gene shares with the two), and the at most 10 genes whose GeneEffect has a Pearson correlation of
+  0.20 or above with one gene of the pair over the fit lines that lost the other (15 lines or more; a gene is lost
+  with a damaging mutation, a deep copy-number loss, or an expression in the lowest 15% and below 1.0). The channel
+  holds two scalars of the scored line: the weighted mean and the minimum of the reporters' GeneEffect residuals,
+  with the sign changed. The residuals come from three sources: the bridged linear expression model, a ridge on the
+  mean Stack-Large cell embedding (fit lines out of fold in 5 patient folds; per-line Spearman over the selective
+  genes on the fit / validation / test lines: linear 0.178 /
+  0.184 / 0.185, ridge
+  0.143 / 0.186 /
+  0.170), and the measured values (a diagnostic: it reads the GeneEffect of the
+  scored line, is 0 on the 26 benchmark lines without
+  measured GeneEffect, and is never a candidate). The gated arm adds one scalar: the linear mean × (1 − the share of
+  the other paralogs of the pair that the line expresses). 91.0% of the
+  pair keys have a reporter (98.3% of the
+  8,283 with an SL call and a non-SL call among the training lines).
+- **Runs.** The default and four arms at seeds 0 to 2 (`<config>_seed{0,1,2}_idgap_w1`, 15 runs, none failed; H20
+  worktree `/2023533015/VCC_Project_second_order`, code `e014066`); reports
+  `outputs/sl/late_fusion/late_fusion_idgap_w1_seeds012/` (`configs/sl/late_fusion_idgap_w1.yaml`, with
+  `other_lines: 4`) and `outputs/sl/benchmark_baselines/benchmark_idgap_w1_seeds012/`. Local record:
+  `results/sl_idgap_w1/summary.html`.
+- **Results** (mean of three seeds; mean of the four metrics):
+
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.540 | 0.536 | 0.493 |
+  | Reporter channel, Stack-Large ridge residuals (`idgap_reporter_stack`) | 0.545 | 0.535 | 0.498 |
+  | Reporter channel, bridged linear residuals (`idgap_reporter_linear`) | 0.538 | 0.535 | 0.491 |
+  | Reporter channel, bridged linear residuals, with the paralog gate (`idgap_reporter_linear_gated`) | 0.538 | 0.535 | 0.492 |
+  | Diagnostic: reporter channel, measured GeneEffect residuals (`idgap_reporter_oracle`) | 0.545 | 0.532 | 0.498 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+  | Reporter channel, Stack-Large ridge residuals | 0.329 | 0.795 | 0.528 | 0.490 | 0.307 | 0.780 | 0.461 | 0.443 |
+  | Reporter channel, bridged linear residuals | 0.325 | 0.795 | 0.532 | 0.488 | 0.298 | 0.780 | 0.452 | 0.434 |
+  | Reporter channel, bridged linear residuals, with the paralog gate | 0.325 | 0.795 | 0.533 | 0.488 | 0.299 | 0.780 | 0.455 | 0.435 |
+  | Diagnostic: reporter channel, measured GeneEffect residuals | 0.325 | 0.794 | 0.524 | 0.485 | 0.307 | 0.782 | 0.462 | 0.441 |
+
+  Paired line bootstrap, validation / 16 test lines:
+
+  | Arm | Minus the default, mean of the four | Use of the own line | Use of the own line, minus the default |
+  | --- | ---: | ---: | ---: |
+  | Reporter channel, Stack-Large ridge residuals | +0.005 [+0.000, +0.010] / −0.001 [−0.006, +0.004] | +0.010 [+0.003, +0.017] / +0.008 [−0.000, +0.016] | −0.001 [−0.004, +0.002] / −0.002 [−0.005, +0.002] |
+  | Reporter channel, bridged linear residuals | −0.002 [−0.005, +0.000] / −0.001 [−0.003, +0.000] | +0.008 [+0.003, +0.014] / +0.006 [−0.001, +0.012] | −0.002 [−0.005, +0.000] / −0.003 [−0.005, −0.001] |
+  | Reporter channel, bridged linear residuals, with the paralog gate | −0.002 [−0.004, −0.000] / −0.001 [−0.003, +0.001] | +0.008 [+0.002, +0.014] / +0.007 [+0.000, +0.013] | −0.003 [−0.005, −0.001] / −0.003 [−0.005, −0.000] |
+  | Diagnostic: reporter channel, measured GeneEffect residuals | +0.005 [−0.000, +0.010] / −0.004 [−0.009, +0.001] | +0.010 [+0.005, +0.016] / +0.007 [+0.001, +0.015] | −0.001 [−0.004, +0.002] / −0.002 [−0.006, +0.001] |
+
+  Held-out cross-line ordering on the raw score, mean of three seeds (each seed):
+
+  | Model | Validation | Test |
+  | --- | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.605 (0.640, 0.641, 0.533) | 0.500 (0.477, 0.432, 0.592) |
+  | Reporter channel, Stack-Large ridge residuals | 0.597 (0.630, 0.639, 0.521) | 0.484 (0.484, 0.427, 0.542) |
+  | Reporter channel, bridged linear residuals | 0.625 (0.644, 0.639, 0.592) | 0.474 (0.456, 0.424, 0.542) |
+  | Reporter channel, bridged linear residuals, with the paralog gate | 0.624 (0.643, 0.639, 0.589) | 0.476 (0.457, 0.427, 0.543) |
+  | Diagnostic: reporter channel, measured GeneEffect residuals | 0.590 (0.640, 0.627, 0.502) | 0.494 (0.471, 0.454, 0.556) |
+
+- **Reading.**
+  1. *No reporter arm raises SL in held-out lines.* On the 16 test lines every arm is at or below the default.
+  2. *One arm passes the admission rule by a small margin and does not hold on test.* The Stack-Large ridge arm is
+     +0.005 [+0.000, +0.010] on validation and −0.001 [−0.006, +0.004] on test. The two arms on the linear
+     residuals are below the default on validation.
+  3. *The ceiling of this channel is low.* With the measured GeneEffect of the reporters in the scored line the gain
+     is +0.005 [−0.000, +0.010] / −0.004 [−0.009, +0.001]: a better stage-one reader cannot make this channel useful.
+  4. *The model reads the channels and the score does not follow the line more.* Every channel weight leaves 0 with
+     one sign at each seed (the mean scalar: +0.06 to +0.14), and no arm uses its own line more than the default.
+  5. *The default uses its own line a little.* Its own score minus the score on four other lines' inputs is
+     +0.011 [+0.004, +0.018] / +0.010 [+0.003, +0.016] (the harness measure with the mean score on the four lines, seed by seed:
+     +0.014, +0.007, +0.011 on validation). §18.1 gives +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] for the same
+     runs from an inspection script on the H20; the cause of the difference is open.
+- **Not run:** the second wave of the plan (a low-rank model of the natural loss, one Hallmark scalar, DNA partner
+  loss). Coverage for it (`coverage.json`): a gene of the pair is lost in 10 fit lines or more for
+  76.0% of the pair keys; the two genes are in one Hallmark set for
+  1.3%; DNA changes the partner-loss value on
+  9.7% of the benchmark rows.
