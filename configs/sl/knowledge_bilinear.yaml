@@ -41,6 +41,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  pair_channels: {}
   gene_context_inputs: {}
   context_inputs: {}
   # table, components: as a context input; form: src/model/sl_embedding.py, KNOWLEDGE_FORMS; joint: false, the form

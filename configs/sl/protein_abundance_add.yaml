@@ -40,6 +40,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  pair_channels: {}
   gene_context_inputs: {protein_abundance: {cache: data/sl_gene_in_line/v2/protein_abundance, merge: add}}
   context_inputs: {}
   knowledge_context: null

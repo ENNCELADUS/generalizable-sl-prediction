@@ -39,6 +39,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  pair_channels: {}
   gene_context_inputs: {}
   context_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
   knowledge_context: null

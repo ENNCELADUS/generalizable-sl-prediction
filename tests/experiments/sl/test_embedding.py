@@ -26,7 +26,7 @@ CONFIG = {
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "mean_token_fusion": None, "state_norm": False,
               "cell_token_zero_start": True, "pair_features": None,
-              "input_norm": False, "gene_context_inputs": {},
+              "pair_channels": {}, "input_norm": False, "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
@@ -2202,13 +2202,13 @@ def test_decoupled_head_with_tx1_subgroups_text_cross_line_and_pair_features():
     offsets = torch.arange(n_lines + 1, dtype=torch.long)
     prior = torch.ones(n_lines, dtype=torch.float32)
     knowledge = torch.cat(
-        [torch.tensor(rng.normal(size=(n_lines, 6)), dtype=torch.float32),
-         torch.ones(n_lines, 1)],
+        [
+            torch.tensor(rng.normal(size=(n_lines, 6)), dtype=torch.float32),
+            torch.ones(n_lines, 1),
+        ],
         dim=1,
     )
-    wide = np.concatenate(
-        [rng.normal(size=(16, 30, 2)), np.ones((16, 30, 1))], axis=2
-    )
+    wide = np.concatenate([rng.normal(size=(16, 30, 2)), np.ones((16, 30, 1))], axis=2)
     wide = np.concatenate([wide, np.zeros((16, 1, 3))], axis=1)
     reference = SimpleNamespace(
         paralogs=pd.DataFrame({"gene": ["G0"], "paralog": ["G2"], "identity": [50.0]}),
@@ -2234,13 +2234,19 @@ def test_decoupled_head_with_tx1_subgroups_text_cross_line_and_pair_features():
             "fusion": "adapter",
             "pair_features": {"wide_expression": "-"},
             "knowledge_context": {
-                "table": "-", "components": 6, "form": "adapter",
-                "joint": False, "weight_decay": 0.01,
+                "table": "-",
+                "components": 6,
+                "form": "adapter",
+                "joint": False,
+                "weight_decay": 0.01,
             },
         },
         "cells": {
-            "per_step": 4, "dropout": 0.0, "mean_token_dropout": 1.0,
-            "subgroups": {"count": 1, "hidden": 16, "heads": 4}, "components": None,
+            "per_step": 4,
+            "dropout": 0.0,
+            "mean_token_dropout": 1.0,
+            "subgroups": {"count": 1, "hidden": 16, "heads": 4},
+            "components": None,
         },
     }
     cross_cfg = base_cfg | {
@@ -2276,7 +2282,11 @@ def test_decoupled_head_with_tx1_subgroups_text_cross_line_and_pair_features():
     result = embedding.train(trained, data, cross_cfg)
     assert result["knowledge_history"] is not None
     expected_controls = {
-        "mean_input", "other_line", "no_cells", "pooled_cells", "no_context"
+        "mean_input",
+        "other_line",
+        "no_cells",
+        "pooled_cells",
+        "no_context",
     }
     assert expected_controls <= set(result["controls"])
     parts = embedding.head_parts(trained)
@@ -2303,8 +2313,11 @@ def test_the_centered_head_averages_to_s_pair_over_the_training_lines():
     config = CONFIG | {
         "model": CONFIG["model"] | {"head": "centered", "fusion": "adapter"},
         "cells": {
-            "per_step": 6, "dropout": 0.0, "mean_token_dropout": 1.0,
-            "subgroups": {"count": 1, "hidden": 16, "heads": 4}, "components": None,
+            "per_step": 6,
+            "dropout": 0.0,
+            "mean_token_dropout": 1.0,
+            "subgroups": {"count": 1, "hidden": 16, "heads": 4},
+            "components": None,
         },
     }
     pairs = embedding.pair_rows(alone, config)
@@ -2323,7 +2336,11 @@ def test_the_centered_head_averages_to_s_pair_over_the_training_lines():
     rows = np.arange(0, len(alone.rows), 10)
     per_line = [
         embedding.pair_scores(
-            model, alone, pairs, rows, config,
+            model,
+            alone,
+            pairs,
+            rows,
+            config,
             lambda _line, r=r: embedding.one_line(model, alone, r, None, None),
         )
         for r in alone.training_lines.tolist()
@@ -2449,8 +2466,10 @@ def test_each_centered_head_config_matches_tx1_and_refuses_unsupported_options(
     for old, new in (
         ("  pair_features: null", wide),
         ("count: 1", "count: 8"),
-        ("  context_inputs: {}",
-         "  context_inputs: {text: {table: -, components: null, merge: head_film}}"),
+        (
+            "  context_inputs: {}",
+            "  context_inputs: {text: {table: -, components: null, merge: head_film}}",
+        ),
     ):
         assert old in text
         (tmp_path / "bad.yaml").write_text(text.replace(old, new, 1))
@@ -2463,3 +2482,219 @@ def test_each_centered_head_config_matches_tx1_and_refuses_unsupported_options(
     assert load(tmp_path / "gene.yaml")["model"]["gene_context_inputs"] == {
         "expression": {"cache": None, "merge": "add"}
     }
+
+
+def _channel_world(
+    widths: dict[str, int],
+) -> tuple[embedding.Data, dict[str, torch.Tensor]]:
+    """``world`` with synthetic pair-key indices and per-channel float16 tables."""
+    data, *_ = world()
+    rng = np.random.default_rng(0)
+    keys = np.sort(data.rows[["a", "b"]].to_numpy(), axis=1)
+    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+    n_pairs = int(inverse.max()) + 1
+    tables = {
+        name: torch.tensor(rng.normal(size=(16, n_pairs, width)), dtype=torch.float16)
+        for name, width in widths.items()
+    }
+    updated = dataclasses.replace(
+        data, rows=data.rows.assign(pair=inverse), pair_channels=tables
+    )
+    return updated, tables
+
+
+def test_the_mean_input_reads_zero_channels_and_another_line_reads_its_own():
+    base_data, *_ = world()
+    data, tables = _channel_world({"r": 2})
+    config = TWO_PART_CONFIG | {
+        "model": TWO_PART_CONFIG["model"]
+        | {"pair_channels": {"r": {"cache": "-", "weight_decay": 0.05}}}
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    torch.manual_seed(0)
+    plain = embedding.build_model(TWO_PART_CONFIG, base_data)
+    assert set(plain.state_dict()) < set(model.state_dict())
+    for name, value in plain.state_dict().items():
+        assert torch.equal(value, model.state_dict()[name]), name
+    assert not model.pair_channel_terms["r"].weight.any()
+    torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
+    with pytest.raises(ValueError, match="pair channels"):
+        embedding.one_line(model, data, data.lines.index("C0"), None, None)
+    pairs = embedding.pair_rows(data, config)
+    every = np.arange(len(data.rows))
+    start = embedding.pair_scores(model, data, pairs, every, config)
+    before = embedding.basal_input_controls(model, data, pairs, config)
+    torch.nn.init.normal_(model.pair_channel_terms["r"].weight, std=0.5)
+    own = embedding.pair_scores(model, data, pairs, every, config)
+    after = embedding.basal_input_controls(model, data, pairs, config)
+    assert np.allclose(before["mean_input"], after["mean_input"], atol=1e-6)
+    assert not np.allclose(start, own, atol=1e-3)
+    # other_line on line L equals L's rows scored with the other line's channel table
+    line = data.lines.index("val0")
+    other = embedding.other_lines(data, config)[0][line]
+    at = torch.tensor(np.flatnonzero((data.rows["line"] == line).to_numpy()))
+    with torch.no_grad():
+        u = model.gene_vectors()
+        other_tokens = embedding.one_line(model, data, other, None, None)
+        hand = model.pair(
+            u[pairs.a[at]],
+            u[pairs.b[at]],
+            pairs.combinatorial[at],
+            other_tokens,
+            other_tokens.of(pairs.a[at]),
+            other_tokens.of(pairs.b[at]),
+            channels={
+                "r": tables["r"][int(data.in_line_at[other]), pairs.pair[at]].float()
+            },
+        )
+    assert np.allclose(after["other_line"][at.numpy()], hand.numpy(), atol=1e-5)
+    assert not np.allclose(before["other_line"][at.numpy()], hand.numpy(), atol=1e-3)
+    state, _, history = embedding.fit_pairs(
+        model, data, pairs, config, torch.Generator().manual_seed(1), None
+    )
+    assert history and state["pair_channel_terms.r.weight"].abs().sum() > 0
+
+
+def test_the_channel_weight_decay_is_its_own_group_in_both_phases():
+    data, _ = _channel_world({"r": 2, "g": 1})
+    config = TWO_PART_CONFIG | {
+        "model": TWO_PART_CONFIG["model"]
+        | {
+            "pair_channels": {
+                "r": {"cache": "-", "weight_decay": 0.05},
+                "g": {"cache": "-", "weight_decay": 0.2},
+            }
+        }
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    channel_ids = {id(p) for p in model.pair_channel_terms.parameters()}
+    for joint in (False, True):
+        groups = embedding.pair_groups(model, config, joint, False)
+        assert not ({id(p) for p in groups[0]["params"]} & channel_ids)
+        assert "weight_decay" not in groups[0]
+        by_param = {id(g["params"][0]): g for g in groups[1:] if len(g["params"]) == 1}
+        for name, expected in (("r", 0.05), ("g", 0.2)):
+            param = model.pair_channel_terms[name].weight
+            group = by_param[id(param)]
+            assert group["weight_decay"] == expected
+            assert "lr" not in group
+        all_grouped = [id(p) for g in groups for p in g["params"]]
+        assert len(all_grouped) == len(set(all_grouped))
+        if joint:
+            assert len(groups) == 4
+            assert groups[-1]["lr"] == config["stage_two"]["backbone_learning_rate"]
+        else:
+            assert len(groups) == 3
+
+
+def test_the_other_line_control_draws_only_from_lines_with_a_channel_value():
+    data, *_ = world()
+    # empty channel_missing: identical to the maps of today
+    plain = embedding.other_lines(data, with_other_lines(CONFIG, 3))
+    all_lines = np.unique(data.rows["line"])
+    plain_order = np.random.default_rng(0).permutation(all_lines)
+    assert plain[0] == dict(zip(plain_order.tolist(), np.roll(plain_order, 1).tolist()))
+    # two missing lines: never returned, and each maps to the first k pool lines
+    missing = frozenset({data.lines.index("val0"), data.lines.index("test0")})
+    with_missing = dataclasses.replace(data, channel_missing=missing)
+    maps = embedding.other_lines(with_missing, with_other_lines(CONFIG, 3))
+    assert len(maps) == 3
+    pool = np.array([line for line in all_lines.tolist() if line not in missing])
+    pool_order = np.random.default_rng(0).permutation(pool).tolist()
+    for mapping in maps:
+        assert set(mapping) == set(all_lines.tolist())
+        assert not (set(mapping.values()) & missing)
+    for line in all_lines.tolist():
+        others = [m[line] for m in maps]
+        assert line not in others and len(set(others)) == 3
+        if line in missing:
+            assert others == pool_order[:3]
+    with pytest.raises(ValueError, match="other_lines"):
+        embedding.other_lines(with_missing, with_other_lines(CONFIG, len(pool)))
+
+
+def test_head_parts_records_the_channel_weights():
+    data, _ = _channel_world({"r": 2})
+    config = TWO_PART_CONFIG | {
+        "model": TWO_PART_CONFIG["model"]
+        | {"pair_channels": {"r": {"cache": "-", "weight_decay": 0.05}}}
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    parts = embedding.head_parts(model)
+    assert parts is not None and len(parts["pair_channels"]["r"]) == 2
+    assert parts["pair_channels"]["r"] == [0.0, 0.0]
+    with torch.no_grad():
+        model.pair_channel_terms["r"].weight.copy_(torch.tensor([[1.5, -0.25]]))
+    assert embedding.head_parts(model)["pair_channels"]["r"] == pytest.approx(
+        [1.5, -0.25]
+    )
+    plain_data, *_ = world()
+    plain = embedding.build_model(TWO_PART_CONFIG, plain_data)
+    assert "pair_channels" not in embedding.head_parts(plain)
+
+
+def test_the_pair_channels_need_the_head_in_two_parts_and_a_weight_decay(
+    tmp_path: Path,
+):
+    import yaml
+
+    base = embedding.read_yaml(Path("configs/sl/encoder_stack_decoupled.yaml"))
+    channel = {"r": {"cache": "data/cache", "weight_decay": 0.05}}
+
+    def load(payload: dict) -> dict:
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.safe_dump(payload))
+        return embedding.load_config(path)
+
+    loaded = load(base | {"model": base["model"] | {"pair_channels": channel}})
+    assert loaded["model"]["pair_channels"] == channel
+    zero_wd = {"r": {"cache": "data/cache", "weight_decay": 0}}
+    assert (
+        load(base | {"model": base["model"] | {"pair_channels": zero_wd}})["model"][
+            "pair_channels"
+        ]
+        == zero_wd
+    )
+    # missing weight_decay
+    with pytest.raises(ValueError, match="pair_channels"):
+        load(base | {"model": base["model"] | {"pair_channels": {"r": {"cache": "c"}}}})
+    # bad weight_decay values
+    for bad in (-0.1, True, "0.05", None, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="weight_decay"):
+            load(
+                base
+                | {
+                    "model": base["model"]
+                    | {"pair_channels": {"r": {"cache": "c", "weight_decay": bad}}}
+                }
+            )
+    # non-mapping pair_channels
+    for bad in (None, []):
+        with pytest.raises(ValueError, match="pair_channels"):
+            load(base | {"model": base["model"] | {"pair_channels": bad}})
+    # head linear with a channel
+    with pytest.raises(ValueError, match="pair_channels"):
+        load(
+            base
+            | {"model": base["model"] | {"head": "linear", "pair_channels": channel}}
+        )
+    # line_term with a channel
+    line_term = embedding.read_yaml(Path("configs/sl/embedding_direct.yaml"))[
+        "line_term"
+    ]
+    with pytest.raises(ValueError, match="pair_channels"):
+        load(
+            base
+            | {
+                "line_term": line_term,
+                "model": base["model"] | {"pair_channels": channel},
+            }
+        )
+    # missing pair_channels key
+    without = copy.deepcopy(base)
+    without["model"].pop("pair_channels", None)
+    with pytest.raises(ValueError, match="pair_channels"):
+        load(without)

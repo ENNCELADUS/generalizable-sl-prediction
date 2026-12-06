@@ -153,6 +153,16 @@ input (``line_features``: there the scaled expression is 0, no gene is silenced 
 the predicted dependency is the model's on the reference input). Both need
 ``line_term: null``.
 
+``model.pair_channels`` (``{}`` for none; mapping ``{name: {cache, weight_decay}}``):
+each channel's cache (``src.experiments.sl.second_order.read_pair_channel``) holds
+per-pair-centred line x pair values, attached to ``Line.channels`` in ``one_line``
+(and zeros in ``reference_line``, so ``mean_input`` reads 0 in every channel and each
+``other_line`` control reads the other line's table; ``other_lines`` draws from the
+benchmark lines that hold a value in every channel). Each channel trains a
+zero-initialised bias-free linear term in its own optimizer group with its
+``weight_decay`` in both phases of stage two, recorded in ``head_parts`` and
+``counts``. Needs ``model.head: decoupled`` and ``line_term: null``.
+
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
 is the mean of ``phi2`` over the SL training lines (``Data.training_lines``, every
@@ -248,7 +258,7 @@ SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
               "input_norm", "state_norm", "cell_token_zero_start",
               "gene_context_inputs", "context_inputs", "knowledge_context",
-              "pair_features"},
+              "pair_features", "pair_channels"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups", "components"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "clip_norm", "warmup_steps", "basal_weight_decay", "basal_part",
@@ -328,6 +338,24 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(
             "stage_two.cross_line and model.pair_features need line_term: null (the "
             "line term has its own cross-line loss and pair-in-line features)"
+        )
+    channels = model["pair_channels"]
+    if not isinstance(channels, Mapping):
+        raise ValueError("model.pair_channels: a mapping")
+    for name, spec in channels.items():
+        require_keys(spec, {"cache", "weight_decay"}, f"model.pair_channels.{name}")
+        decay = spec["weight_decay"]
+        if (
+            isinstance(decay, bool)
+            or not isinstance(decay, (int, float))
+            or not 0 <= decay < float("inf")
+        ):
+            raise ValueError(
+                f"model.pair_channels.{name}.weight_decay: a finite number, 0 or above"
+            )
+    if channels and (model["head"] != "decoupled" or term is not None):
+        raise ValueError(
+            "model.pair_channels needs model.head: decoupled and line_term: null"
         )
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
@@ -436,8 +464,7 @@ def load_config(path: Path) -> dict[str, Any]:
         or features is not None
         or knowledge is not None
         or any(
-            spec["merge"] == "head_film"
-            for spec in model["context_inputs"].values()
+            spec["merge"] == "head_film" for spec in model["context_inputs"].values()
         )
         or (subgroups is not None and int(subgroups["count"]) != 1)
     ):
@@ -507,7 +534,11 @@ class Data:
     (``pair_index``; None without ``line_term.pair_in_line`` and without
     ``model.pair_features``) holds the paralog and partner tables on the gene axis.
     ``pair_wide`` (None without ``model.pair_features``) holds the wide expression of
-    the feature lines, as an entry of ``in_line``.
+    the feature lines, as an entry of ``in_line``. ``pair_channels`` holds each named
+    pair channel (feature lines x pairs x width, float16, indexed by ``in_line_at``;
+    when non-empty, ``rows["pair"]`` gives each row's pair-key position);
+    ``channel_missing`` holds the positions in ``lines`` of benchmark lines without a
+    value in some channel.
     ``gene_context_inputs`` holds each gene input of
     the model (lines x genes + 1 x width, float16, as ``in_line`` but for every line);
     ``context_inputs`` each context input (lines x width; the last value is the presence
@@ -541,6 +572,8 @@ class Data:
     in_line_at: Tensor
     pair_index: dict[str, Tensor] | None = None
     pair_wide: Tensor | None = None
+    pair_channels: dict[str, Tensor] = field(default_factory=dict)
+    channel_missing: frozenset[int] = frozenset()
     gene_context_inputs: dict[str, Tensor] = field(default_factory=dict)
     context_inputs: dict[str, Tensor] = field(default_factory=dict)
     mean_token_dropout: float = 0.0
@@ -585,6 +618,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         line_input="model" if term is None else term["input"],
         pair_in_line=PAIR_WIDTH if term is not None and term["pair_in_line"] else 0,
         pair_features=data.pair_wide is not None,
+        pair_channels={n: t.shape[2] for n, t in data.pair_channels.items()},
         fusion=config["model"]["fusion"],
         mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
@@ -755,8 +789,9 @@ def one_line(
     with_cells: bool = True,
 ) -> Line:
     """What the model reads of one line; with ``model.pair_features``, also its wide
-    expression (among the gene-level tables); with the head in two parts or a centred
-    head, also the reference input."""
+    expression (among the gene-level tables); with ``model.pair_channels``, also its
+    channel tables; with the head in two parts or a centred head, also the reference
+    input."""
     tokens = line_tokens(
         model, data, torch.tensor([line]), per_line, generator, dropout, pooled,
         with_cells,
@@ -766,6 +801,13 @@ def one_line(
         if at < 0:
             raise ValueError(f"line {data.lines[line]} has no wide expression")
         tokens = tokens._replace(genes={**tokens.genes, WIDE: data.pair_wide[at]})
+    if data.pair_channels:
+        at = int(data.in_line_at[line])
+        if at < 0:
+            raise ValueError(f"line {data.lines[line]} has no pair channels")
+        tokens = tokens._replace(
+            channels={n: t[at] for n, t in data.pair_channels.items()}
+        )
     if model.head_form in ("decoupled", *CENTERED):
         tokens = tokens._replace(reference=reference_line(model, data))
     return tokens
@@ -773,8 +815,9 @@ def one_line(
 
 def reference_line(model: GeneLineModel, data: Data) -> Line:
     """The reference input: the fit lines' mean expression (a zero row of the scaled
-    expression), no cells, and no context input, gene-level input or wide expression
-    (zeros with a presence flag of 0). The score on it reads the genes alone. With
+    expression), no cells, and no context input, gene-level input, wide expression
+    (zeros with a presence flag of 0) or pair channels (zeros of the same shapes).
+    The score on it reads the genes alone. With
     the head in two parts it is its own reference. In a model in which no line reads
     the basal mean token (a mean token dropout of 1 and cells for every line) the
     reference has none either: it is the ``no_cells`` control of every line, and
@@ -799,6 +842,10 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
     if data.pair_wide is not None:
         genes[WIDE] = torch.zeros_like(data.pair_wide[:1])
     line = line._replace(genes=genes).one(0)
+    if data.pair_channels:
+        line = line._replace(
+            channels={n: torch.zeros_like(t[0]) for n, t in data.pair_channels.items()}
+        )
     return line._replace(reference=line) if model.head_form == "decoupled" else line
 
 
@@ -853,14 +900,21 @@ def row_scores(
     features: Callable[[Tensor, Tensor, Tensor], Tensor] | None,
 ) -> Tensor:
     """The SL logit of the row positions ``at`` read on ``tokens``; ``features``:
-    ``line_features`` of those tokens. A centred head on one line also reads the two
+    ``line_features`` of those tokens; with ``tokens.channels``, also each channel's
+    rows at ``pairs.pair[at]``. A centred head on one line also reads the two
     genes' gene-level inputs in the training lines of its reference block."""
     a, b, flag = pairs.a[at], pairs.b[at], pairs.combinatorial[at]
     reference = tokens.reference if model.head_form in CENTERED else None
+    channels = (
+        None
+        if tokens.channels is None
+        else {n: t[pairs.pair[at]].float() for n, t in tokens.channels.items()}
+    )
     return model.pair(
         u[a], u[b], flag, tokens, tokens.of(a), tokens.of(b),
         None if features is None else features(a, b, flag),
         *(() if reference is None else (reference.of(a), reference.of(b))),
+        **({} if channels is None else {"channels": channels}),
     )  # fmt: skip
 
 
@@ -1148,6 +1202,7 @@ class PairRows:
     label: Tensor
     draws: dict[int, tuple[Tensor, Tensor]]  # line -> (row positions, rates), CPU
     cross: list[tuple[Tensor, Tensor]]  # study -> (positions with the call, without)
+    pair: Tensor | None = None
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1184,6 +1239,9 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         label=torch.tensor(rows["label"].to_numpy(np.float32), device=device),
         draws=draws,
         cross=cross,
+        pair=torch.tensor(rows["pair"].to_numpy(), dtype=torch.long, device=device)
+        if data.pair_channels
+        else None,
     )
 
 
@@ -1277,19 +1335,28 @@ def pair_scores(
 
 
 def other_lines(data: Data, config: Mapping[str, Any]) -> list[dict[int, int]]:
-    """``eval.other_lines`` maps of each benchmark line to another line: map ``k``
-    gives the line ``k + 1`` places before it in a seeded order, so no map gives the
-    line itself and no two maps give the same line."""
-    order = np.random.default_rng(int(config["seed"])).permutation(
-        np.unique(data.rows["line"])
+    """``eval.other_lines`` maps of each benchmark line to another line: the pool is
+    the benchmark lines not in ``Data.channel_missing``. Map ``k`` gives a pool line
+    the line ``k + 1`` places before it in a seeded pool order, and a line outside the
+    pool the ``k``-th line of that order, so no map gives the line itself or a missing
+    line and no two maps give the same line."""
+    lines = np.unique(data.rows["line"])
+    pool = np.array(
+        [line for line in lines.tolist() if line not in data.channel_missing],
+        dtype=lines.dtype,
     )
+    outside = [line for line in lines.tolist() if line in data.channel_missing]
+    order = np.random.default_rng(int(config["seed"])).permutation(pool)
     count = int(config["eval"]["other_lines"])
     if count >= len(order):
         raise ValueError(
-            f"eval.other_lines: {count}, but the benchmark has {len(order)} lines"
+            f"eval.other_lines: {count}, but the other-line pool has {len(order)} lines"
         )
+    ordered = order.tolist()
     return [
-        dict(zip(order.tolist(), np.roll(order, k + 1).tolist())) for k in range(count)
+        dict(zip(ordered, np.roll(order, k + 1).tolist()))
+        | {line: ordered[k] for line in outside}
+        for k in range(count)
     ]
 
 
@@ -1428,13 +1495,23 @@ def pair_groups(
     model: GeneLineModel, config: Mapping[str, Any], joint: bool, with_line_term: bool
 ) -> list[dict[str, Any]]:
     """The optimizer's parameter groups of stage two: the pair head (and the line
-    term) at the stage's learning rate; with ``joint``, the backbone at
+    term) at the stage's learning rate, with each pair channel in its own group at
+    the ``weight_decay`` of its config; with ``joint``, the backbone at
     ``backbone_learning_rate``. A knowledge context with its own ``weight_decay``
     keeps it: its parameters are a group of their own. The basal read keeps
     ``stage_one.basal_weight_decay`` (``basal_groups``)."""
     train, knowledge = config["stage_two"], config["model"]["knowledge_context"]
-    heads = model.head_parameters()
+    channels = config["model"]["pair_channels"]
+    channel_ids = {id(p) for p in model.pair_channel_terms.parameters()}
+    heads = [p for p in model.head_parameters() if id(p) not in channel_ids]
     groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
+    for name, term in model.pair_channel_terms.items():
+        groups.append(
+            {
+                "params": list(term.parameters()),
+                "weight_decay": float(channels[name]["weight_decay"]),
+            }
+        )
     if not joint:
         return groups
     backbone = model.backbone()
@@ -2454,11 +2531,37 @@ def load_data(
             name: torch.from_numpy(table).to(device)
             for name, table in pair_index(genes, base.reference).items()
         }
+    pair_channels: dict[str, np.ndarray] = {}
+    channel_missing: set[int] = set()
+    channel_counts: dict[str, dict[str, Any]] = {}
+    pair_pos: np.ndarray | None = None
+    if config["model"]["pair_channels"]:
+        from src.experiments.sl.second_order import read_pair_channel
+
+        feature_set = set(feature_lines)
+        for name, spec in config["model"]["pair_channels"].items():
+            values, row_positions, without = read_pair_channel(
+                Path(spec["cache"]), feature_lines, rows, fit, split_path
+            )
+            if pair_pos is None:
+                pair_pos = row_positions
+            elif not np.array_equal(pair_pos, row_positions):
+                raise ValueError(
+                    f"model.pair_channels.{name}: row pair positions do not match"
+                )
+            pair_channels[name] = values
+            without_here = [m for m in without if m in feature_set]
+            channel_missing.update(position[m] for m in without_here)
+            channel_counts[name] = {
+                "width": int(values.shape[2]),
+                "lines_without_value": without_here,
+            }
     gene_at = {g: i for i, g in enumerate(genes)}
     rows = rows.assign(
         line=rows["model_id"].map(position),
         a=[gene_at.get(g, -1) for g in rows["gene_a"]],
         b=rows["gene_b"].map(gene_at),
+        **({} if pair_pos is None else {"pair": pair_pos}),
     )
     data = Data(
         genes=genes,
@@ -2483,6 +2586,10 @@ def load_data(
         in_line_at=in_line_at.to(device),
         pair_index=pairs,
         pair_wide=None if wide is None else torch.from_numpy(wide).to(device),
+        pair_channels={
+            n: torch.from_numpy(a).to(device) for n, a in pair_channels.items()
+        },
+        channel_missing=frozenset(channel_missing),
         gene_context_inputs={
             n: torch.from_numpy(a).to(device) for n, a in gene_context_inputs.items()
         },
@@ -2586,6 +2693,8 @@ def load_data(
         if knowledge is None
         else knowledge.shape[1] - 1,
     }
+    if channel_counts:
+        counts_record["pair_channels"] = channel_counts
     return data, base, counts_record
 
 
@@ -2610,7 +2719,7 @@ def line_dependence(
     return out
 
 
-def head_parts(model: GeneLineModel) -> dict[str, float] | None:
+def head_parts(model: GeneLineModel) -> dict[str, Any] | None:
     """The two weight vectors of the head in two parts or of a centred head (None
     for another head): for ``decoupled``, ``w_p`` (on the sum and the product of
     the reference input) and ``w_d`` (on the line part); for a centred head, ``w``
@@ -2619,7 +2728,8 @@ def head_parts(model: GeneLineModel) -> dict[str, float] | None:
     the line-part weight over the norm of the pair weight (near 0: the score does
     not read the line part). ``cosine``: of the two (1 with a ratio of 1: one
     weight vector, the linear head). A centred head also gives ``residual_ratio``
-    (``|r| / |w|``). With pair features, ``pair_features``: their weights."""
+    (``|r| / |w|``). With pair features, ``pair_features``: their weights. With pair
+    channels, ``pair_channels``: each channel's weights."""
     if model.head_form not in ("decoupled", *CENTERED):
         return None
     second = model.head[1].weight.detach()[0]
@@ -2637,6 +2747,11 @@ def head_parts(model: GeneLineModel) -> dict[str, float] | None:
     }
     if model.pair_term is not None:
         out["pair_features"] = model.pair_term.weight.detach()[0].tolist()
+    if model.pair_channel_terms:
+        out["pair_channels"] = {
+            name: term.weight.detach()[0].tolist()
+            for name, term in model.pair_channel_terms.items()
+        }
     return out
 
 
