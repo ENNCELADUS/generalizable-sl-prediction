@@ -1257,8 +1257,9 @@ not run).
 
   | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
   | --- | ---: | ---: | ---: |
-  | default (`head_linear`) | **0.536** | **0.533** | **0.512** |
-  | Tx1-3B alone (the base of this study) | 0.532 | 0.529 | 0.489 |
+  | default (`head_linear`) | 0.536 | **0.533** | **0.512** |
+  | Tx1-3B alone, head in two parts, fixed reference (the best Tx1-3B model, §16) | **0.539** | **0.533** | 0.497 |
+  | Tx1-3B alone, linear head (the base of this study) | 0.532 | 0.529 | 0.489 |
   | SE-600M alone | 0.526 | 0.525 | 0.484 |
   | Stack-Large alone | 0.532 | 0.531 | 0.487 |
   | EMBER alone | 0.531 | 0.529 | 0.486 |
@@ -1266,11 +1267,12 @@ not run).
 
   | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-  | default | 0.314 | **0.804** | **0.531** | **0.484** | **0.302** | **0.808** | **0.481** | **0.458** |
-  | Tx1-3B alone | 0.318 | 0.795 | 0.522 | 0.480 | 0.287 | 0.787 | 0.457 | 0.427 |
+  | default | 0.314 | **0.804** | **0.531** | 0.484 | **0.302** | **0.808** | **0.481** | **0.458** |
+  | Tx1-3B alone, head in two parts (the best Tx1-3B model) | **0.325** | 0.797 | 0.525 | **0.487** | 0.297 | 0.788 | 0.465 | 0.437 |
+  | Tx1-3B alone, linear head | 0.318 | 0.795 | 0.522 | 0.480 | 0.287 | 0.787 | 0.457 | 0.427 |
   | SE-600M alone | 0.314 | 0.791 | 0.520 | 0.475 | 0.285 | 0.773 | 0.455 | 0.423 |
   | Stack-Large alone | 0.318 | 0.793 | 0.530 | 0.482 | 0.285 | 0.774 | 0.460 | 0.431 |
-  | EMBER alone | **0.323** | 0.793 | 0.520 | 0.481 | 0.297 | 0.779 | 0.444 | 0.423 |
+  | EMBER alone | 0.323 | 0.793 | 0.520 | 0.481 | 0.297 | 0.779 | 0.444 | 0.423 |
   | Tx1-3B alone with EMBER's gene vectors | 0.321 | 0.794 | 0.515 | 0.480 | 0.289 | 0.781 | 0.453 | 0.427 |
 
   Differences in the mean of the four metrics, paired line bootstrap, validation / 16 test lines:
@@ -1284,8 +1286,9 @@ not run).
   | Tx1-3B alone with EMBER's gene vectors | +0.001 [−0.005, +0.007] / −0.002 [−0.006, +0.002] | +0.000 [−0.001, +0.002] / −0.001 [−0.003, +0.001] | +0.002 [−0.001, +0.005] / −0.001 [−0.004, +0.003] |
 
 - **What the record shows.**
-  1. *No encoder is above Tx1-3B alone on SL.* Every arm is within 0.006 of it on validation and on the 16 test
-     lines; SE-600M alone is below it on validation. The default stays the highest row.
+  1. *No encoder is above Tx1-3B alone on SL.* Every arm is within 0.006 of Tx1-3B alone with the linear head on
+     validation and on the 16 test lines, and below the best Tx1-3B model (the head in two parts, 0.539 / 0.533);
+     SE-600M alone is below the linear-head base on validation.
   2. *Another encoder changes the ranking as much as another seed.* The rank correlation of the scores of a
      Tx1-3B run and an SE-600M run in a line is 0.69 on validation and 0.75 on test; of two seeds of Tx1-3B alone,
      0.67 and 0.74 (Stack-Large 0.69 and 0.76, EMBER alone 0.71 and 0.76). So the late fusion of two encoders
@@ -1343,7 +1346,7 @@ again; the runs of §18 are not changed.
   | EMBER alone | 0.531 | 0.528 | 0.482 |
   | Tx1-3B alone with EMBER's gene vectors | 0.535 | 0.530 | 0.491 |
   | *Head in two parts, fixed reference* | | | |
-  | Tx1-3B alone (base) | 0.539 | 0.533 | 0.497 |
+  | Tx1-3B alone (base; the best Tx1-3B model) | 0.539 | 0.533 | 0.497 |
   | SE-600M alone | 0.535 | 0.528 | 0.490 |
   | Stack-Large alone | **0.540** | **0.536** | 0.493 |
   | EMBER alone | 0.532 | 0.530 | 0.485 |
