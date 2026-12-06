@@ -22,6 +22,7 @@ prints every command's arguments.
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the reporter channels and the coverage log (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
 | `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
@@ -1029,3 +1030,28 @@ for h in centered decoupled; do .venv-pie/bin/python -m src.experiments.sl.late_
 # the default since 2026-12-06 (SL protocol §18.2): Stack-Large alone with the pair head in two parts, one seed
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decoupled.yaml --run-id encoder_stack_decoupled_seed0
 ```
+
+### Second-order pair channels
+
+`sl-second-order` (`src.experiments.sl.second_order`, `configs/sl/second_order.yaml`) writes the channel caches that
+`model.pair_channels` reads ([card](../docs/data/gene-in-line-features.md)) under
+`data/sl_gene_in_line/v2/second_order/`. Each step reads the default's data (`configs/sl/encoder_stack_decoupled.yaml`)
+on CPU and adds its record to `manifest.json`. Run the steps in this sequence: `reporters` reads the tables of
+`residuals`.
+
+```bash
+for STEP in residuals reporters coverage; do
+  OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps $STEP
+done
+
+# the default and the four reporter arms at three seeds (run ids `<config>_seed{0,1,2}_idgap_w1`), then the two reports (CPU)
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag idgap_w1 configs/sl/encoder_stack_decoupled.yaml \
+  configs/sl/idgap_reporter_oracle.yaml configs/sl/idgap_reporter_linear.yaml configs/sl/idgap_reporter_stack.yaml \
+  configs/sl/idgap_reporter_linear_gated.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1.yaml --run-id late_fusion_idgap_w1_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1.yaml --run-id benchmark_idgap_w1_seeds012
+```
+
+A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
+for each arm, the own score minus their mean over three seeds, that difference minus the reference arm's, and the
+cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).

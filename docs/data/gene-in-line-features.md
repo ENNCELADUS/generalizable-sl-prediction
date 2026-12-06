@@ -25,6 +25,28 @@ Format: `genes.json` (sorted `gene_a`/`gene_b` of `benchmark_v2/labels.parquet`,
 | `depmap_copy_number/` | `log2(relative CN + 1)` + deep-loss flag (`2^v - 1 < 2^-0.8`) | 2 | All 1,724 split lines (1,102 covered) |
 | `protein_abundance/`, `promoter_methylation/` | Sanger DIA protein level; CCLE RRBS 1 kb TSS mean | 1 / 1 | All split lines ([depmap-context.md](depmap-context.md)) |
 
+## Second-Order Pair-Channel Caches (`v2/second_order/`, 2026-12-06)
+
+Written by `sl-second-order` (`src.experiments.sl.second_order`), read by `model.pair_channels`. The root holds
+`manifest.json` (the SHA-256 of the split file, the fit lines, the record of each step), `residuals/` and `coverage.json`.
+
+Format of a channel `<name>/`: `values.npy` (benchmark lines × pair keys × width, float16), `pairs.parquet`
+(`gene_a`, `gene_b`, `combinatorial`; a combinatorial pair has one key for the two gene orders), `lines.json`,
+`report.json` (width, column SD, `lines_without_value`).
+
+| Cache | Values per `(line, pair)` | Width | Centring lines |
+| --- | --- | ---: | --- |
+| `residuals/{linear,stack,measured}.parquet` | GeneEffect residual `(y − mu_fit) / sigma_fit` of each gene: bridged linear model, ridge on the mean Stack-Large cell embedding, measured value. Not a channel. | — | — |
+| `reporter_measured/` | `−Σ w·r` and `−min r` over the pair's reporter genes, on the measured residuals (diagnostic: reads the GeneEffect of the scored line) | 2 | fit lines |
+| `reporter_linear/` | the same on the bridged linear residuals | 2 | fit lines |
+| `reporter_stack/` | the same on the Stack-Large ridge residuals | 2 | fit lines |
+| `reporter_gate_linear/` | the first `reporter_linear` scalar × (1 − share of the other paralogs of the pair that the line expresses) | 1 | 80 SL training lines |
+
+Rules: every fit (linear model, ridge, natural loss, reporter sets) reads the fit lines only; a fit line's residual is
+out of fold (5 patient folds). Each pair is centred on its mean over the centring lines and each column is divided by
+one SD, so a channel holds only the difference between lines. `reporter_measured` is 0 on a benchmark line without
+measured GeneEffect, and `report.json` lists those lines. A drug anchor and a pair without a reporter read 0.
+
 ## Fit Rules & Known Limits
 
 - 10th-percentile thresholds (`v2`) fit on SL training lines that measure the gene; model-time standardisation/PCA fits on stage-one fit lines (`read_context_input`, `read_in_line`); missing values read 0 with presence flag 0.
