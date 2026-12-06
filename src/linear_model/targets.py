@@ -27,20 +27,18 @@ class Definitions:
     residual_scale: pd.Series
 
 
-def fit_definitions(
+def fit_definitions_on(
     gene_effect: pd.DataFrame,
-    split: FixedSplit,
+    train_lines: Sequence[str],
     genes: Sequence[str],
     settings: Mapping[str, float],
 ) -> Definitions:
-    """Fit as ``load_inputs`` does, on ``split.supervised_train`` only.
+    """Fit gene means, selective/variable sets and residual SD on ``train_lines`` only.
 
     ``settings`` holds the joint config's ``features`` keys. Genes without a
     training mean (fewer than three labels) leave the panel.
     """
-    train = split.supervised_train
-    for model_id in train:
-        assert_fit_eligible(model_id, split)
+    train = tuple(train_lines)
     candidates = [g for g in genes if g in gene_effect.columns]
     labels = (
         gene_effect.loc[list(train), candidates]
@@ -79,6 +77,23 @@ def fit_definitions(
         variable=tuple(g for g in kept if g in variable),
         residual_scale=scale.loc[list(kept)],
     )
+
+
+def fit_definitions(
+    gene_effect: pd.DataFrame,
+    split: FixedSplit,
+    genes: Sequence[str],
+    settings: Mapping[str, float],
+) -> Definitions:
+    """Fit as ``load_inputs`` does, on ``split.supervised_train`` only.
+
+    ``settings`` holds the joint config's ``features`` keys. Genes without a
+    training mean (fewer than three labels) leave the panel.
+    """
+    train = split.supervised_train
+    for model_id in train:
+        assert_fit_eligible(model_id, split)
+    return fit_definitions_on(gene_effect, train, genes, settings)
 
 
 def residual_frame(
