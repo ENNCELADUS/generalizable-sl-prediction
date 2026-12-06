@@ -1458,3 +1458,30 @@ again; the runs of §18 are not changed.
 - **Limits.** One layout of the basal read (the mean cell embedding with the conditional adapter); frozen encoders;
   the MLP grid has 12 configurations of one hidden layer; the inner split of a fold holds one large deposit; the 5
   test lines without measured GeneEffect decide nothing (§3).
+
+### 18.2 The default since 2026-12-06: Stack-Large alone with the pair head in two parts
+
+The user's decision of 2026-12-06: the default is Stack-Large alone with the pair head in two parts
+(`configs/sl/encoder_stack_decoupled.yaml`, run ids `encoder_stack_decoupled_seed{0,1,2}_encoders_decoupled`). It has
+the Tx1-alone layout of §9 (no basal mean token; the mean cell embedding with the wider map, the pseudo-cells of the
+bulk-only lines, the conditional adapter) with the frozen Stack-Large cell embeddings of §18, and the head of §16 at
+the fixed reference input of §17. Of the three Stack-Large arms it has the highest validation mean of the four
+metrics (linear head 0.532, centred 0.538, two parts 0.540).
+
+| Model (three seeds) | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+| --- | ---: | ---: | ---: |
+| Default: Stack-Large alone, head in two parts | **0.540** | **0.536** | 0.493 |
+| The best Tx1-3B model: Tx1-3B alone, head in two parts | 0.539 | 0.533 | 0.497 |
+| Earlier default (`head_linear`: Tx1-3B basal cell tokens, linear head) | 0.536 | 0.533 | **0.512** |
+
+| Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | **0.325** | 0.795 | **0.535** | **0.490** | 0.299 | 0.779 | 0.458 | 0.438 |
+| The best Tx1-3B model | **0.325** | 0.797 | 0.525 | 0.487 | 0.297 | 0.788 | 0.465 | 0.437 |
+| Earlier default | 0.314 | **0.804** | 0.531 | 0.484 | **0.302** | **0.808** | **0.481** | **0.458** |
+
+The default minus the earlier default, validation / 16 test lines: +0.004 [−0.010, +0.018] / +0.003 [−0.012, +0.017];
+minus the best Tx1-3B model: +0.001 [−0.007, +0.010] / +0.003 [−0.003, +0.010]. No interval excludes 0: the three
+models are equal by the record, and the choice is the user's. The default does not use its own line (§18.1: own score
+minus the mean score on four other lines' inputs: −0.003 to +0.004 over the arms of §18.1). Later studies take it as the base; the records of
+§5 to §18.1 keep "the default" for `head_linear`.

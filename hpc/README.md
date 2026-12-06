@@ -430,7 +430,8 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml
   configs/sl/embedding_direct_bulk_lines.yaml > outputs/launches/head_study_queue.log 2>&1 < /dev/null &
 ```
 
-The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model since. The input arms are
+The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model until 2026-12-06 (the
+default since is `configs/sl/encoder_stack_decoupled.yaml`, SL protocol §18.2; its launch is after the encoder block). The input arms are
 that config with one more input: the text and the lineage with five merge layers, mutations and copy number with
 two, then the seven context sources ([card](../docs/data/depmap-context.md)). Their caches first (CPU, except the
 text encoder, which uses a GPU when there is one; `Qwen/Qwen3-Embedding-8B` is in
@@ -1024,4 +1025,7 @@ for h in centered decoupled; do for s in 0 1 2; do
   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag encoders_$h configs/sl/encoder_*_$h.yaml; done; done
 for h in centered decoupled; do .venv-pie/bin/python -m src.experiments.sl.late_fusion \
   configs/sl/late_fusion_encoders_$h.yaml --run-id late_fusion_encoders_${h}_seeds012; done
+
+# the default since 2026-12-06 (SL protocol §18.2): Stack-Large alone with the pair head in two parts, one seed
+CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decoupled.yaml --run-id encoder_stack_decoupled_seed0
 ```
