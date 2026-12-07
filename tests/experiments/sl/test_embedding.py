@@ -2772,6 +2772,18 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
                 "weight_decay": 0.05,
             }
         },
+        "idgap_w2r_dna_gated_stack": {
+            "dna_gated_v2_stack": {
+                "cache": f"{root}/dna_gated_v2_stack",
+                "weight_decay": 0.05,
+            }
+        },
+        "idgap_w2r_dna_gated_oracle": {
+            "dna_gated_v2_oracle": {
+                "cache": f"{root}/dna_gated_v2_oracle",
+                "weight_decay": 0.05,
+            }
+        },
     }
     base = embedding.load_config(Path("configs/sl/encoder_stack_decoupled.yaml"))
     for name, channels in arms.items():

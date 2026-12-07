@@ -39,6 +39,7 @@ from src.experiments.sl.second_order_r2 import (
     NatlossContrastData as NatlossContrastData,
     NatlossContrastModel as NatlossContrastModel,
     bh_fdr as bh_fdr,
+    dna_gated_v2 as dna_gated_v2,
     fit_natloss_v2 as fit_natloss_v2,
     key_strata as key_strata,
     load_reporter_sets as load_reporter_sets,
@@ -77,6 +78,7 @@ STEPS: Final[tuple[str, ...]] = (
     "coverage",
     "hallmark",
     "dna_partner_loss",
+    "dna_gated_v2",
     "natloss",
     "natloss_v2",
 )
@@ -2797,6 +2799,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "coverage": lambda: coverage(context),
         "hallmark": lambda: hallmark(context),
         "dna_partner_loss": lambda: dna_partner_loss(context),
+        "dna_gated_v2": lambda: dna_gated_v2(context),
         "natloss": lambda: natloss(context, torch.device(args.device)),
         "natloss_v2": lambda: natloss_v2(context, torch.device(args.device)),
     }

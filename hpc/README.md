@@ -1061,6 +1061,22 @@ for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag id
   configs/sl/idgap_pathway_hallmark1.yaml configs/sl/idgap_dna_partner_loss.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w2.yaml --run-id late_fusion_idgap_w2_seeds012
 hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2.yaml --run-id benchmark_idgap_w2_seeds012
+
+# Revision 2 — Wave 1R (clean FDR-controlled stratified reporters) & Wave 2R (true contrastive natural-loss +
+# Wave-1-coupled DNA partner loss): `reporters_v2` and `dna_gated_v2` on CPU (`dna_gated_v2` reads `reporters_v2/sets.npz`),
+# `natloss_v2` on GPU; each arm at three seeds against the Wave 1 base, then the Wave 1R and Wave 2R reports (CPU)
+OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps reporters_v2
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag idgap_w1r \
+  configs/sl/idgap_w1r_reporter_oracle.yaml configs/sl/idgap_w1r_reporter_stack.yaml configs/sl/idgap_w1r_reporter_linear.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1r.yaml --run-id late_fusion_idgap_w1r_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1r.yaml --run-id benchmark_idgap_w1r_seeds012
+
+CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
+OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_gated_v2
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag idgap_w2r \
+  configs/sl/idgap_w2r_natloss_contrast.yaml configs/sl/idgap_w2r_dna_gated_stack.yaml configs/sl/idgap_w2r_dna_gated_oracle.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w2r.yaml --run-id late_fusion_idgap_w2r_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2r.yaml --run-id benchmark_idgap_w2r_seeds012
 ```
 
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,

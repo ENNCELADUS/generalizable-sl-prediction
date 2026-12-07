@@ -1,6 +1,7 @@
 """Revision 2 helpers for second-order SL channels: mechanism stratification,
-BH-FDR, FDR-controlled reporter selection (``reporters_v2``), and true
-contrastive natural-loss interaction modelling (``natloss_v2``)."""
+BH-FDR, FDR-controlled reporter selection (``reporters_v2``), true contrastive
+natural-loss interaction modelling (``natloss_v2``), and Wave-1-coupled
+non-collinear DNA partner-loss channels (``dna_gated_v2``)."""
 
 from __future__ import annotations
 
@@ -1999,5 +2000,155 @@ def natloss_v2(context: FitContext, device: torch.device) -> dict[str, Any]:
         check["raw_sd"],
         check["shuffled_raw_sd"],
         report["constant_pairs"],
+    )
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Wave 2R-B: Wave-1-coupled non-collinear DNA partner loss (dna_gated_v2)
+# ---------------------------------------------------------------------------
+
+
+def dna_gated_v2(context: FitContext) -> dict[str, Any]:
+    """Step ``dna_gated_v2``: write width-2 ``comb_paralog``-only channels
+    coupling Wave 2 DNA/RNA partner loss (``frac_other_lost``; collinear
+    ``all_other_lost`` dropped) with Wave 1R clean reporter essentiality
+    (``rep_mean * frac_other_lost``).
+
+    Writes ``dna_gated_v2_stack`` (deployable, Stack-Large ridge residuals) and
+    ``dna_gated_v2_oracle`` (non-deployable diagnostic, measured GeneEffect
+    residuals; lines without measured GeneEffect are excluded from centring
+    means/SDs, zeroed *after* centring, and recorded in ``lines_without_value``).
+    Per-pair centred and globally SD-scaled on ``context.training`` (the 80 SL
+    training lines) inside stratum ``0`` (``comb_paralog``); identically 0
+    outside ``comb_paralog``.
+    """
+    from src.experiments.sl.second_order import (
+        _build_other_paralog_index,
+        _load_gene_in_line_meta,
+        _read_residual_table,
+        pair_keys,
+        partner_loss,
+        reporter_values,
+        write_channel,
+    )
+
+    out = Path(context.config["out"])
+    res_dir = out / "residuals"
+    genes = list(context.definitions.genes)
+    keys, _ = pair_keys(context.data.rows)
+    strata = key_strata(keys, context.base.reference)
+
+    sets_path = out / "reporters_v2" / "sets.npz"
+    padded = load_reporter_sets(sets_path, expected_genes=genes)
+    if len(padded.has_reporters) != len(keys):
+        raise ValueError(
+            f"{sets_path}: reporter sets length ({len(padded.has_reporters)}) "
+            f"!= pair keys ({len(keys)})"
+        )
+
+    gil_meta = _load_gene_in_line_meta(
+        Path(context.config["gene_in_line"]), with_dna=True
+    )
+    p_index = _build_other_paralog_index(
+        keys, context.base.reference, gil_meta.wide_genes, context.definitions.genes
+    )
+
+    needed_lines = list(dict.fromkeys([*context.training, *context.sl]))
+    frac_by_line = {
+        m: partner_loss(keys, m, True, meta=gil_meta, paralog_index=p_index)[:, 0]
+        for m in needed_lines
+    }
+
+    is_comb_paralog = strata == STRATUM_COMB_PARALOG
+    has_other_paralog = (
+        (p_index.padded < len(gil_meta.wide_genes)).any(axis=1)
+        if p_index.padded.shape[1] > 0
+        else np.zeros(len(keys), dtype=bool)
+    )
+    has_reporters = np.asarray(padded.has_reporters, dtype=bool)
+
+    columns = ["frac_other_lost", "rep_mean_x_frac_other_lost"]
+    channel_reports: dict[str, Any] = {}
+    for source, name in (
+        ("stack", "dna_gated_v2_stack"),
+        ("measured", "dna_gated_v2_oracle"),
+    ):
+        arr, line_at = _read_residual_table(res_dir, source, needed_lines, genes)
+        no_value_all: list[str] = []
+        lines_without_value: list[str] = []
+        if source == "measured":
+            no_value_all = [
+                m for m in needed_lines if not np.isfinite(arr[line_at[m]]).any()
+            ]
+            no_value_set = set(no_value_all)
+            lines_without_value = [m for m in context.sl if m in no_value_set]
+
+        def _raw(
+            model_id: str,
+            a: np.ndarray = arr,
+            at: dict[str, int] = line_at,
+        ) -> np.ndarray:
+            frac = frac_by_line[model_id]
+            rep = reporter_values(padded, a[at[model_id]])[:, 0]
+            coupled = np.where(frac > 0.0, rep * frac, 0.0)
+            return np.column_stack([frac, coupled])
+
+        values, report = stratify_channel(
+            _raw,
+            keys,
+            context.base.reference,
+            context.training,
+            context.sl,
+            strata=(STRATUM_COMB_PARALOG,),
+            lines_without_value=no_value_all,
+        )
+        nonzero_pairs = [
+            int((values[:, :, col] != 0.0).any(axis=0).sum())
+            for col in range(values.shape[2])
+        ]
+        meta_report: dict[str, Any] = {
+            "columns": columns,
+            "centring": "training",
+            "source": source,
+            "nonzero_pairs_by_column": nonzero_pairs,
+            **report,
+        }
+        write_channel(
+            out, name, values, keys, context.sl, lines_without_value, meta_report
+        )
+        channel_reports[name] = {
+            **meta_report,
+            "width": len(columns),
+            "lines_without_value": lines_without_value,
+        }
+        log.info(
+            "dna_gated_v2: channel %s written (sd=%s, nonzero_pairs=%s, missing=%d)",
+            name,
+            report["sd"],
+            nonzero_pairs,
+            len(lines_without_value),
+        )
+
+    payload: dict[str, Any] = {
+        "pairs": int(len(keys)),
+        "comb_paralog_pairs": int(is_comb_paralog.sum()),
+        "comb_paralog_with_other_paralog": int(
+            (is_comb_paralog & has_other_paralog).sum()
+        ),
+        "comb_paralog_with_reporters": int((is_comb_paralog & has_reporters).sum()),
+        "comb_paralog_coupled_eligible": int(
+            (is_comb_paralog & has_other_paralog & has_reporters).sum()
+        ),
+        "sets_path": str(sets_path),
+        "channels": channel_reports,
+    }
+    log.info(
+        "dna_gated_v2: %d comb_paralog pairs (%d with other paralog, %d with "
+        "reporters, %d coupled-eligible)",
+        payload["comb_paralog_pairs"],
+        payload["comb_paralog_with_other_paralog"],
+        payload["comb_paralog_with_reporters"],
+        payload["comb_paralog_coupled_eligible"],
     )
     return payload

@@ -10,6 +10,7 @@
 # Wave 2 (CPU, then GPU for natloss):
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps hallmark
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_partner_loss
+#   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_gated_v2
 #   CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss --device cuda
 #   CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
 kind: sl_second_order

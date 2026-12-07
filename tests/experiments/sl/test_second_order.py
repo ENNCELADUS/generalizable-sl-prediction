@@ -3611,6 +3611,7 @@ def test_second_order_r2_reexports_match_module():
     assert second_order.NatlossContrastModel is second_order_r2.NatlossContrastModel
     assert second_order.fit_natloss_v2 is second_order_r2.fit_natloss_v2
     assert second_order.natloss_v2 is second_order_r2.natloss_v2
+    assert second_order.dna_gated_v2 is second_order_r2.dna_gated_v2
 
 
 def test_stratify_channel_handles_empty_stratum_and_nan_centring():
@@ -4790,3 +4791,582 @@ def test_natloss_v2_channel_is_stratified_and_symmetric_on_combinatorial_rows(
     )
     assert missing == []
     assert loaded.shape == (len(ctx.sl), len(keys), 3)
+
+
+# ---------------------------------------------------------------------------
+# Revision 2 Task 4: Wave-1-coupled non-collinear DNA partner-loss (dna_gated_v2)
+# ---------------------------------------------------------------------------
+
+
+def _write_dna_gated_v2_inputs(
+    ctx: second_order.FitContext,
+    *,
+    stack: pd.DataFrame,
+    measured: pd.DataFrame,
+    positions: list[np.ndarray],
+    weights: list[np.ndarray],
+) -> Path:
+    out_dir = Path(ctx.config["out"])
+    res_dir = out_dir / "residuals"
+    res_dir.mkdir(parents=True, exist_ok=True)
+    genes = list(ctx.definitions.genes)
+    stack[genes].astype(np.float32).to_parquet(res_dir / "stack.parquet")
+    measured[genes].astype(np.float32).to_parquet(res_dir / "measured.parquet")
+    padded = second_order.pad_reporter_sets(positions, weights)
+    sets_path = out_dir / "reporters_v2" / "sets.npz"
+    second_order.save_reporter_sets(sets_path, padded, genes)
+    return sets_path
+
+
+def test_dna_gated_v2_zeros_non_paralog_and_anchor_rows_and_drops_all_other_lost(
+    tmp_path, monkeypatch
+):
+    genes = ["A", "B", "P1", "P2", "C", "D", "R1"]
+    fit = ["F0", "F1"]
+    sl_train = ["SL_NONE", "SL_MUT", "SL_CN", "SL_SIL"]
+    sl_held = ["SL_NODNA", "SL_ALL"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    # (A, B) are paralogs of each other AND share 3rd paralogs P1, P2.
+    # (C, D) are NOT paralogs of each other, even though C has paralog P1.
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "B", "A", "B", "C"],
+            "paralog": ["B", "A", "P1", "P2", "P1"],
+            "identity": [80.0, 80.0, 70.0, 70.0, 70.0],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train"] * 4 + ["val", "test"] + ["train", "train", "val"],
+            "model_id": [
+                "SL_NONE",
+                "SL_MUT",
+                "SL_CN",
+                "SL_SIL",
+                "SL_NODNA",
+                "SL_ALL",
+                "SL_NONE",
+                "SL_MUT",
+                "SL_NODNA",
+            ],
+            "design": [
+                "combinatorial",
+                "combinatorial",
+                "combinatorial",
+                "combinatorial",
+                "combinatorial",
+                "combinatorial",
+                "combinatorial",
+                "anchor",
+                "anchor",
+            ],
+            "condition": ["genetic"] * 9,
+            "study_id": ["S0"] * 9,
+            "list_id": [f"S0:L{i}" for i in range(9)],
+            "gene_a": ["A", "A", "A", "A", "A", "A", "C", "A", "drug:x"],
+            "gene_b": ["B", "B", "B", "B", "B", "B", "D", "B", "B"],
+            "label": [0, 1, 1, 1, 1, 1, 0, 1, 0],
+        }
+    )
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+
+    gil = Path(ctx.config["gene_in_line"])
+    wide_active = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    wide_p1_sil = wide_active.copy()
+    wide_p1_sil[genes.index("P1"), 1] = 1.0
+    wide_all_sil = wide_active.copy()
+    wide_all_sil[[genes.index("P1"), genes.index("P2")], 1] = 1.0
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {
+            "SL_NONE": wide_active,
+            "SL_MUT": wide_active,
+            "SL_CN": wide_active,
+            "SL_SIL": wide_p1_sil,
+            "SL_NODNA": wide_p1_sil,
+            "SL_ALL": wide_all_sil,
+        },
+    )
+    zero_dna = np.zeros((len(genes), 2), dtype=np.float16)
+    mut_p1 = zero_dna.copy()
+    mut_p1[genes.index("P1"), 0] = 1.0
+    cn_p2 = zero_dna.copy()
+    cn_p2[genes.index("P2"), 1] = 1.0
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        genes,
+        {
+            "SL_NONE": zero_dna,
+            "SL_MUT": mut_p1,
+            "SL_CN": zero_dna,
+            "SL_SIL": zero_dna,
+            # SL_NODNA absent -> falls back to expression silencing with no DNA mask
+            "SL_ALL": zero_dna,
+        },
+    )
+    _write_gil_cache(
+        gil,
+        "depmap_copy_number",
+        genes,
+        {
+            "SL_NONE": zero_dna,
+            "SL_MUT": zero_dna,
+            "SL_CN": cn_p2,
+            "SL_SIL": zero_dna,
+            "SL_ALL": zero_dna,
+        },
+    )
+
+    keys, _ = second_order.pair_keys(rows)
+    r1_pos = genes.index("R1")
+    # Assign reporter R1 to EVERY pair (including comb_other and anchor) to prove
+    # dna_gated_v2 strictly restricts output to comb_paralog.
+    positions = [np.array([r1_pos], dtype=np.int64) for _ in range(len(keys))]
+    weights = [np.array([1.0], dtype=np.float64) for _ in range(len(keys))]
+
+    stack_res = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    meas_res = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    for line, r_val in (
+        ("SL_NONE", -1.0),
+        ("SL_MUT", -2.0),
+        ("SL_CN", -3.0),
+        ("SL_SIL", -4.0),
+        ("SL_NODNA", -4.0),
+        ("SL_ALL", -5.0),
+    ):
+        stack_res.loc[line, "R1"] = r_val
+        meas_res.loc[line, "R1"] = r_val * 1.5
+
+    # Fail-closed when reporters_v2/sets.npz is missing
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    res_dir.mkdir(parents=True, exist_ok=True)
+    stack_res[genes].astype(np.float32).to_parquet(res_dir / "stack.parquet")
+    meas_res[genes].astype(np.float32).to_parquet(res_dir / "measured.parquet")
+    with pytest.raises(FileNotFoundError, match="sets.npz"):
+        second_order.dna_gated_v2(ctx)
+
+    # Fail-closed when gene axis mismatches
+    bad_sets_path = Path(ctx.config["out"]) / "reporters_v2" / "sets.npz"
+    second_order.save_reporter_sets(
+        bad_sets_path,
+        second_order.pad_reporter_sets(positions, weights),
+        list(reversed(genes)),
+    )
+    with pytest.raises(ValueError, match="gene axis mismatch"):
+        second_order.dna_gated_v2(ctx)
+
+    # Fail-closed when reporter sets pair count mismatches keys
+    second_order.save_reporter_sets(
+        bad_sets_path,
+        second_order.pad_reporter_sets(positions[:-1], weights[:-1]),
+        genes,
+    )
+    with pytest.raises(ValueError, match="reporter sets length"):
+        second_order.dna_gated_v2(ctx)
+
+    # Write valid inputs and dispatch end to end via CLI --steps dna_gated_v2
+    _write_dna_gated_v2_inputs(
+        ctx,
+        stack=stack_res,
+        measured=meas_res,
+        positions=positions,
+        weights=weights,
+    )
+    split_path = _write_split(
+        tmp_path / "split_dna_gated_v2.json",
+        {"train": [*fit, *sl_train], "val": sl_held[:1], "test": sl_held[1:]},
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+    assert second_order.main(["dummy.yaml", "--steps", "dna_gated_v2"]) == 0
+
+    out_dir = Path(ctx.config["out"])
+    manifest = json.loads((out_dir / "manifest.json").read_text())
+    assert "dna_gated_v2" in manifest["steps"]
+    payload = manifest["steps"]["dna_gated_v2"]
+    assert payload["comb_paralog_pairs"] == 1
+    assert payload["comb_paralog_with_other_paralog"] == 1
+    assert payload["comb_paralog_with_reporters"] == 1
+    assert payload["comb_paralog_coupled_eligible"] == 1
+
+    def key_row(ga: str, gb: str, comb: bool) -> int:
+        matches = keys.index[
+            (keys["gene_a"] == ga)
+            & (keys["gene_b"] == gb)
+            & (keys["combinatorial"] == comb)
+        ].tolist()
+        assert len(matches) == 1
+        return int(matches[0])
+
+    comb_par_i = key_row("A", "B", True)
+    comb_oth_i = key_row("C", "D", True)
+    anc_par_i = key_row("A", "B", False)
+    anc_drug_i = key_row("drug:x", "B", False)
+
+    for chan_name in ("dna_gated_v2_stack", "dna_gated_v2_oracle"):
+        chan_dir = out_dir / chan_name
+        values = np.load(chan_dir / "values.npy").astype(np.float64)
+        report = json.loads((chan_dir / "report.json").read_text())
+
+        # Width is strictly 2 (all_other_lost dropped; comb_paralog only)
+        assert values.shape == (len(ctx.sl), len(keys), 2)
+        assert report["width"] == 2
+        assert report["columns"] == ["frac_other_lost", "rep_mean_x_frac_other_lost"]
+        assert report["centring"] == "training"
+        assert report["strata"] == [0]
+        assert report["lines_without_value"] == []
+
+        # Non-paralog combinatorial and anchor rows (even paralog anchor!) are 0
+        assert np.all(values[:, comb_oth_i, :] == 0.0)
+        assert np.all(values[:, anc_par_i, :] == 0.0)
+        assert np.all(values[:, anc_drug_i, :] == 0.0)
+
+        # comb_paralog row varies in BOTH columns
+        assert np.any(values[:, comb_par_i, 0] != 0.0)
+        assert np.any(values[:, comb_par_i, 1] != 0.0)
+
+        # SL_NODNA (no DNA files, same silencing & reporter as SL_SIL) matches SL_SIL
+        idx_sil = ctx.sl.index("SL_SIL")
+        idx_nodna = ctx.sl.index("SL_NODNA")
+        np.testing.assert_allclose(
+            values[idx_nodna, comb_par_i, :],
+            values[idx_sil, comb_par_i, :],
+            atol=1e-3,
+        )
+
+        # SL_MUT, SL_CN, SL_SIL all have frac_other_lost = 0.5 > SL_NONE (0.0),
+        # and SL_ALL has frac_other_lost = 1.0 > SL_MUT (0.5).
+        idx_none = ctx.sl.index("SL_NONE")
+        idx_mut = ctx.sl.index("SL_MUT")
+        idx_cn = ctx.sl.index("SL_CN")
+        idx_all = ctx.sl.index("SL_ALL")
+        assert values[idx_all, comb_par_i, 0] > values[idx_mut, comb_par_i, 0]
+        assert values[idx_mut, comb_par_i, 0] > values[idx_none, comb_par_i, 0]
+        assert np.isclose(
+            values[idx_mut, comb_par_i, 0], values[idx_cn, comb_par_i, 0], atol=1e-3
+        )
+
+        # Fail-closed reader round-trip
+        loaded, _, missing = second_order.read_pair_channel(
+            chan_dir, ctx.sl, ctx.data.rows, ctx.fit, split_path
+        )
+        assert missing == []
+        assert loaded.shape == (len(ctx.sl), len(keys), 2)
+
+
+def test_dna_gated_v2_couples_clean_reporter_essentiality_with_dna_partner_loss(
+    tmp_path,
+):
+    genes = ["A", "B", "P1", "R1"]
+    fit = ["F0", "F1"]
+    sl_train = [
+        "SL_ZERO_LOW",
+        "SL_ZERO_HIGH",
+        "SL_LOSS_LOW",
+        "SL_LOSS_HIGH",
+    ]
+    sl_held = ["SL_HELD_SYM"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "B", "A"],
+            "paralog": ["B", "A", "P1"],
+            "identity": [80.0, 80.0, 75.0],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train"] * 4 + ["val", "val"],
+            "model_id": [*sl_train, "SL_HELD_SYM", "SL_HELD_SYM"],
+            "design": ["combinatorial"] * 6,
+            "condition": ["genetic"] * 6,
+            "study_id": ["S0"] * 6,
+            "list_id": [f"S0:L{i}" for i in range(6)],
+            "gene_a": ["A", "B", "A", "B", "A", "B"],
+            "gene_b": ["B", "A", "B", "A", "B", "A"],
+            "label": [0, 0, 0, 1, 1, 1],
+        }
+    )
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+
+    gil = Path(ctx.config["gene_in_line"])
+    wide_active = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {m: wide_active for m in [*sl_train, *sl_held]},
+    )
+    zero_dna = np.zeros((len(genes), 2), dtype=np.float16)
+    mut_p1 = zero_dna.copy()
+    mut_p1[genes.index("P1"), 0] = 1.0
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        genes,
+        {
+            "SL_ZERO_LOW": zero_dna,
+            "SL_ZERO_HIGH": zero_dna,
+            "SL_LOSS_LOW": mut_p1,
+            "SL_LOSS_HIGH": mut_p1,
+            "SL_HELD_SYM": mut_p1,
+        },
+    )
+
+    # Strong reporter essentiality = negative residual (-4.0 -> rep_mean = +4.0).
+    stack_res = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    stack_res.loc["SL_ZERO_LOW", "R1"] = 0.0
+    stack_res.loc["SL_ZERO_HIGH", "R1"] = -4.0  # strong essentiality, but frac == 0
+    stack_res.loc["SL_LOSS_LOW", "R1"] = 0.0  # frac == 1, but zero essentiality
+    stack_res.loc["SL_LOSS_HIGH", "R1"] = -4.0  # both high -> coupled == +4.0
+    stack_res.loc["SL_HELD_SYM", "R1"] = -2.0
+
+    keys, _ = second_order.pair_keys(rows)
+    assert len(keys) == 1
+    _write_dna_gated_v2_inputs(
+        ctx,
+        stack=stack_res,
+        measured=stack_res,
+        positions=[np.array([genes.index("R1")], dtype=np.int64)],
+        weights=[np.array([1.0], dtype=np.float64)],
+    )
+
+    split_path = _write_split(
+        tmp_path / "split_couple.json",
+        {"train": [*fit, *sl_train], "val": sl_held, "test": []},
+    )
+    _make_manifest(Path(ctx.config["out"]), split_path, fit)
+    second_order.dna_gated_v2(ctx)
+
+    chan_dir = Path(ctx.config["out"]) / "dna_gated_v2_stack"
+    loaded, row_pos, missing = second_order.read_pair_channel(
+        chan_dir, ctx.sl, rows, fit, split_path
+    )
+    assert missing == []
+    assert loaded.shape == (len(ctx.sl), 1, 2)
+    vals = loaded[:, 0, :].astype(np.float64)
+
+    # Symmetry for (A, B) vs (B, A) on combinatorial rows
+    assert row_pos[4] == row_pos[5] == 0
+    np.testing.assert_array_equal(loaded[:, row_pos[4], :], loaded[:, row_pos[5], :])
+
+    i_zl = ctx.sl.index("SL_ZERO_LOW")
+    i_zh = ctx.sl.index("SL_ZERO_HIGH")
+    i_ll = ctx.sl.index("SL_LOSS_LOW")
+    i_lh = ctx.sl.index("SL_LOSS_HIGH")
+    i_hs = ctx.sl.index("SL_HELD_SYM")
+
+    # Raw col 0 on training: [0, 0, 1, 1] -> mean 0.5, sd 0.5 -> [-1, -1, +1, +1]
+    # Raw col 1 on training: [0, 0, 0, 4] -> mean 1.0, sd sqrt(3)
+    # Note: SL_ZERO_HIGH has rep_mean=+4.0, frac=0.0 -> raw coupled is 0.0!
+    expected_c0 = np.array([-1.0, -1.0, 1.0, 1.0, 1.0])
+    sd_c1 = float(np.std([0.0, 0.0, 0.0, 4.0], ddof=0))
+    expected_c1 = np.array([-1.0, -1.0, -1.0, 3.0, 1.0]) / sd_c1
+
+    for idx, exp0, exp1 in zip(
+        (i_zl, i_zh, i_ll, i_lh, i_hs), expected_c0, expected_c1, strict=True
+    ):
+        assert np.isclose(vals[idx, 0], exp0, rtol=1e-2, atol=1e-2)
+        assert np.isclose(vals[idx, 1], exp1, rtol=1e-2, atol=1e-2)
+
+    # Explicitly confirm coupling semantics:
+    # frac == 0 gives identical coupled score regardless of reporter essentiality,
+    # and high frac + high reporter gives strictly higher coupled score than either.
+    assert np.isclose(vals[i_zh, 1], vals[i_zl, 1], atol=1e-3)
+    assert np.isclose(vals[i_ll, 1], vals[i_zl, 1], atol=1e-3)
+    assert vals[i_lh, 1] > vals[i_zh, 1] + 2.0
+    assert vals[i_lh, 1] > vals[i_ll, 1] + 2.0
+
+
+def test_dna_gated_v2_oracle_zeros_missing_lines_after_centring(tmp_path):
+    genes = ["A", "B", "P1", "R1", "G_OTHER"]
+    fit = ["F0", "F1"]
+    sl_train = [
+        "SL_TR_0",
+        "SL_TR_1",
+        "SL_TR_2",
+        "SL_TR_PARTIAL_NAN_LOST",
+        "SL_TR_PARTIAL_NAN_ZERO",
+        "SL_TR_NOGE",
+    ]
+    sl_held = ["SL_HELD_GE", "SL_HELD_NOGE"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "B", "A"],
+            "paralog": ["B", "A", "P1"],
+            "identity": [80.0, 80.0, 75.0],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train"] * len(sl_train) + ["val", "test"],
+            "model_id": [*sl_train, *sl_held],
+            "design": ["combinatorial"] * (len(sl_train) + len(sl_held)),
+            "condition": ["genetic"] * (len(sl_train) + len(sl_held)),
+            "study_id": ["S0"] * (len(sl_train) + len(sl_held)),
+            "list_id": [f"S0:{m}" for m in [*sl_train, *sl_held]],
+            "gene_a": ["A"] * (len(sl_train) + len(sl_held)),
+            "gene_b": ["B"] * (len(sl_train) + len(sl_held)),
+            "label": [0, 1, 1, 0, 0, 1, 1, 0],
+        }
+    )
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+
+    gil = Path(ctx.config["gene_in_line"])
+    wide_active = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {m: wide_active for m in [*sl_train, *sl_held]},
+    )
+    zero_dna = np.zeros((len(genes), 2), dtype=np.float16)
+    mut_p1 = zero_dna.copy()
+    mut_p1[genes.index("P1"), 0] = 1.0
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        genes,
+        {
+            "SL_TR_0": zero_dna,
+            "SL_TR_1": mut_p1,
+            "SL_TR_2": mut_p1,
+            "SL_TR_PARTIAL_NAN_LOST": mut_p1,
+            "SL_TR_PARTIAL_NAN_ZERO": zero_dna,
+            # Give SL_TR_NOGE and SL_HELD_NOGE mut_p1 (frac == 1.0) so we prove
+            # both columns are zeroed AFTER centring (not centred to (0-mean)/sd
+            # or (1-mean)/sd)!
+            "SL_TR_NOGE": mut_p1,
+            "SL_HELD_GE": mut_p1,
+            "SL_HELD_NOGE": mut_p1,
+        },
+    )
+
+    stack_res = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    stack_res.loc["SL_TR_0", "R1"] = -1.0
+    stack_res.loc["SL_TR_1", "R1"] = -2.0
+    stack_res.loc["SL_TR_2", "R1"] = -4.0
+    stack_res.loc["SL_TR_PARTIAL_NAN_LOST", "R1"] = -2.0
+    stack_res.loc["SL_TR_PARTIAL_NAN_ZERO", "R1"] = -2.0
+    stack_res.loc["SL_TR_NOGE", "R1"] = -3.0
+    stack_res.loc["SL_HELD_GE", "R1"] = -3.0
+    stack_res.loc["SL_HELD_NOGE", "R1"] = -3.0
+
+    meas_res = stack_res.copy()
+    # Lines completely without measured GeneEffect -> all NaN
+    meas_res.loc["SL_TR_NOGE", :] = np.nan
+    meas_res.loc["SL_HELD_NOGE", :] = np.nan
+    # Lines WITH measured GeneEffect (G_OTHER is finite) where only reporter R1 is NaN
+    meas_res.loc["SL_TR_PARTIAL_NAN_LOST", "R1"] = np.nan
+    meas_res.loc["SL_TR_PARTIAL_NAN_ZERO", "R1"] = np.nan
+
+    _write_dna_gated_v2_inputs(
+        ctx,
+        stack=stack_res,
+        measured=meas_res,
+        positions=[np.array([genes.index("R1")], dtype=np.int64)],
+        weights=[np.array([1.0], dtype=np.float64)],
+    )
+    split_path = _write_split(
+        tmp_path / "split_oracle.json",
+        {"train": [*fit, *sl_train], "val": sl_held[:1], "test": sl_held[1:]},
+    )
+    _make_manifest(Path(ctx.config["out"]), split_path, fit)
+    second_order.dna_gated_v2(ctx)
+
+    out_dir = Path(ctx.config["out"])
+    oracle_vals, _, oracle_missing = second_order.read_pair_channel(
+        out_dir / "dna_gated_v2_oracle", ctx.sl, rows, fit, split_path
+    )
+    stack_vals, _, stack_missing = second_order.read_pair_channel(
+        out_dir / "dna_gated_v2_stack", ctx.sl, rows, fit, split_path
+    )
+    assert np.isfinite(oracle_vals).all()
+    assert np.isfinite(stack_vals).all()
+    assert stack_missing == []
+    assert oracle_missing == ["SL_TR_NOGE", "SL_HELD_NOGE"]
+
+    o_arr = oracle_vals[:, 0, :].astype(np.float64)
+    s_arr = stack_vals[:, 0, :].astype(np.float64)
+
+    # Lines without measured GeneEffect are identically 0.0 AFTER centring in oracle,
+    # while stack still scores them non-zero!
+    for noge_line in ("SL_TR_NOGE", "SL_HELD_NOGE"):
+        idx = ctx.sl.index(noge_line)
+        assert np.all(o_arr[idx] == 0.0)
+        assert np.any(s_arr[idx] != 0.0)
+
+    # Partial NaN on R1 with frac > 0: col 0 is centred frac (non-zero), col 1 is 0.0
+    idx_pnan_lost = ctx.sl.index("SL_TR_PARTIAL_NAN_LOST")
+    assert o_arr[idx_pnan_lost, 0] > 0.0
+    assert o_arr[idx_pnan_lost, 1] == 0.0
+
+    # Partial NaN on R1 with frac == 0: col 1 matches centred 0.0 (same as SL_TR_0)
+    idx_pnan_zero = ctx.sl.index("SL_TR_PARTIAL_NAN_ZERO")
+    idx_tr0 = ctx.sl.index("SL_TR_0")
+    assert np.isclose(o_arr[idx_pnan_zero, 1], o_arr[idx_tr0, 1], atol=1e-3)
+    assert o_arr[idx_pnan_zero, 1] < 0.0
+
+    # Verify centring mean/SD of oracle excluded SL_TR_NOGE:
+    # Col 0 (5 effective lines): [0, 1, 1, 1, 0] -> mean 0.6, sd sqrt(0.24)
+    # Col 1 (4 non-NaN lines): [0, 2, 4, 0] -> mean 1.5, sd sqrt(2.75)
+    oracle_report = json.loads(
+        (out_dir / "dna_gated_v2_oracle" / "report.json").read_text()
+    )
+    expected_sd0 = float(np.std([0.0, 1.0, 1.0, 1.0, 0.0], ddof=0))
+    expected_sd1 = float(np.std([0.0, 2.0, 4.0, 0.0], ddof=0))
+    np.testing.assert_allclose(
+        oracle_report["sd"], [expected_sd0, expected_sd1], rtol=1e-6
+    )
+    assert oracle_report["lines_without_value"] == ["SL_TR_NOGE", "SL_HELD_NOGE"]
