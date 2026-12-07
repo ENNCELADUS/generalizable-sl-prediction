@@ -1048,10 +1048,10 @@ done
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag idgap_w1 configs/sl/encoder_stack_decoupled.yaml \
   configs/sl/idgap_reporter_oracle.yaml configs/sl/idgap_reporter_linear.yaml configs/sl/idgap_reporter_stack.yaml \
   configs/sl/idgap_reporter_linear_gated.yaml; done
-.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1.yaml --run-id late_fusion_idgap_w1_seeds012
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1.yaml --run-id late_fusion_idgap_w1_seeds012_meanscore
 hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1.yaml --run-id benchmark_idgap_w1_seeds012
 ```
 
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
-for each arm, the own score minus their mean over three seeds, that difference minus the reference arm's, and the
+for each arm, the metrics of the own score minus those of the mean of the `N` other-line scores (SL protocol §18.1), over three seeds, that difference minus the reference arm's, and the
 cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).

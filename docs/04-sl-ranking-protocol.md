@@ -1483,8 +1483,7 @@ metrics (linear head 0.532, centred 0.538, two parts 0.540).
 The default minus the earlier default, validation / 16 test lines: +0.004 [−0.010, +0.018] / +0.003 [−0.012, +0.017];
 minus the best Tx1-3B model: +0.001 [−0.007, +0.010] / +0.003 [−0.003, +0.010]. No interval excludes 0: the three
 models are equal by the record, and the choice is the user's. The default does not use its own line (§18.1: own score
-minus the mean score on four other lines' inputs: −0.003 to +0.004 over the arms of §18.1). Against one other line's
-input at a time, it is +0.011 / +0.010 (§19.1, reading 5). Later studies take it as the base; the records of
+minus the mean score on four other lines' inputs: −0.003 to +0.004 over the arms of §18.1). Later studies take it as the base; the records of
 §5 to §18.1 keep "the default" for `head_linear`.
 
 **The default with the Cellosaurus text** (2026-12-06, `configs/sl/encoder_stack_decoupled_text.yaml`, the text read by
@@ -1510,7 +1509,7 @@ score table of the re-trained default equals the run of §18.2 at each seed). Th
 [card](data/gene-in-line-features.md)). Codex review of the code against the design (`ee84f34..a53760f`): no finding.
 
 **Admission of an arm** (design §2): on validation, arm minus the default has a 95% interval above 0 in the mean of
-the four metrics, or in the use of the own line (own score minus the score on four other lines' inputs) with a point
+the four metrics, or in the use of the own line (the metrics of the own score minus those of the mean score on four other lines' inputs) with a point
 estimate of arm minus the default of 0 or above in the mean of the four. The next step is the user's decision.
 
 ### 19.1 Reporter channels (first wave)
@@ -1534,8 +1533,8 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
   8,283 with an SL call and a non-SL call among the training lines).
 - **Runs.** The default and four arms at seeds 0 to 2 (`<config>_seed{0,1,2}_idgap_w1`, 15 runs, none failed; H20
   worktree `/2023533015/VCC_Project_second_order`, code `e014066`); reports
-  `outputs/sl/late_fusion/late_fusion_idgap_w1_seeds012/` (`configs/sl/late_fusion_idgap_w1.yaml`, with
-  `other_lines: 4`) and `outputs/sl/benchmark_baselines/benchmark_idgap_w1_seeds012/`. Local record:
+  `outputs/sl/late_fusion/late_fusion_idgap_w1_seeds012_meanscore/` (`configs/sl/late_fusion_idgap_w1.yaml`, with
+  `other_lines: 4`, code `5cdf5e6`) and `outputs/sl/benchmark_baselines/benchmark_idgap_w1_seeds012/`. Local record:
   `results/sl_idgap_w1/summary.html`.
 - **Results** (mean of three seeds; mean of the four metrics):
 
@@ -1557,12 +1556,16 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
 
   Paired line bootstrap, validation / 16 test lines:
 
-  | Arm | Minus the default, mean of the four | Use of the own line | Use of the own line, minus the default |
+  Use of the own line: a run's mean of the four metrics minus that of the mean score of the same run on four other
+  lines' inputs (the control of §18.1).
+
+  | Model | Minus the default, mean of the four | Use of the own line | Use of the own line, minus the default |
   | --- | ---: | ---: | ---: |
-  | Reporter channel, Stack-Large ridge residuals | +0.005 [+0.000, +0.010] / −0.001 [−0.006, +0.004] | +0.010 [+0.003, +0.017] / +0.008 [−0.000, +0.016] | −0.001 [−0.004, +0.002] / −0.002 [−0.005, +0.002] |
-  | Reporter channel, bridged linear residuals | −0.002 [−0.005, +0.000] / −0.001 [−0.003, +0.000] | +0.008 [+0.003, +0.014] / +0.006 [−0.001, +0.012] | −0.002 [−0.005, +0.000] / −0.003 [−0.005, −0.001] |
-  | Reporter channel, bridged linear residuals, with the paralog gate | −0.002 [−0.004, −0.000] / −0.001 [−0.003, +0.001] | +0.008 [+0.002, +0.014] / +0.007 [+0.000, +0.013] | −0.003 [−0.005, −0.001] / −0.003 [−0.005, −0.000] |
-  | Diagnostic: reporter channel, measured GeneEffect residuals | +0.005 [−0.000, +0.010] / −0.004 [−0.009, +0.001] | +0.010 [+0.005, +0.016] / +0.007 [+0.001, +0.015] | −0.001 [−0.004, +0.002] / −0.002 [−0.006, +0.001] |
+  | Default: Stack-Large alone, head in two parts | | +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] | |
+  | Reporter channel, Stack-Large ridge residuals | +0.005 [+0.000, +0.010] / −0.001 [−0.006, +0.004] | +0.004 [−0.003, +0.011] / +0.002 [−0.003, +0.009] | +0.000 [−0.002, +0.002] / −0.000 [−0.003, +0.003] |
+  | Reporter channel, bridged linear residuals | −0.002 [−0.005, +0.000] / −0.001 [−0.003, +0.000] | +0.002 [−0.004, +0.007] / +0.001 [−0.004, +0.005] | −0.002 [−0.005, +0.000] / −0.001 [−0.003, +0.001] |
+  | Reporter channel, bridged linear residuals, with the paralog gate | −0.002 [−0.004, −0.000] / −0.001 [−0.003, +0.001] | +0.001 [−0.005, +0.007] / +0.002 [−0.003, +0.005] | −0.003 [−0.005, −0.001] / −0.001 [−0.003, +0.002] |
+  | Diagnostic: reporter channel, measured GeneEffect residuals | +0.005 [−0.000, +0.010] / −0.004 [−0.009, +0.001] | +0.005 [+0.000, +0.011] / +0.003 [−0.003, +0.009] | +0.002 [−0.001, +0.005] / +0.001 [−0.005, +0.005] |
 
   Held-out cross-line ordering on the raw score, mean of three seeds (each seed):
 
@@ -1582,17 +1585,13 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
   3. *The ceiling of this channel is low.* With the measured GeneEffect of the reporters in the scored line the gain
      is +0.005 [−0.000, +0.010] / −0.004 [−0.009, +0.001]: a better stage-one reader cannot make this channel useful.
   4. *The model reads the channels and the score does not follow the line more.* Every channel weight leaves 0 with
-     one sign at each seed (the mean scalar: +0.06 to +0.14), and no arm uses its own line more than the default.
-  5. *The default uses its own line a little.* Its own score minus the score on four other lines' inputs is
-     +0.011 [+0.004, +0.018] / +0.010 [+0.003, +0.016] (the harness measure with the mean score on the four lines, seed by seed:
-     +0.014, +0.007, +0.011 on validation). §18.1 gives +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] for the same
-     runs. The two values use different controls, and both are correct for their control (2026-12-07, both
-     reproduced on the H20 from the same score tables). `late_fusion` takes the metrics of each of the four other-line
-     scores, then their mean: one input against one input. The §18.1 script (H20
-     `outputs/inspect/code/encoder_head_parts.py`) takes the metrics of the mean of the four other-line scores. That
-     mean is an ensemble of four inputs, and it gets the gain of an ensemble (+0.007 here; a two-seed mean gets +0.010
-     to +0.015). Against one other line's input, the default uses its own line a little. Against the mean of four
-     other lines' inputs, it does not. Line use minus the default (the column above) uses one control for both runs.
+     one sign at each seed (the mean scalar: +0.06 to +0.14), and no reporter arm uses its own line more than the
+     default (−0.003 to +0.000 on validation, −0.001 to −0.000 on test).
+  5. *The default does not use its own line* (+0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008], equal to §18.1). The
+     first report of this study gave +0.011 / +0.010 because `late_fusion` then took the mean of the metrics of the
+     four other-line scores; it now takes the metrics of their mean score, the control of §18.1, and the mean score of
+     four inputs is an ensemble that gains about +0.007. The harness's `scorer_means` (the `_other_lines` rows of
+     every harness report) still takes the mean of the metrics.
 - **Not run:** the second wave of the plan (a low-rank model of the natural loss, one Hallmark scalar, DNA partner
   loss). Coverage for it (`coverage.json`): a gene of the pair is lost in 10 fit lines or more for
   76.0% of the pair keys; the two genes are in one Hallmark set for
