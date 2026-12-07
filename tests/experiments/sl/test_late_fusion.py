@@ -114,6 +114,9 @@ def test_line_use_is_own_minus_the_other_lines_and_its_contrast_is_arm_minus_ref
     wrong = -right
     with_ge_mask = held["model_id"].isin(["V0", "E0"])
     wrong_on_ge = right.where(~with_ge_mask, wrong)
+    # two controls whose noise cancels in their mean score: line use 0, while the
+    # mean of their metrics (the old measure) is below the own line's
+    noise = pd.Series(np.random.default_rng(0).normal(0.0, 100.0, len(held)))
 
     config = {
         "kind": "sl_late_fusion", "seed": 0, "output_root": str(tmp_path),
@@ -126,14 +129,16 @@ def test_line_use_is_own_minus_the_other_lines_and_its_contrast_is_arm_minus_ref
                 _write_run(tmp_path / "blind_1", held, 2 * right, [2 * right, right]),
             ],
             "base": [
-                _write_run(tmp_path / "base_0", held, right, [right, wrong]),
-                _write_run(tmp_path / "base_1", held, right, [wrong, right]),
+                _write_run(
+                    tmp_path / "base_0", held, right, [right + noise, right - noise]
+                ),
+                _write_run(tmp_path / "base_1", held, right, [wrong, wrong]),
             ],
             "reader": [
                 _write_run(
                     tmp_path / "reader_0", held, right, [wrong_on_ge, wrong_on_ge]
                 ),
-                _write_run(tmp_path / "reader_1", held, right, [wrong_on_ge, wrong]),
+                _write_run(tmp_path / "reader_1", held, right, [wrong, wrong]),
             ],
         },
     }  # fmt: skip
@@ -150,14 +155,22 @@ def test_line_use_is_own_minus_the_other_lines_and_its_contrast_is_arm_minus_ref
         return dict(zip(rec["model_id"], rec[MEAN_OF_FOUR]))
 
     m_right, m_wrong = line_four(right), line_four(wrong)
+    m_plus, m_minus = line_four(right + noise), line_four(right - noise)
+    # base seed 0: the mean control score is ``right``, so 0; seed 1: the full gap
     gap_base = {line: 0.5 * (m_right[line] - m_wrong[line]) for line in m_right}
-    # reader seed 0: full gap on V0/E0, 0 on V1/E1;
-    # seed 1: full gap on V0/E0, half on V1/E1
+    # the old measure (the mean of the controls' metrics) gives another value
+    old_base = {
+        line: 0.5 * (m_right[line] - 0.5 * (m_plus[line] + m_minus[line]))
+        + 0.5 * (m_right[line] - m_wrong[line])
+        for line in m_right
+    }
+    assert any(old_base[line] != pytest.approx(gap_base[line]) for line in m_right)
+    # reader seed 0: full gap on V0/E0, 0 on V1/E1; seed 1: the full gap
     gap_reader = {
         line: (
             (m_right[line] - m_wrong[line])
             if line in {"V0", "E0"}
-            else 0.25 * (m_right[line] - m_wrong[line])
+            else 0.5 * (m_right[line] - m_wrong[line])
         )
         for line in m_right
     }

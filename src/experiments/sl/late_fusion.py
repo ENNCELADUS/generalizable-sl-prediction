@@ -15,7 +15,8 @@ The agreement of two runs is the Spearman correlation of their scores in a line.
 With ``other_lines`` set to a whole number ``k >= 1`` (``null`` for none), each run's
 ``k`` other-line control tables (``embedding_other_line.parquet``, ...) are read beside
 its score table to report, per arm, the mean over runs of each line's own
-``four_metric_mean`` minus the mean of the ``k`` controls (``line_use``), the paired
+``four_metric_mean`` minus the ``four_metric_mean`` of the mean raw score of the ``k``
+controls (``line_use``; SL protocol §18.1 and §19.1), the paired
 difference arm minus ``reference`` of that gap (``line_use_differences``), and the
 held-out cross-line ordering on each run's raw scores (``cross_line_ordering``), on all
 held-out lines and on the lines with measured GeneEffect.
@@ -248,20 +249,22 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         for arm, paths in config["runs"].items():
             gaps = []
             for k, path in enumerate(paths):
-                others = [
-                    lines_of(
-                        scaled(
-                            read_score(
-                                Path(path).with_name(
-                                    f"embedding_{other_line_name(j)}.parquet"
-                                )
-                            ),
-                            line,
+                # the metrics of the mean raw score of the k controls (SL protocol
+                # §18.1), not the mean of their metrics: one control, every report
+                other = np.mean(
+                    [
+                        read_score(
+                            Path(path).with_name(
+                                f"embedding_{other_line_name(j)}.parquet"
+                            )
                         )
-                    )[MEAN_OF_FOUR]
-                    for j in range(other_lines)
-                ]
-                gaps.append(own_lines[arm, k][MEAN_OF_FOUR] - mean(others))
+                        for j in range(other_lines)
+                    ],
+                    axis=0,
+                )
+                gaps.append(
+                    own_lines[arm, k][MEAN_OF_FOUR] - lines_of(other)[MEAN_OF_FOUR]
+                )
             line_gap[arm] = mean(gaps)
         metrics["line_use"] = {
             arm: {key: interval_entry(line_gap[arm], key) for key in LINE_USE_SETS}
@@ -365,9 +368,9 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
             return f"{entry['mean']:.3f} ({seeds})"
 
         out += [
-            "**Table 6.** Line use: each run's mean of the four metrics minus the "
-            "mean over its other-line controls, averaged over runs and then over "
-            "lines, with a 95% interval from a bootstrap of the lines.",
+            "**Table 6.** Line use: each run's mean of the four metrics minus that "
+            "of the mean score of its other-line controls, averaged over runs and "
+            "then over lines, with a 95% interval from a bootstrap of the lines.",
             "",
             "| Arm | " + " | ".join(LINE_USE_SETS.values()) + " |",
             "| --- |" + " ---: |" * len(LINE_USE_SETS),
