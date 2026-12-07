@@ -23,7 +23,9 @@ from typing import Any, Final
 import numpy as np
 import pandas as pd
 import torch
+from scipy.stats import pearsonr, spearmanr
 from sklearn.kernel_ridge import KernelRidge
+from torch import Tensor, nn
 
 from src.data.depmap import read_depmap_matrix
 from src.data.io import read_json, write_json, write_npy, write_parquet
@@ -49,6 +51,7 @@ from src.linear_model.folds import patient_folds
 from src.linear_model.linear_model import LinearModelSpec, fit_linear_model
 from src.linear_model.space import quantile_normalize
 from src.linear_model.targets import Definitions, fit_definitions_on, residual_frame
+from src.model.stage_one import GeneEncoder
 
 log = logging.getLogger(__name__)
 
@@ -2111,8 +2114,547 @@ def dna_partner_loss(context: FitContext) -> dict[str, Any]:
     return payload
 
 
-def _unimplemented(step: str) -> dict[str, Any]:
-    raise NotImplementedError(f"second_order step {step!r} is not implemented yet")
+def line_states(context: FitContext) -> pd.DataFrame:
+    """Low-rank principal components of the mean cell embeddings for fit + SL
+    lines, fitted on ``context.fit`` with mean 0 and SD 1 (``ddof=0``) there."""
+    lines = _all_lines(context)
+    rank = int(context.config["natloss"]["rank"])
+    return embedding.principal_components(
+        mean_cell_embeddings(context.data, lines), context.fit, rank
+    )
+
+
+def natloss_holdout(context: FitContext) -> list[str]:
+    """Fold 0 of the patient-grouped holdout split over ``context.fit``."""
+    patients = context.base.models["patient_id"].to_dict()
+    folds = patient_folds(
+        context.fit,
+        patients,
+        n_folds=int(context.config["natloss"]["holdout_folds"]),
+        seed=int(context.config["seed"]),
+    )
+    return [m for m in context.fit if folds[m] == 0]
+
+
+def natloss_pairs(
+    context: FitContext, keys: pd.DataFrame, loss: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sorted, unique directed training pairs ``(pair_a, pair_b)`` as positions on
+    ``context.definitions.genes``: ``A != B``, both on the gene axis, ``A`` lost in
+    at least ``natloss.min_loss_lines`` fit lines, ``B`` selective, and ``(A, B)``
+    a paralog, complex co-member, or benchmark pair (in either order)."""
+    genes = list(context.definitions.genes)
+    gene_to_pos = {g: i for i, g in enumerate(genes)}
+    min_loss = int(context.config["natloss"]["min_loss_lines"])
+    loss_fit = loss.loc[list(context.fit)]
+    loss_counts = loss_fit.to_numpy(dtype=bool).sum(axis=0)
+    eligible_a = {
+        g
+        for g, count in zip(loss_fit.columns, loss_counts.tolist(), strict=True)
+        if g in gene_to_pos and count >= min_loss
+    }
+    eligible_b = {g for g in context.definitions.selective if g in gene_to_pos}
+
+    pairs: set[tuple[int, int]] = set()
+
+    def _add(a_name: str, b_name: str) -> None:
+        if a_name != b_name and a_name in eligible_a and b_name in eligible_b:
+            pairs.add((gene_to_pos[a_name], gene_to_pos[b_name]))
+
+    for a_name, bs in _paralog_sets(context.base.reference).items():
+        if a_name in eligible_a:
+            for b_name in bs:
+                _add(a_name, b_name)
+    for a_name, bs in _complex_co_members(context.base.reference).items():
+        if a_name in eligible_a:
+            for b_name in bs:
+                _add(a_name, b_name)
+    if len(keys):
+        for ga, gb in zip(
+            keys["gene_a"].fillna("").astype(str),
+            keys["gene_b"].fillna("").astype(str),
+            strict=True,
+        ):
+            _add(ga, gb)
+            _add(gb, ga)
+
+    if not pairs:
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty.copy()
+    arr = np.asarray(sorted(pairs), dtype=np.int64)
+    return arr[:, 0].copy(), arr[:, 1].copy()
+
+
+@dataclass(frozen=True)
+class NatlossExamples:
+    """Training and holdout residual examples under natural loss of gene A."""
+
+    pair_a: np.ndarray  # (pairs,) int64, gene positions
+    pair_b: np.ndarray  # (pairs,) int64, gene positions
+    lines: list[str]  # fit lines, axis of ``line``
+    pair: np.ndarray  # (examples,) int64
+    line: np.ndarray  # (examples,) int64
+    target: np.ndarray  # (examples,) float32
+    holdout: np.ndarray  # (examples,) bool
+
+
+def natloss_examples(
+    context: FitContext,
+    loss: pd.DataFrame,
+    holdout: Sequence[str],
+    pairs: tuple[np.ndarray, np.ndarray] | None = None,
+) -> NatlossExamples:
+    """Build side-centred residual examples ``r_B(c) - mean_{S} r_B`` on fit lines
+    for every directed pair ``(A, B)`` (grouped by ``A``, vectorised over ``B``)."""
+    fit = list(context.fit)
+    genes = list(context.definitions.genes)
+    if pairs is None:
+        keys, _ = pair_keys(context.data.rows)
+        pair_a, pair_b = natloss_pairs(context, keys, loss)
+    else:
+        pair_a = np.asarray(pairs[0], dtype=np.int64)
+        pair_b = np.asarray(pairs[1], dtype=np.int64)
+
+    if len(pair_a) == 0:
+        return NatlossExamples(
+            pair_a=pair_a,
+            pair_b=pair_b,
+            lines=fit,
+            pair=np.empty(0, dtype=np.int64),
+            line=np.empty(0, dtype=np.int64),
+            target=np.empty(0, dtype=np.float32),
+            holdout=np.empty(0, dtype=bool),
+        )
+
+    res_dir = Path(context.config["out"]) / "residuals"
+    measured, _ = _read_residual_table(res_dir, "measured", fit, genes)
+    linear, _ = _read_residual_table(res_dir, "linear", fit, genes)
+    residual = measured - linear
+
+    holdout_set = set(holdout)
+    is_holdout = np.array([m in holdout_set for m in fit], dtype=bool)
+    sides = ((False, ~is_holdout), (True, is_holdout))
+    loss_fit = loss.loc[fit]
+    loss_cols = set(loss_fit.columns)
+
+    order = np.argsort(pair_a, kind="mergesort")
+    sorted_a = pair_a[order]
+    boundaries = np.flatnonzero(np.diff(sorted_a)) + 1
+    starts = np.concatenate([[0], boundaries])
+    stops = np.concatenate([boundaries, [len(sorted_a)]])
+
+    pair_chunks: list[np.ndarray] = []
+    line_chunks: list[np.ndarray] = []
+    target_chunks: list[np.ndarray] = []
+    holdout_chunks: list[np.ndarray] = []
+
+    for start, stop in zip(starts.tolist(), stops.tolist(), strict=True):
+        a_pos = int(sorted_a[start])
+        a_name = genes[a_pos]
+        if a_name not in loss_cols:
+            continue
+        loss_a = loss_fit[a_name].to_numpy(dtype=bool)
+        p_ids = order[start:stop]
+        b_pos = pair_b[p_ids]
+        for side_flag, side_mask in sides:
+            line_ids = np.flatnonzero(loss_a & side_mask)
+            if line_ids.size < 2:
+                continue
+            r_block = residual[np.ix_(line_ids, b_pos)]
+            finite = np.isfinite(r_block)
+            counts = finite.sum(axis=0)
+            keep_b = counts >= 2
+            if not keep_b.any():
+                continue
+            r_sub = r_block[:, keep_b]
+            fin_sub = finite[:, keep_b]
+            cnt_sub = counts[keep_b]
+            p_sub = p_ids[keep_b]
+            means = np.where(fin_sub, r_sub, 0.0).sum(axis=0) / cnt_sub
+            centred = r_sub - means[None, :]
+            li, bi = np.nonzero(fin_sub)
+            pair_chunks.append(p_sub[bi])
+            line_chunks.append(line_ids[li])
+            target_chunks.append(centred[li, bi].astype(np.float32))
+            holdout_chunks.append(np.full(li.size, side_flag, dtype=bool))
+
+    if not pair_chunks:
+        return NatlossExamples(
+            pair_a=pair_a,
+            pair_b=pair_b,
+            lines=fit,
+            pair=np.empty(0, dtype=np.int64),
+            line=np.empty(0, dtype=np.int64),
+            target=np.empty(0, dtype=np.float32),
+            holdout=np.empty(0, dtype=bool),
+        )
+    return NatlossExamples(
+        pair_a=pair_a,
+        pair_b=pair_b,
+        lines=fit,
+        pair=np.concatenate(pair_chunks).astype(np.int64, copy=False),
+        line=np.concatenate(line_chunks).astype(np.int64, copy=False),
+        target=np.concatenate(target_chunks).astype(np.float32, copy=False),
+        holdout=np.concatenate(holdout_chunks).astype(bool, copy=False),
+    )
+
+
+class NatlossModel(nn.Module):
+    """Shared low-rank directional model mapping frozen gene knowledge of ``(A, B)``
+    to a ``rank``-vector ``beta(A, B)``."""
+
+    def __init__(
+        self,
+        sources: Mapping[str, tuple[Tensor, Tensor]],
+        width: int,
+        rank: int,
+    ) -> None:
+        super().__init__()
+        if not sources:
+            raise ValueError("sources must not be empty")
+        self.source_names = tuple(sources)
+        for name, (vectors, present) in sources.items():
+            self.register_buffer(f"vectors_{name}", vectors.float(), persistent=False)
+            self.register_buffer(f"present_{name}", present.bool(), persistent=False)
+        self.encoder = GeneEncoder(
+            {name: int(vectors.shape[1]) for name, (vectors, _) in sources.items()},
+            width,
+        )
+        self.project = nn.Linear(3 * width, rank, bias=False)
+
+    def genes(self) -> Tensor:
+        """Frozen-source encoding for every gene ``(genes, width)``."""
+        vectors = {name: getattr(self, f"vectors_{name}") for name in self.source_names}
+        present = {name: getattr(self, f"present_{name}") for name in self.source_names}
+        return self.encoder(vectors, present)
+
+    def beta(self, a: Tensor, b: Tensor, u: Tensor | None = None) -> Tensor:
+        """Directional loading ``(n, rank)`` for gene position tensors ``a``, ``b``."""
+        if u is None:
+            u = self.genes()
+        u_a = u[a]
+        u_b = u[b]
+        return self.project(torch.cat([u_a, u_b, u_a * u_b], dim=-1))
+
+
+def fit_natloss(
+    examples: NatlossExamples,
+    states: pd.DataFrame,
+    sources: Mapping[str, tuple[Tensor, Tensor]],
+    settings: Mapping[str, Any],
+    *,
+    shuffled: bool,
+    seed: int,
+    device: torch.device,
+) -> tuple[NatlossModel, dict[str, Any]]:
+    """Train ``NatlossModel`` on the non-holdout examples with early stopping on
+    the holdout MSE, restoring the best holdout state."""
+    width = int(settings["width"])
+    rank = int(settings["rank"])
+    batch_size = int(settings["batch"])
+    learning_rate = float(settings["learning_rate"])
+    weight_decay = float(settings["weight_decay"])
+    max_epochs = int(settings["max_epochs"])
+    patience = int(settings["patience"])
+
+    train_mask = ~examples.holdout
+    val_mask = examples.holdout
+    n_train = int(train_mask.sum())
+    n_val = int(val_mask.sum())
+    if n_train == 0 or n_val == 0:
+        raise ValueError(
+            f"natloss needs both training and holdout examples "
+            f"(got {n_train} train, {n_val} holdout)"
+        )
+
+    train_pair = examples.pair[train_mask].copy()
+    if shuffled:
+        train_pair = np.random.default_rng(0).permutation(train_pair)
+    val_pair = examples.pair[val_mask]
+
+    h = torch.as_tensor(
+        states.loc[list(examples.lines)].to_numpy(dtype=np.float32),
+        dtype=torch.float32,
+        device=device,
+    )
+    train_a = torch.as_tensor(
+        examples.pair_a[train_pair], dtype=torch.long, device=device
+    )
+    train_b = torch.as_tensor(
+        examples.pair_b[train_pair], dtype=torch.long, device=device
+    )
+    train_line = torch.as_tensor(
+        examples.line[train_mask], dtype=torch.long, device=device
+    )
+    train_target = torch.as_tensor(
+        examples.target[train_mask], dtype=torch.float32, device=device
+    )
+
+    val_a = torch.as_tensor(examples.pair_a[val_pair], dtype=torch.long, device=device)
+    val_b = torch.as_tensor(examples.pair_b[val_pair], dtype=torch.long, device=device)
+    val_line = torch.as_tensor(examples.line[val_mask], dtype=torch.long, device=device)
+    val_target = torch.as_tensor(
+        examples.target[val_mask], dtype=torch.float32, device=device
+    )
+
+    torch.manual_seed(int(seed))
+    model = NatlossModel(sources, width, rank).to(device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=learning_rate, weight_decay=weight_decay
+    )
+    generator = torch.Generator()
+    generator.manual_seed(int(seed))
+
+    def _holdout_mse() -> float:
+        model.eval()
+        se_total = 0.0
+        with torch.no_grad():
+            u = model.genes()
+            for start in range(0, n_val, batch_size):
+                stop = start + batch_size
+                pred = (
+                    model.beta(val_a[start:stop], val_b[start:stop], u=u)
+                    * h[val_line[start:stop]]
+                ).sum(dim=-1)
+                diff = pred - val_target[start:stop]
+                se_total += float(torch.sum(diff * diff).item())
+        return se_total / n_val
+
+    def _holdout_predictions() -> np.ndarray:
+        model.eval()
+        chunks: list[np.ndarray] = []
+        with torch.no_grad():
+            u = model.genes()
+            for start in range(0, n_val, batch_size):
+                stop = start + batch_size
+                pred = (
+                    model.beta(val_a[start:stop], val_b[start:stop], u=u)
+                    * h[val_line[start:stop]]
+                ).sum(dim=-1)
+                chunks.append(pred.detach().cpu().numpy().astype(np.float64))
+        return np.concatenate(chunks)
+
+    best_mse = math.inf
+    best_epoch = 0
+    best_state: dict[str, Tensor] | None = None
+    stale = 0
+    train_losses: list[float] = []
+    holdout_mses: list[float] = []
+    label = "shuffled" if shuffled else "true"
+
+    for epoch in range(1, max_epochs + 1):
+        model.train()
+        perm = torch.randperm(n_train, generator=generator).to(device)
+        se_sum = 0.0
+        for start in range(0, n_train, batch_size):
+            idx = perm[start : start + batch_size]
+            optimizer.zero_grad(set_to_none=True)
+            u = model.genes()
+            pred = (
+                model.beta(train_a[idx], train_b[idx], u=u) * h[train_line[idx]]
+            ).sum(dim=-1)
+            diff = pred - train_target[idx]
+            loss = torch.mean(diff * diff)
+            loss.backward()
+            optimizer.step()
+            se_sum += float(loss.item()) * int(idx.numel())
+        train_mse = se_sum / n_train
+        val_mse = _holdout_mse()
+        if not math.isfinite(train_mse) or not math.isfinite(val_mse):
+            raise FloatingPointError(
+                f"natloss ({label}) epoch {epoch}: non-finite loss "
+                f"(train={train_mse}, holdout={val_mse})"
+            )
+        train_losses.append(train_mse)
+        holdout_mses.append(val_mse)
+        log.info(
+            "natloss (%s) epoch %d: train_mse=%.6f holdout_mse=%.6f",
+            label,
+            epoch,
+            train_mse,
+            val_mse,
+        )
+        if val_mse < best_mse:
+            best_mse = val_mse
+            best_epoch = epoch
+            stale = 0
+            best_state = {
+                k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+            }
+        else:
+            stale += 1
+            if stale >= patience:
+                break
+
+    assert best_state is not None
+    model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
+    model.eval()
+
+    best_preds = _holdout_predictions()
+    val_true = examples.target[val_mask].astype(np.float64)
+    best_val_mse = float(np.mean(np.square(best_preds - val_true)))
+    zero_mse = float(np.mean(np.square(val_true)))
+    zero_ratio = float(best_val_mse / zero_mse) if zero_mse > 0.0 else float("nan")
+    if len(val_true) >= 2 and np.ptp(best_preds) > 0.0 and np.ptp(val_true) > 0.0:
+        pearson = float(pearsonr(best_preds, val_true).statistic)
+        spearman = float(spearmanr(best_preds, val_true).statistic)
+    else:
+        pearson = float("nan")
+        spearman = float("nan")
+
+    report = {
+        "epochs": len(train_losses),
+        "best_epoch": int(best_epoch),
+        "train_loss": train_losses,
+        "holdout_mse": holdout_mses,
+        "train_examples": n_train,
+        "holdout_examples": n_val,
+        "zero_ratio": zero_ratio,
+        "pearson": pearson,
+        "spearman": spearman,
+    }
+    return model, report
+
+
+def natloss(context: FitContext, device: torch.device) -> dict[str, Any]:
+    """Step ``natloss``: fit the low-rank natural-loss model and its shuffled-pair
+    control on ``context.fit`` and write ``natloss_lowrank_stack`` (width 1)."""
+    out = Path(context.config["out"])
+    keys, _ = pair_keys(context.data.rows)
+    genes = list(context.definitions.genes)
+    gene_set = set(genes)
+    paralogs = _paralog_sets(context.base.reference)
+    complexes = _complex_co_members(context.base.reference)
+    loss_genes = sorted(
+        (
+            set(keys["gene_a"].fillna("").astype(str))
+            | set(keys["gene_b"].fillna("").astype(str))
+            | set(paralogs)
+            | {p for ps in paralogs.values() for p in ps}
+            | set(complexes)
+        )
+        & gene_set
+    )
+    log.info(
+        "natloss: %d pair keys, natural loss of %d genes", len(keys), len(loss_genes)
+    )
+    loss = natural_loss(context, loss_genes)
+    holdout = natloss_holdout(context)
+    pairs = natloss_pairs(context, keys, loss)
+    examples = natloss_examples(context, loss, holdout, pairs=pairs)
+    states = line_states(context)
+    n_pairs = int(len(examples.pair_a))
+    n_a_genes = int(len(np.unique(examples.pair_a))) if n_pairs else 0
+    log.info(
+        "natloss: %d training pairs (%d A genes), %d train / %d holdout examples "
+        "(%d holdout lines)",
+        n_pairs,
+        n_a_genes,
+        int((~examples.holdout).sum()),
+        int(examples.holdout.sum()),
+        len(holdout),
+    )
+
+    settings = context.config["natloss"]
+    seed = int(context.config["seed"])
+    model, fit_report = fit_natloss(
+        examples,
+        states,
+        context.data.sources,
+        settings,
+        shuffled=False,
+        seed=seed,
+        device=device,
+    )
+    _, shuffled_report = fit_natloss(
+        examples,
+        states,
+        context.data.sources,
+        settings,
+        shuffled=True,
+        seed=seed,
+        device=device,
+    )
+
+    rank = int(settings["rank"])
+    chunk_size = max(int(settings["batch"]), 65536)
+    gene_to_pos = {g: i for i, g in enumerate(genes)}
+    ga_list = keys["gene_a"].fillna("").astype(str).tolist()
+    gb_list = keys["gene_b"].fillna("").astype(str).tolist()
+    comb_arr = keys["combinatorial"].to_numpy(dtype=bool)
+    a_idx = np.array([gene_to_pos.get(g, -1) for g in ga_list], dtype=np.int64)
+    b_idx = np.array([gene_to_pos.get(g, -1) for g in gb_list], dtype=np.int64)
+    valid_pos = np.flatnonzero((a_idx >= 0) & (b_idx >= 0))
+
+    betas = np.zeros((len(keys), rank), dtype=np.float64)
+    model.eval()
+    with torch.no_grad():
+        u = model.genes()
+        for start in range(0, len(valid_pos), chunk_size):
+            k_slice = valid_pos[start : start + chunk_size]
+            a_t = torch.as_tensor(a_idx[k_slice], dtype=torch.long, device=device)
+            b_t = torch.as_tensor(b_idx[k_slice], dtype=torch.long, device=device)
+            b_ab = model.beta(a_t, b_t, u=u)
+            is_comb = comb_arr[k_slice]
+            if is_comb.any():
+                comb_t = torch.as_tensor(
+                    np.flatnonzero(is_comb), dtype=torch.long, device=device
+                )
+                b_ba = model.beta(b_t[comb_t], a_t[comb_t], u=u)
+                b_ab[comb_t] = 0.5 * (b_ab[comb_t] + b_ba)
+            betas[k_slice] = b_ab.detach().cpu().numpy().astype(np.float64)
+
+    state_map = {m: states.loc[m].to_numpy(dtype=np.float64) for m in states.index}
+    values, report = centred_channel(
+        lambda m: (betas @ state_map[m])[:, None],
+        context.fit,
+        context.sl,
+    )
+    check = {
+        "zero_ratio": fit_report["zero_ratio"],
+        "pearson": fit_report["pearson"],
+        "spearman": fit_report["spearman"],
+        "shuffled_zero_ratio": shuffled_report["zero_ratio"],
+        "shuffled_pearson": shuffled_report["pearson"],
+        "shuffled_spearman": shuffled_report["spearman"],
+        "pairs": n_pairs,
+        "a_genes": n_a_genes,
+        "train_examples": int(fit_report["train_examples"]),
+        "holdout_examples": int(fit_report["holdout_examples"]),
+        "holdout_lines": int(len(holdout)),
+        "best_epoch": int(fit_report["best_epoch"]),
+        "shuffled_best_epoch": int(shuffled_report["best_epoch"]),
+        "epochs": int(fit_report["epochs"]),
+        "shuffled_epochs": int(shuffled_report["epochs"]),
+    }
+    meta = {
+        "columns": ["lowrank"],
+        "centring": "fit",
+        **check,
+        **report,
+    }
+    write_channel(out, "natloss_lowrank_stack", values, keys, context.sl, [], meta)
+    payload = {
+        **check,
+        "sd": report["sd"],
+        "constant_pairs": report["constant_pairs"],
+        "curves": {
+            name: {key: fit[key] for key in ("train_loss", "holdout_mse")}
+            for name, fit in (("true", fit_report), ("shuffled", shuffled_report))
+        },
+    }
+    log.info(
+        "natloss: zero_ratio=%.4f (shuffled %.4f), pearson=%.4f (shuffled %.4f), "
+        "spearman=%.4f (shuffled %.4f), constant_pairs=%d",
+        check["zero_ratio"],
+        check["shuffled_zero_ratio"],
+        check["pearson"],
+        check["shuffled_pearson"],
+        check["spearman"],
+        check["shuffled_spearman"],
+        report["constant_pairs"],
+    )
+    return payload
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -2130,13 +2672,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     context = fit_context(config)
     manifest = open_root_manifest(context)
     steps: dict[str, Callable[[], dict[str, Any]]] = {
-        step: (lambda step=step: _unimplemented(step)) for step in STEPS
+        "residuals": lambda: residuals(context),
+        "reporters": lambda: reporters(context),
+        "coverage": lambda: coverage(context),
+        "hallmark": lambda: hallmark(context),
+        "dna_partner_loss": lambda: dna_partner_loss(context),
+        "natloss": lambda: natloss(context, torch.device(args.device)),
     }
-    steps["residuals"] = lambda: residuals(context)
-    steps["reporters"] = lambda: reporters(context)
-    steps["coverage"] = lambda: coverage(context)
-    steps["hallmark"] = lambda: hallmark(context)
-    steps["dna_partner_loss"] = lambda: dna_partner_loss(context)
     payload = steps[args.steps]()
     record_step(manifest, args.steps, payload)
     log.info("%s: done", args.steps)

@@ -375,13 +375,6 @@ def test_fit_context_and_manifest_wire_base_data_and_refuse_drift(
     with pytest.raises(ValueError, match="other settings"):
         second_order.open_root_manifest(context)
 
-    # main dispatches to an unimplemented step (natloss is implemented separately)
-    monkeypatch.setattr(second_order, "load_config", lambda p: cfg)
-    with pytest.raises(NotImplementedError, match="natloss"):
-        context.fit = ["F1", "F2", "F3"]
-        monkeypatch.setattr(second_order, "fit_context", lambda c: context)
-        second_order.main(["dummy.yaml", "--steps", "natloss"])
-
 
 # ---------------------------------------------------------------------------
 # Task 6: residual sources and natural-loss indicator
@@ -2542,3 +2535,767 @@ def test_the_dna_channel_is_the_same_for_a_b_and_b_a_on_a_combinatorial_row(tmp_
     assert row_pos[0] == row_pos[1] == row_pos[2] == row_pos[3] == 0
     np.testing.assert_array_equal(loaded[:, row_pos[2], :], loaded[:, row_pos[3], :])
     assert np.any(loaded[:, row_pos[2], :] != 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Wave 2: natural-loss low-rank channel (natloss)
+# ---------------------------------------------------------------------------
+
+
+def _natloss_world(
+    tmp_path: Path,
+    *,
+    genes: list[str],
+    selective: list[str],
+    fit: list[str],
+    sl_train: list[str],
+    sl_held: list[str],
+    rows: pd.DataFrame,
+    paralogs: pd.DataFrame,
+    complexes: pd.DataFrame,
+    measured: pd.DataFrame,
+    linear: pd.DataFrame,
+    patients: dict[str, str] | None = None,
+    embed_dim: int = 8,
+    source_dims: tuple[int, int] = (4, 4),
+    seed: int = 17,
+    natloss_overrides: dict[str, object] | None = None,
+) -> tuple[second_order.FitContext, dict[str, np.ndarray]]:
+    """Build a lightweight synthetic FitContext for ``natloss`` tests, extending
+    ``_make_reporter_context`` with frozen gene sources, multi-cell embeddings,
+    and on-disk ``residuals/{measured,linear}.parquet``."""
+    import torch
+
+    sl = [*sl_train, *sl_held]
+    all_lines = [*fit, *sl]
+    rng = np.random.default_rng(seed)
+
+    ge = pd.DataFrame(
+        rng.normal(-0.5, 0.4, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=selective,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+    if patients is not None:
+        ctx.base.models["patient_id"] = [patients[m] for m in all_lines]
+
+    # Two frozen gene sources; the last gene lacks the second source.
+    d1, d2 = source_dims
+    v1 = rng.normal(0.0, 1.0, size=(len(genes), d1)).astype(np.float32)
+    p1 = np.ones(len(genes), dtype=bool)
+    v2 = rng.normal(0.0, 1.0, size=(len(genes), d2)).astype(np.float32)
+    p2 = np.ones(len(genes), dtype=bool)
+    p2[-1] = False
+    v2[-1] = 100.0  # masked out; must not affect model output
+    ctx.data.sources = {
+        "source_a": (torch.tensor(v1), torch.tensor(p1)),
+        "source_b": (torch.tensor(v2), torch.tensor(p2)),
+    }
+
+    # Multi-cell embeddings (2-3 cells per line around a known per-line mean).
+    line_means = {m: rng.normal(0.0, 1.0, size=embed_dim) for m in all_lines}
+    cell_blocks = []
+    counts = []
+    for i, m in enumerate(all_lines):
+        n_cells = 2 + (i % 2)
+        noise = rng.normal(0.0, 0.25, size=(n_cells, embed_dim))
+        noise -= noise.mean(axis=0, keepdims=True)
+        cell_blocks.append(line_means[m][None, :] + noise)
+        counts.append(n_cells)
+    ctx.data.cells = torch.tensor(np.vstack(cell_blocks), dtype=torch.float32)
+    ctx.data.offsets = torch.tensor(
+        np.concatenate([[0], np.cumsum(counts)]), dtype=torch.long
+    )
+    ctx.data.prior = None
+
+    if natloss_overrides:
+        ctx.config["natloss"].update(natloss_overrides)
+
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    res_dir.mkdir(parents=True, exist_ok=True)
+    measured.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+    linear.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "linear.parquet"
+    )
+    return ctx, line_means
+
+
+def test_the_targets_are_the_out_of_fold_residuals_centred_in_the_loss_lines(tmp_path):
+    genes = ["A", "B", "C", "D", "E"]
+    fit = [f"F{i}" for i in range(16)]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    rng = np.random.default_rng(101)
+    measured = pd.DataFrame(
+        rng.normal(0.0, 1.5, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    linear = pd.DataFrame(
+        rng.normal(2.0, 0.7, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "val"],
+            "model_id": ["SL0", "SL1"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL1"],
+            "gene_a": ["A", "A"],
+            "gene_b": ["B", "B"],
+            "label": [1, 0],
+        }
+    )
+    paralogs = pd.DataFrame({"gene": ["A"], "paralog": ["C"], "identity": [75.0]})
+    complexes = pd.DataFrame({"complex_id": [], "gene": []})
+
+    ctx, _ = _natloss_world(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        measured=measured,
+        linear=linear,
+        natloss_overrides={"rank": 4, "min_loss_lines": 4, "holdout_folds": 4},
+    )
+
+    # Check line_states: mean 0 and SD 1 (ddof=0) on fit lines, fit lines only.
+    states = second_order.line_states(ctx)
+    assert list(states.index) == all_lines
+    assert states.shape == (len(all_lines), 4)
+    fit_vals = states.loc[fit].to_numpy(dtype=np.float64)
+    np.testing.assert_allclose(fit_vals.mean(axis=0), 0.0, atol=1e-6)
+    np.testing.assert_allclose(fit_vals.std(axis=0, ddof=0), 1.0, atol=1e-6)
+    sl_start = int(ctx.data.offsets[len(fit)])
+    orig_sl_cells = ctx.data.cells[sl_start:].clone()
+    ctx.data.cells[sl_start:] = orig_sl_cells + 50.0
+    try:
+        states_shifted = second_order.line_states(ctx)
+        np.testing.assert_allclose(
+            states_shifted.loc[fit].to_numpy(), fit_vals, atol=1e-6
+        )
+    finally:
+        ctx.data.cells[sl_start:] = orig_sl_cells
+
+    holdout = second_order.natloss_holdout(ctx)
+    holdout_set = set(holdout)
+    train_lines = [m for m in fit if m not in holdout_set]
+    assert len(holdout) == 4 and len(train_lines) == 12
+
+    # Plant loss of A in 6 training lines and 3 holdout lines.
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    a_train_loss = train_lines[:6]
+    a_hold_loss = holdout[:3]
+    loss.loc[a_train_loss, "A"] = True
+    loss.loc[a_hold_loss, "A"] = True
+
+    # Put a NaN in measured for B on one training loss line, and NaNs for C on 2 of 3
+    # holdout loss lines (leaving < 2 finite holdout lines for (A, C)).
+    measured.loc[a_train_loss[0], "B"] = np.nan
+    measured.loc[a_hold_loss[0], "C"] = np.nan
+    measured.loc[a_hold_loss[1], "C"] = np.nan
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    measured.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+
+    examples = second_order.natloss_examples(ctx, loss, holdout)
+    assert list(examples.lines) == fit
+    assert examples.pair_a.dtype == np.int64
+    assert examples.pair_b.dtype == np.int64
+    assert examples.pair.dtype == np.int64
+    assert examples.line.dtype == np.int64
+    assert examples.target.dtype == np.float32
+    assert examples.holdout.dtype == np.dtype(bool)
+
+    pair_list = [
+        (genes[int(a)], genes[int(b)])
+        for a, b in zip(examples.pair_a, examples.pair_b, strict=True)
+    ]
+    assert pair_list == [("A", "B"), ("A", "C")]
+
+    # Use float32-rounded parquet values for exact target comparison.
+    meas_f64 = measured.loc[fit, genes].astype(np.float32).astype(np.float64)
+    lin_f64 = linear.loc[fit, genes].astype(np.float32).astype(np.float64)
+    resid = meas_f64 - lin_f64
+
+    # (A, B) training side: 5 finite lines (a_train_loss[1:]), centred within those 5.
+    ab_idx = pair_list.index(("A", "B"))
+    ab_tr = (examples.pair == ab_idx) & (~examples.holdout)
+    got_tr_lines = [examples.lines[int(i)] for i in examples.line[ab_tr]]
+    assert set(got_tr_lines) == set(a_train_loss[1:])
+    raw_tr = resid.loc[got_tr_lines, "B"].to_numpy()
+    expected_tr = (raw_tr - raw_tr.mean()).astype(np.float32)
+    np.testing.assert_allclose(examples.target[ab_tr], expected_tr, atol=1e-6)
+    assert abs(float(examples.target[ab_tr].mean())) < 1e-6
+
+    # (A, B) holdout side: 3 finite lines (a_hold_loss), centred within holdout alone.
+    ab_ho = (examples.pair == ab_idx) & examples.holdout
+    got_ho_lines = [examples.lines[int(i)] for i in examples.line[ab_ho]]
+    assert set(got_ho_lines) == set(a_hold_loss)
+    raw_ho = resid.loc[got_ho_lines, "B"].to_numpy()
+    expected_ho = (raw_ho - raw_ho.mean()).astype(np.float32)
+    np.testing.assert_allclose(examples.target[ab_ho], expected_ho, atol=1e-6)
+    assert abs(float(examples.target[ab_ho].mean())) < 1e-6
+
+    # (A, C): present on training side (6 lines), absent on holdout side (< 2 finite).
+    ac_idx = pair_list.index(("A", "C"))
+    assert int(((examples.pair == ac_idx) & (~examples.holdout)).sum()) == 6
+    assert int(((examples.pair == ac_idx) & examples.holdout).sum()) == 0
+
+
+def test_the_training_pairs_are_partner_or_benchmark_pairs_with_a_frequent_loss(
+    tmp_path,
+):
+    genes = [
+        "A_FREQ",
+        "A_RARE",
+        "B_PAR",
+        "B_CPLX",
+        "B_BENCH",
+        "B_NONSEL",
+        "OTHER",
+    ]
+    selective = ["A_FREQ", "A_RARE", "B_PAR", "B_CPLX", "B_BENCH", "OTHER"]
+    fit = [f"F{i}" for i in range(12)]
+    all_lines = [*fit, "SL0", "SL1"]
+    zeros = pd.DataFrame(0.0, index=all_lines, columns=genes)
+
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A_FREQ", "A_RARE", "A_FREQ", "A_FREQ", "A_FREQ"],
+            "paralog": ["B_PAR", "B_PAR", "B_NONSEL", "OUTSIDE", "A_FREQ"],
+            "identity": [80.0, 80.0, 80.0, 80.0, 100.0],
+        }
+    )
+    complexes = pd.DataFrame(
+        {
+            "complex_id": [1, 1, 1, 1],
+            "gene": ["A_FREQ", "B_CPLX", "B_NONSEL", "OUTSIDE"],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "val", "val"],
+            "model_id": ["SL0", "SL0", "SL1", "SL1"],
+            "design": ["combinatorial", "anchor", "anchor", "combinatorial"],
+            "condition": ["genetic"] * 4,
+            "study_id": ["S0"] * 4,
+            "list_id": ["S0:SL0", "S0:SL0", "S0:SL1", "S0:SL1"],
+            "gene_a": ["A_FREQ", "drug:olaparib", "A_FREQ", "A_FREQ"],
+            "gene_b": ["B_BENCH", "B_BENCH", "B_NONSEL", "B_CPLX"],
+            "label": [1, 0, 1, 0],
+        }
+    )
+    ctx, _ = _natloss_world(
+        tmp_path,
+        genes=genes,
+        selective=selective,
+        fit=fit,
+        sl_train=["SL0"],
+        sl_held=["SL1"],
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        measured=zeros,
+        linear=zeros,
+        natloss_overrides={"min_loss_lines": 5},
+    )
+    keys, _ = second_order.pair_keys(rows)
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[fit[:5], "A_FREQ"] = True  # 5 >= 5 (included)
+    loss.loc[fit[:4], "A_RARE"] = True  # 4 < 5 (excluded)
+    loss.loc[fit[:6], "B_BENCH"] = True  # 6 >= 5 (reverse benchmark pair included)
+    loss.loc[fit[:6], "B_PAR"] = True  # 6 >= 5, but paralog is directed A_FREQ -> B_PAR
+
+    pair_a, pair_b = second_order.natloss_pairs(ctx, keys, loss)
+    assert pair_a.dtype == np.int64 and pair_b.dtype == np.int64
+    pos_pairs = list(zip(pair_a.tolist(), pair_b.tolist(), strict=True))
+    assert pos_pairs == sorted(set(pos_pairs))
+
+    named = {(genes[a], genes[b]) for a, b in pos_pairs}
+    # Expected directed pairs:
+    # - (A_FREQ, B_PAR): paralog
+    # - (A_FREQ, B_CPLX): complex + benchmark (deduplicated)
+    # - (A_FREQ, B_BENCH) and (B_BENCH, A_FREQ): benchmark in both orders
+    # Excluded:
+    # - A_RARE (< 5 loss lines), B_NONSEL (not selective), OUTSIDE / drug:olaparib,
+    #   (A_FREQ, A_FREQ), and (B_PAR, A_FREQ) (directed paralog only).
+    assert named == {
+        ("A_FREQ", "B_PAR"),
+        ("A_FREQ", "B_CPLX"),
+        ("A_FREQ", "B_BENCH"),
+        ("B_BENCH", "A_FREQ"),
+    }
+
+
+def test_the_holdout_is_patient_grouped_and_outside_the_fit(tmp_path):
+    import torch
+
+    genes = ["A0", "A1", "B0", "B1", "B2", "B3"]
+    fit = [f"F{i}" for i in range(20)]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+    all_lines = [*fit, *sl_train, *sl_held]
+    # 10 patients, 2 fit lines per patient
+    patients = {m: f"PAT_{i // 2}" for i, m in enumerate(fit)}
+    patients["SL0"] = "PAT_SL0"
+    patients["SL1"] = "PAT_SL1"
+
+    rng = np.random.default_rng(202)
+    measured = pd.DataFrame(
+        rng.normal(0.0, 1.0, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    linear = pd.DataFrame(
+        rng.normal(0.0, 0.5, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "val"],
+            "model_id": ["SL0", "SL1"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL1"],
+            "gene_a": ["A0", "A1"],
+            "gene_b": ["B0", "B1"],
+            "label": [1, 0],
+        }
+    )
+    complexes = pd.DataFrame({"complex_id": [1] * len(genes), "gene": genes})
+    ctx, _ = _natloss_world(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=complexes,
+        measured=measured,
+        linear=linear,
+        patients=patients,
+        natloss_overrides={
+            "width": 16,
+            "rank": 4,
+            "min_loss_lines": 6,
+            "holdout_folds": 5,
+            "batch": 32,
+            "max_epochs": 5,
+            "patience": 10,
+        },
+    )
+
+    holdout = second_order.natloss_holdout(ctx)
+    holdout_set = set(holdout)
+    train_lines = [m for m in fit if m not in holdout_set]
+    assert len(holdout) == 4
+    holdout_patients = {patients[m] for m in holdout}
+    train_patients = {patients[m] for m in train_lines}
+    assert holdout_patients.isdisjoint(train_patients)
+
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[fit, "A0"] = True
+    loss.loc[fit, "A1"] = True
+
+    states = second_order.line_states(ctx)
+    examples1 = second_order.natloss_examples(ctx, loss, holdout)
+    _, rep1 = second_order.fit_natloss(
+        examples1,
+        states,
+        ctx.data.sources,
+        ctx.config["natloss"],
+        shuffled=False,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+
+    # Perturb holdout residuals; training examples & train_loss must not change.
+    measured2 = measured.copy()
+    measured2.loc[holdout] = measured2.loc[holdout] * -10.0 + 50.0
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    measured2.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+    examples2 = second_order.natloss_examples(ctx, loss, holdout)
+    tr1, tr2 = ~examples1.holdout, ~examples2.holdout
+    np.testing.assert_array_equal(examples1.pair[tr1], examples2.pair[tr2])
+    np.testing.assert_array_equal(examples1.line[tr1], examples2.line[tr2])
+    np.testing.assert_array_equal(examples1.target[tr1], examples2.target[tr2])
+    assert not np.allclose(
+        examples1.target[examples1.holdout], examples2.target[examples2.holdout]
+    )
+
+    _, rep2 = second_order.fit_natloss(
+        examples2,
+        states,
+        ctx.data.sources,
+        ctx.config["natloss"],
+        shuffled=False,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+    np.testing.assert_allclose(rep1["train_loss"], rep2["train_loss"], atol=1e-6)
+
+    # Verify early stopping reads holdout error alone and restores the best state:
+    # flip the holdout sign so train_loss drops while holdout_mse rises.
+    h_fit = states.loc[fit].to_numpy(dtype=np.float64)
+    v_a = ctx.data.sources["source_a"][0].numpy()
+    beta_sig = v_a[:, :4]  # (genes, 4)
+    planted = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    for gi, g in enumerate(genes):
+        vals = h_fit @ beta_sig[gi]
+        for li, m in enumerate(fit):
+            planted.loc[m, g] = float(-vals[li] if m in holdout_set else vals[li])
+    planted.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+    pd.DataFrame(0.0, index=all_lines, columns=genes, dtype=np.float32).to_parquet(
+        res_dir / "linear.parquet"
+    )
+    examples_es = second_order.natloss_examples(ctx, loss, holdout)
+    es_settings = {
+        **ctx.config["natloss"],
+        "learning_rate": 5e-2,
+        "weight_decay": 0.0,
+        "max_epochs": 15,
+        "patience": 2,
+    }
+    model_es, rep_es = second_order.fit_natloss(
+        examples_es,
+        states,
+        ctx.data.sources,
+        es_settings,
+        shuffled=False,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+    assert rep_es["epochs"] < es_settings["max_epochs"]
+    assert rep_es["epochs"] == rep_es["best_epoch"] + es_settings["patience"]
+    assert rep_es["best_epoch"] == int(np.argmin(rep_es["holdout_mse"])) + 1
+    assert rep_es["train_loss"][-1] < rep_es["train_loss"][0]
+    # Returned model must hold the restored best epoch's weights.
+    ho = examples_es.holdout
+    with torch.no_grad():
+        h_t = torch.tensor(h_fit, dtype=torch.float32)
+        pred = (
+            model_es.beta(
+                torch.tensor(
+                    examples_es.pair_a[examples_es.pair[ho]], dtype=torch.long
+                ),
+                torch.tensor(
+                    examples_es.pair_b[examples_es.pair[ho]], dtype=torch.long
+                ),
+            )
+            * h_t[torch.tensor(examples_es.line[ho], dtype=torch.long)]
+        ).sum(-1)
+        mse = float(
+            torch.mean((pred - torch.tensor(examples_es.target[ho])) ** 2).item()
+        )
+    assert np.isclose(mse, min(rep_es["holdout_mse"]), rtol=1e-5, atol=1e-6)
+
+
+def _plant_directional_natloss_world(
+    tmp_path: Path, *, pure_noise: bool = False, seed: int = 303
+) -> tuple[second_order.FitContext, pd.DataFrame]:
+    """Synthetic world with 96 fit lines, 4 disjointly lost A genes and 8 B genes,
+    with a planted directional ``<beta_true(A, B), h_c>`` signal or pure noise."""
+    a_genes = [f"A{i}" for i in range(4)]
+    b_genes = [f"B{i}" for i in range(8)]
+    extra_genes = ["U0", "U1"]  # never lost; tests scoring of non-training keys
+    genes = [*a_genes, *b_genes, *extra_genes]
+    fit = [f"F{i}" for i in range(96)]
+    sl_train = ["SL0", "SL1"]
+    sl_held = ["SL2", "SL3"]
+    all_lines = [*fit, *sl_train, *sl_held]
+    zeros = pd.DataFrame(0.0, index=all_lines, columns=genes)
+
+    # Directed (A_i, B_j) pairs via paralogs so only planted pairs enter natloss_pairs.
+    paralogs = pd.DataFrame(
+        {
+            "gene": [a for a in a_genes for _ in b_genes],
+            "paralog": [b for _ in a_genes for b in b_genes],
+            "identity": [75.0] * (len(a_genes) * len(b_genes)),
+        }
+    )
+    complexes = pd.DataFrame({"complex_id": [], "gene": []})
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "train", "val", "test"],
+            "model_id": ["SL0", "SL0", "SL1", "SL2", "SL3"],
+            "design": [
+                "combinatorial",
+                "anchor",
+                "anchor",
+                "combinatorial",
+                "anchor",
+            ],
+            "condition": ["genetic"] * 5,
+            "study_id": ["S0"] * 5,
+            "list_id": ["S0:SL0", "S0:SL0", "S0:SL1", "S0:SL2", "S0:SL3"],
+            "gene_a": ["A0", "A0", "B0", "U0", "drug:olaparib"],
+            "gene_b": ["B0", "B0", "A0", "U1", "B0"],
+            "label": [1, 0, 1, 1, 0],
+        }
+    )
+    ctx, _ = _natloss_world(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        measured=zeros,
+        linear=zeros,
+        embed_dim=6,
+        source_dims=(4, 4),
+        seed=seed,
+        natloss_overrides={
+            "width": 32,
+            "rank": 4,
+            "min_loss_lines": 10,
+            "holdout_folds": 4,
+            "batch": 64,
+            "learning_rate": 5e-3,
+            "weight_decay": 1e-4,
+            "max_epochs": 40,
+            "patience": 5,
+        },
+    )
+
+    # Disjoint loss sets across the 4 A genes, balanced across train and holdout sides.
+    holdout = second_order.natloss_holdout(ctx)
+    holdout_set = set(holdout)
+    train_lines = [m for m in fit if m not in holdout_set]
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    owner: dict[str, str] = {}
+    for k, a_gene in enumerate(a_genes):
+        tr_chunk = train_lines[k::4]
+        ho_chunk = holdout[k::4]
+        for m in [*tr_chunk, *ho_chunk]:
+            loss.loc[m, a_gene] = True
+            owner[m] = a_gene
+
+    rng = np.random.default_rng(seed + 1)
+    states = second_order.line_states(ctx)
+    h_fit = states.loc[fit].to_numpy(dtype=np.float64)  # (48, 4)
+
+    # Gene features from the two frozen sources (respecting the presence mask).
+    v1, p1 = ctx.data.sources["source_a"]
+    v2, p2 = ctx.data.sources["source_b"]
+    feat = (v1.numpy() * p1.numpy()[:, None] + v2.numpy() * p2.numpy()[:, None]).astype(
+        np.float64
+    )
+    w_a = rng.normal(0.0, 0.8, size=(4, 4))
+    w_b = rng.normal(0.0, 0.8, size=(4, 4))
+    w_ab = rng.normal(0.0, 0.8, size=(4, 4))
+    gene_pos = {g: i for i, g in enumerate(genes)}
+
+    measured = pd.DataFrame(
+        rng.normal(0.0, 1.0 if pure_noise else 0.05, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    linear = pd.DataFrame(
+        rng.normal(0.0, 0.3, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    if not pure_noise:
+        for li, m in enumerate(fit):
+            a_g = owner[m]
+            va = feat[gene_pos[a_g]]
+            for b_g in b_genes:
+                vb = feat[gene_pos[b_g]]
+                # Strongly directional: w_a != w_b
+                beta_ab = w_a @ va + w_b @ vb + w_ab @ (va * vb)
+                signal = float(np.dot(beta_ab, h_fit[li]))
+                measured.loc[m, b_g] = (
+                    float(linear.loc[m, b_g]) + signal + float(rng.normal(0.0, 0.05))
+                )
+
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    measured.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+    linear.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "linear.parquet"
+    )
+    return ctx, loss
+
+
+def test_the_natural_loss_cache_records_its_check_against_zero_and_shuffled_pairs(
+    tmp_path, monkeypatch
+):
+    import torch
+
+    # Case 1: planted directional beta, run end to end via CLI main()
+    ctx, loss = _plant_directional_natloss_world(tmp_path / "signal", pure_noise=False)
+    split_path = _write_split(
+        tmp_path / "split_natloss.json",
+        {"train": [*ctx.fit, *ctx.training], "val": ["SL2"], "test": ["SL3"]},
+    )
+    monkeypatch.setattr(
+        second_order,
+        "natural_loss",
+        lambda c, gs: loss.reindex(columns=list(gs), fill_value=False),
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+
+    assert (
+        second_order.main(["dummy.yaml", "--steps", "natloss", "--device", "cpu"]) == 0
+    )
+
+    out_dir = Path(ctx.config["out"])
+    manifest = json.loads((out_dir / "manifest.json").read_text())
+    assert "natloss" in manifest["steps"]
+    payload = manifest["steps"]["natloss"]
+
+    required_keys = {
+        "zero_ratio",
+        "pearson",
+        "spearman",
+        "shuffled_zero_ratio",
+        "shuffled_pearson",
+        "shuffled_spearman",
+        "pairs",
+        "a_genes",
+        "train_examples",
+        "holdout_examples",
+        "holdout_lines",
+        "best_epoch",
+        "shuffled_best_epoch",
+        "epochs",
+        "shuffled_epochs",
+        "sd",
+        "constant_pairs",
+    }
+    assert required_keys <= set(payload)
+    assert payload["zero_ratio"] < 0.7
+    assert payload["pearson"] > 0.5
+    assert payload["pearson"] > payload["shuffled_pearson"] + 0.2
+    assert payload["spearman"] > payload["shuffled_spearman"] + 0.2
+    assert payload["a_genes"] == 4
+    assert payload["holdout_lines"] == 24
+    assert len(payload["sd"]) == 1 and payload["sd"][0] > 0.0
+
+    chan_dir = out_dir / "natloss_lowrank_stack"
+    report = json.loads((chan_dir / "report.json").read_text())
+    assert report["columns"] == ["lowrank"]
+    assert report["centring"] == "fit"
+    assert report["width"] == 1
+    assert report["lines_without_value"] == []
+    assert report["zero_ratio"] == payload["zero_ratio"]
+
+    loaded, _, missing = second_order.read_pair_channel(
+        chan_dir, ctx.sl, ctx.data.rows, ctx.fit, split_path
+    )
+    assert missing == []
+    assert loaded.shape == (
+        len(ctx.sl),
+        len(second_order.pair_keys(ctx.data.rows)[0]),
+        1,
+    )
+
+    # Case 2: pure noise -> zero_ratio >= ~0.95 (zero predictor is near-optimal)
+    ctx_noise, loss_noise = _plant_directional_natloss_world(
+        tmp_path / "noise", pure_noise=True, seed=404
+    )
+    monkeypatch.setattr(
+        second_order,
+        "natural_loss",
+        lambda c, gs: loss_noise.reindex(columns=list(gs), fill_value=False),
+    )
+    noise_payload = second_order.natloss(ctx_noise, torch.device("cpu"))
+    assert noise_payload["zero_ratio"] >= 0.95
+
+
+def test_the_channel_is_symmetric_on_combinatorial_rows_and_directional_on_anchor_rows(
+    tmp_path, monkeypatch
+):
+    import torch
+
+    ctx, loss = _plant_directional_natloss_world(tmp_path, pure_noise=False, seed=505)
+    # Verify NatlossModel.beta is directional in general and ignores masked sources.
+    torch.manual_seed(0)
+    probe = second_order.NatlossModel(ctx.data.sources, width=16, rank=4)
+    b_01 = probe.beta(torch.tensor([0]), torch.tensor([4]))
+    b_10 = probe.beta(torch.tensor([4]), torch.tensor([0]))
+    assert not torch.allclose(b_01, b_10)
+
+    monkeypatch.setattr(
+        second_order,
+        "natural_loss",
+        lambda c, gs: loss.reindex(columns=list(gs), fill_value=False),
+    )
+    second_order.natloss(ctx, torch.device("cpu"))
+
+    chan_dir = Path(ctx.config["out"]) / "natloss_lowrank_stack"
+    values = np.load(chan_dir / "values.npy").astype(np.float64)
+    keys = pd.read_parquet(chan_dir / "pairs.parquet")
+
+    def key_row(ga: str, gb: str, comb: bool) -> int:
+        matches = keys.index[
+            (keys["gene_a"] == ga)
+            & (keys["gene_b"] == gb)
+            & (keys["combinatorial"] == comb)
+        ].tolist()
+        assert len(matches) == 1
+        return int(matches[0])
+
+    comb_i = key_row("A0", "B0", True)
+    anc_ab_i = key_row("A0", "B0", False)
+    anc_ba_i = key_row("B0", "A0", False)
+    untrained_i = key_row("U0", "U1", True)
+    drug_i = key_row("drug:olaparib", "B0", False)
+
+    # Drug anchor is identically zero on every SL line.
+    assert np.all(values[:, drug_i, 0] == 0.0)
+    # Non-training pair (U0, U1) still receives a non-zero shared-model value.
+    assert np.any(values[:, untrained_i, 0] != 0.0)
+    # Anchor rows are directional: (A0, B0) != (B0, A0).
+    assert not np.allclose(values[:, anc_ab_i, 0], values[:, anc_ba_i, 0], atol=1e-2)
+    # Combinatorial row equals the exact average of both anchor directions on every line
+    # (centring and shared column SD preserve the linear average).
+    np.testing.assert_allclose(
+        values[:, comb_i, 0],
+        0.5 * (values[:, anc_ab_i, 0] + values[:, anc_ba_i, 0]),
+        rtol=1e-2,
+        atol=1e-2,
+    )
