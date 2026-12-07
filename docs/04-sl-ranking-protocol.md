@@ -1483,7 +1483,8 @@ metrics (linear head 0.532, centred 0.538, two parts 0.540).
 The default minus the earlier default, validation / 16 test lines: +0.004 [−0.010, +0.018] / +0.003 [−0.012, +0.017];
 minus the best Tx1-3B model: +0.001 [−0.007, +0.010] / +0.003 [−0.003, +0.010]. No interval excludes 0: the three
 models are equal by the record, and the choice is the user's. The default does not use its own line (§18.1: own score
-minus the mean score on four other lines' inputs: −0.003 to +0.004 over the arms of §18.1). Later studies take it as the base; the records of
+minus the mean score on four other lines' inputs: −0.003 to +0.004 over the arms of §18.1). Against one other line's
+input at a time, it is +0.011 / +0.010 (§19.1, reading 5). Later studies take it as the base; the records of
 §5 to §18.1 keep "the default" for `head_linear`.
 
 **The default with the Cellosaurus text** (2026-12-06, `configs/sl/encoder_stack_decoupled_text.yaml`, the text read by
@@ -1585,7 +1586,13 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
   5. *The default uses its own line a little.* Its own score minus the score on four other lines' inputs is
      +0.011 [+0.004, +0.018] / +0.010 [+0.003, +0.016] (the harness measure with the mean score on the four lines, seed by seed:
      +0.014, +0.007, +0.011 on validation). §18.1 gives +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] for the same
-     runs from an inspection script on the H20; the cause of the difference is open.
+     runs. The two values use different controls, and both are correct for their control (2026-12-07, both
+     reproduced on the H20 from the same score tables). `late_fusion` takes the metrics of each of the four other-line
+     scores, then their mean: one input against one input. The §18.1 script (H20
+     `outputs/inspect/code/encoder_head_parts.py`) takes the metrics of the mean of the four other-line scores. That
+     mean is an ensemble of four inputs, and it gets the gain of an ensemble (+0.007 here; a two-seed mean gets +0.010
+     to +0.015). Against one other line's input, the default uses its own line a little. Against the mean of four
+     other lines' inputs, it does not. Line use minus the default (the column above) uses one control for both runs.
 - **Not run:** the second wave of the plan (a low-rank model of the natural loss, one Hallmark scalar, DNA partner
   loss). Coverage for it (`coverage.json`): a gene of the pair is lost in 10 fit lines or more for
   76.0% of the pair keys; the two genes are in one Hallmark set for
