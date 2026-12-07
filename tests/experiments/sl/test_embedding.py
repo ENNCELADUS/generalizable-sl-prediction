@@ -2748,6 +2748,24 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
                 "weight_decay": 0.05,
             }
         },
+        "idgap_w1r_reporter_oracle": {
+            "reporter_v2_measured": {
+                "cache": f"{root}/reporter_v2_measured",
+                "weight_decay": 0.05,
+            }
+        },
+        "idgap_w1r_reporter_stack": {
+            "reporter_v2_stack": {
+                "cache": f"{root}/reporter_v2_stack",
+                "weight_decay": 0.05,
+            }
+        },
+        "idgap_w1r_reporter_linear": {
+            "reporter_v2_linear": {
+                "cache": f"{root}/reporter_v2_linear",
+                "weight_decay": 0.05,
+            }
+        },
     }
     base = embedding.load_config(Path("configs/sl/encoder_stack_decoupled.yaml"))
     for name, channels in arms.items():

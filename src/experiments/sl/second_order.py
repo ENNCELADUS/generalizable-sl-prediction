@@ -38,6 +38,10 @@ from src.experiments.sl import embedding
 from src.experiments.sl.second_order_r2 import (
     bh_fdr as bh_fdr,
     key_strata as key_strata,
+    load_reporter_sets as load_reporter_sets,
+    reporter_sets_v2 as reporter_sets_v2,
+    reporters_v2 as reporters_v2,
+    save_reporter_sets as save_reporter_sets,
     stratify_channel as stratify_channel,
 )
 from src.experiments.sl.conditional import (
@@ -63,6 +67,7 @@ log = logging.getLogger(__name__)
 STEPS: Final[tuple[str, ...]] = (
     "residuals",
     "reporters",
+    "reporters_v2",
     "coverage",
     "hallmark",
     "dna_partner_loss",
@@ -98,6 +103,7 @@ def load_config(path: Path) -> dict[str, Any]:
             "depmap",
             "folds",
             "reporters",
+            "reporters_v2",
             "natural_loss",
             "ridge",
             "natloss",
@@ -119,6 +125,43 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError("reporters.min_rho: a finite number")
     if not _is_whole_number(reporters["min_loss_lines"], minimum=1):
         raise ValueError("reporters.min_loss_lines: a whole number, 1 or above")
+    reporters_v2_cfg = config["reporters_v2"]
+    require_keys(
+        reporters_v2_cfg,
+        {
+            "top_k",
+            "fdr",
+            "joint_min_rho",
+            "joint_min_lines",
+            "silenced_min_rho",
+            "silenced_min_lines",
+            "null_check_sample",
+        },
+        "reporters_v2",
+    )
+    if not _is_whole_number(reporters_v2_cfg["top_k"], minimum=1):
+        raise ValueError("reporters_v2.top_k: a whole number, 1 or above")
+    if not (
+        _is_finite_number(reporters_v2_cfg["fdr"])
+        and 0.0 < float(reporters_v2_cfg["fdr"]) <= 1.0
+    ):
+        raise ValueError("reporters_v2.fdr: a number in (0, 1]")
+    if not (
+        _is_finite_number(reporters_v2_cfg["joint_min_rho"])
+        and 0.0 <= float(reporters_v2_cfg["joint_min_rho"]) <= 1.0
+    ):
+        raise ValueError("reporters_v2.joint_min_rho: a number in [0, 1]")
+    if not _is_whole_number(reporters_v2_cfg["joint_min_lines"], minimum=3):
+        raise ValueError("reporters_v2.joint_min_lines: a whole number, 3 or above")
+    if not (
+        _is_finite_number(reporters_v2_cfg["silenced_min_rho"])
+        and 0.0 <= float(reporters_v2_cfg["silenced_min_rho"]) <= 1.0
+    ):
+        raise ValueError("reporters_v2.silenced_min_rho: a number in [0, 1]")
+    if not _is_whole_number(reporters_v2_cfg["silenced_min_lines"], minimum=3):
+        raise ValueError("reporters_v2.silenced_min_lines: a whole number, 3 or above")
+    if not _is_whole_number(reporters_v2_cfg["null_check_sample"], minimum=0):
+        raise ValueError("reporters_v2.null_check_sample: a whole number, 0 or above")
     natural = config["natural_loss"]
     require_keys(
         natural,
@@ -2692,6 +2735,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     steps: dict[str, Callable[[], dict[str, Any]]] = {
         "residuals": lambda: residuals(context),
         "reporters": lambda: reporters(context),
+        "reporters_v2": lambda: reporters_v2(context),
         "coverage": lambda: coverage(context),
         "hallmark": lambda: hallmark(context),
         "dna_partner_loss": lambda: dna_partner_loss(context),

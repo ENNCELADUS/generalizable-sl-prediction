@@ -369,6 +369,13 @@ NAMES |= {
          "one Hallmark activity channel of the sets of both genes"),
         ("idgap_dna_partner_loss",
          "partner-loss channel of the other paralogs, DNA and silencing"),
+        ("idgap_w1r_reporter_oracle",
+         "clean stratified reporter channel on the measured GeneEffect residuals "
+         "(diagnostic)"),
+        ("idgap_w1r_reporter_linear",
+         "clean stratified reporter channel on the bridged linear residuals"),
+        ("idgap_w1r_reporter_stack",
+         "clean stratified reporter channel on the Stack-Large ridge residuals"),
     )
     for seed in (0, 1, 2)
     for suffix, control in (
@@ -394,7 +401,7 @@ NOT_MODELS = {
                         "_no_context", "_mean_input", "_other_lines"))
       or "_other_line" in name
       # the oracle arm reads measured GeneEffect: a diagnostic, never a candidate
-      or name.startswith("idgap_reporter_oracle")),
+      or name.startswith(("idgap_reporter_oracle", "idgap_w1r_reporter_oracle"))),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")

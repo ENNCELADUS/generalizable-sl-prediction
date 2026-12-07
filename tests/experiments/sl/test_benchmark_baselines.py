@@ -746,3 +746,31 @@ def test_the_idgap_w2_config_names_only_scorers_the_harness_knows():
         assert (name, f"{name}_other_lines") in pairs
         if tag == "idgap_w2":
             assert (name, f"encoder_stack_decoupled_s{seed}") in pairs
+
+
+def test_the_idgap_w1r_config_names_only_scorers_the_harness_knows():
+    """Wave 1R: the Wave 1 base runs and the three clean stratified reporter arms
+    at seeds 0 to 2 resolve; oracle runs and all other-line controls are in
+    NOT_MODELS."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_idgap_w1r.yaml")
+    tables, means = set(config["extra_scores"]), config["scorer_means"]
+    assert tables | set(means) <= set(benchmark_baselines.NAMES)
+    runs = set(config["cross_line_ordering"])
+    assert len(runs) == 12 and runs <= tables
+    oracle_runs = {n for n in runs if n.startswith("idgap_w1r_reporter_oracle")}
+    assert len(oracle_runs) == 3 and oracle_runs <= benchmark_baselines.NOT_MODELS
+    assert not (runs - oracle_runs) & benchmark_baselines.NOT_MODELS
+    assert set(means) == {f"{name}_other_lines" for name in runs}
+    assert (tables | set(means)) - runs <= benchmark_baselines.NOT_MODELS
+    pairs = {tuple(pair) for pair in config["paired_differences"]}
+    for name in runs:
+        run, seed = name.rsplit("_s", 1)
+        tag = "idgap_w1" if run == "encoder_stack_decoupled" else "idgap_w1r"
+        assert config["extra_scores"][name].endswith(
+            f"/{run}_seed{seed}_{tag}/scores/embedding.parquet"
+        )
+        assert (name, f"{name}_other_lines") in pairs
+        if tag == "idgap_w1r":
+            assert (name, f"encoder_stack_decoupled_s{seed}") in pairs
