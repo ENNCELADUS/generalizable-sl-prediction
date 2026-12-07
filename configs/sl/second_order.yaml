@@ -11,6 +11,7 @@
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps hallmark
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_partner_loss
 #   CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss --device cuda
+#   CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
 kind: sl_second_order
 seed: 0
 embedding: configs/sl/encoder_stack_decoupled.yaml
@@ -42,3 +43,16 @@ natloss:
   weight_decay: 0.01
   max_epochs: 30
   patience: 3
+natloss_v2:
+  width: 64
+  hidden: 128
+  rank: 32
+  min_loss_lines: 20
+  min_loss_lineages: 3
+  min_intact_lines: 20
+  holdout_folds: 10
+  batch: 4096
+  learning_rate: 1.0e-3
+  weight_decay: 0.01
+  max_epochs: 30
+  patience: 4

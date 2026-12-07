@@ -2766,6 +2766,12 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
                 "weight_decay": 0.05,
             }
         },
+        "idgap_w2r_natloss_contrast": {
+            "natloss_contrast_v2": {
+                "cache": f"{root}/natloss_contrast_v2",
+                "weight_decay": 0.05,
+            }
+        },
     }
     base = embedding.load_config(Path("configs/sl/encoder_stack_decoupled.yaml"))
     for name, channels in arms.items():

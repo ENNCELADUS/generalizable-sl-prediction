@@ -36,9 +36,15 @@ from src.experiments.linear_model.base import linear_model_inputs, stages
 from src.experiments.run_dir import open_manifest, record_step
 from src.experiments.sl import embedding
 from src.experiments.sl.second_order_r2 import (
+    NatlossContrastData as NatlossContrastData,
+    NatlossContrastModel as NatlossContrastModel,
     bh_fdr as bh_fdr,
+    fit_natloss_v2 as fit_natloss_v2,
     key_strata as key_strata,
     load_reporter_sets as load_reporter_sets,
+    natloss_contrast_examples as natloss_contrast_examples,
+    natloss_pairs_v2 as natloss_pairs_v2,
+    natloss_v2 as natloss_v2,
     reporter_sets_v2 as reporter_sets_v2,
     reporters_v2 as reporters_v2,
     save_reporter_sets as save_reporter_sets,
@@ -72,6 +78,7 @@ STEPS: Final[tuple[str, ...]] = (
     "hallmark",
     "dna_partner_loss",
     "natloss",
+    "natloss_v2",
 )
 KEY_COLUMNS: Final[list[str]] = ["gene_a", "gene_b", "combinatorial"]
 
@@ -107,6 +114,7 @@ def load_config(path: Path) -> dict[str, Any]:
             "natural_loss",
             "ridge",
             "natloss",
+            "natloss_v2",
         },
         "config",
     )
@@ -232,6 +240,49 @@ def load_config(path: Path) -> dict[str, Any]:
         and float(natloss["weight_decay"]) >= 0.0
     ):
         raise ValueError("natloss.weight_decay: a number, 0 or above")
+    natloss_v2_cfg = config["natloss_v2"]
+    require_keys(
+        natloss_v2_cfg,
+        {
+            "width",
+            "hidden",
+            "rank",
+            "min_loss_lines",
+            "min_loss_lineages",
+            "min_intact_lines",
+            "holdout_folds",
+            "batch",
+            "learning_rate",
+            "weight_decay",
+            "max_epochs",
+            "patience",
+        },
+        "natloss_v2",
+    )
+    for key, minimum in (
+        ("width", 1),
+        ("hidden", 1),
+        ("rank", 1),
+        ("min_loss_lines", 1),
+        ("min_loss_lineages", 1),
+        ("min_intact_lines", 1),
+        ("holdout_folds", 2),
+        ("batch", 1),
+        ("max_epochs", 1),
+        ("patience", 1),
+    ):
+        if not _is_whole_number(natloss_v2_cfg[key], minimum=minimum):
+            raise ValueError(f"natloss_v2.{key}: a whole number, {minimum} or above")
+    if not (
+        _is_finite_number(natloss_v2_cfg["learning_rate"])
+        and float(natloss_v2_cfg["learning_rate"]) > 0.0
+    ):
+        raise ValueError("natloss_v2.learning_rate: a positive number")
+    if not (
+        _is_finite_number(natloss_v2_cfg["weight_decay"])
+        and float(natloss_v2_cfg["weight_decay"]) >= 0.0
+    ):
+        raise ValueError("natloss_v2.weight_decay: a number, 0 or above")
     return config
 
 
@@ -2162,23 +2213,30 @@ def dna_partner_loss(context: FitContext) -> dict[str, Any]:
     return payload
 
 
-def line_states(context: FitContext) -> pd.DataFrame:
+def line_states(context: FitContext, rank: int | None = None) -> pd.DataFrame:
     """Low-rank principal components of the mean cell embeddings for fit + SL
     lines, fitted on ``context.fit`` with mean 0 and SD 1 (``ddof=0``) there."""
     lines = _all_lines(context)
-    rank = int(context.config["natloss"]["rank"])
+    resolved_rank = (
+        int(context.config["natloss"]["rank"]) if rank is None else int(rank)
+    )
     return embedding.principal_components(
-        mean_cell_embeddings(context.data, lines), context.fit, rank
+        mean_cell_embeddings(context.data, lines), context.fit, resolved_rank
     )
 
 
-def natloss_holdout(context: FitContext) -> list[str]:
+def natloss_holdout(context: FitContext, n_folds: int | None = None) -> list[str]:
     """Fold 0 of the patient-grouped holdout split over ``context.fit``."""
     patients = context.base.models["patient_id"].to_dict()
+    resolved_folds = (
+        int(context.config["natloss"]["holdout_folds"])
+        if n_folds is None
+        else int(n_folds)
+    )
     folds = patient_folds(
         context.fit,
         patients,
-        n_folds=int(context.config["natloss"]["holdout_folds"]),
+        n_folds=resolved_folds,
         seed=int(context.config["seed"]),
     )
     return [m for m in context.fit if folds[m] == 0]
@@ -2740,6 +2798,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "hallmark": lambda: hallmark(context),
         "dna_partner_loss": lambda: dna_partner_loss(context),
         "natloss": lambda: natloss(context, torch.device(args.device)),
+        "natloss_v2": lambda: natloss_v2(context, torch.device(args.device)),
     }
     payload = steps[args.steps]()
     record_step(manifest, args.steps, payload)

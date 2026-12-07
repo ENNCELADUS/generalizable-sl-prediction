@@ -1,18 +1,25 @@
 """Revision 2 helpers for second-order SL channels: mechanism stratification,
-BH-FDR, and FDR-controlled reporter selection (``reporters_v2``)."""
+BH-FDR, FDR-controlled reporter selection (``reporters_v2``), and true
+contrastive natural-loss interaction modelling (``natloss_v2``)."""
 
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import pandas as pd
+import torch
+from scipy.stats import spearmanr
 from scipy.stats import t as scipy_t
+from torch import Tensor, nn
 
 from src.experiments.sl.gene_in_line import as_float16
+from src.model.stage_one import GeneEncoder
 
 if TYPE_CHECKING:
     from src.experiments.sl.second_order import FitContext, PaddedReporters
@@ -1032,4 +1039,965 @@ def reporters_v2(context: FitContext) -> dict[str, Any]:
         "sets_path": str(sets_path),
         "channels": channel_reports,
     }
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Wave 2R-A: True contrastive natural-loss interaction (natloss_v2)
+# ---------------------------------------------------------------------------
+
+
+def natloss_pairs_v2(
+    context: FitContext, keys: pd.DataFrame, loss: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sorted, unique directed training pairs ``(pair_a, pair_b)`` as positions on
+    ``context.definitions.genes`` for ``natloss_v2``.
+
+    Requirements:
+    - ``A != B``, both on ``context.definitions.genes``, ``B`` in
+      ``context.definitions.selective``.
+    - ``A`` lost in at least ``natloss_v2.min_loss_lines`` fit lines across at
+      least ``natloss_v2.min_loss_lineages`` non-empty OncoTree lineages AND
+      intact (not lost) in at least ``natloss_v2.min_intact_lines`` fit lines.
+    - ``(A, B)`` belongs to ``paralogs`` union ``complexes`` union
+      ``combinatorial == True`` benchmark pairs (in either order for
+      combinatorial benchmark pairs; excludes genome-wide anchor-only pairs).
+    """
+    from src.experiments.sl.second_order import _complex_co_members, _paralog_sets
+
+    required = {"gene_a", "gene_b", "combinatorial"}
+    missing = required - set(keys.columns)
+    if missing:
+        raise ValueError(f"keys missing required columns: {sorted(missing)}")
+
+    cfg = context.config["natloss_v2"]
+    min_loss = int(cfg["min_loss_lines"])
+    min_lineages = int(cfg["min_loss_lineages"])
+    min_intact = int(cfg["min_intact_lines"])
+
+    genes = list(context.definitions.genes)
+    gene_to_pos = {g: i for i, g in enumerate(genes)}
+    fit = list(context.fit)
+    loss_fit = loss.loc[fit]
+    loss_arr = loss_fit.to_numpy(dtype=bool)
+    loss_counts = loss_arr.sum(axis=0)
+    intact_counts = len(fit) - loss_counts
+
+    fit_lineages = (
+        context.base.models["lineage"].reindex(fit).fillna("").astype(str).to_numpy()
+    )
+    loss_lineages = np.zeros(len(loss_fit.columns), dtype=np.int64)
+    for lin in sorted({v for v in fit_lineages.tolist() if v}):
+        lin_mask = fit_lineages == lin
+        loss_lineages += loss_arr[lin_mask].any(axis=0).astype(np.int64)
+
+    eligible_a = {
+        g
+        for g, lc, lin_c, ic in zip(
+            loss_fit.columns,
+            loss_counts.tolist(),
+            loss_lineages.tolist(),
+            intact_counts.tolist(),
+            strict=True,
+        )
+        if g in gene_to_pos
+        and lc >= min_loss
+        and lin_c >= min_lineages
+        and ic >= min_intact
+    }
+    eligible_b = {g for g in context.definitions.selective if g in gene_to_pos}
+
+    pairs: set[tuple[int, int]] = set()
+
+    def _add(a_name: str, b_name: str) -> None:
+        if a_name != b_name and a_name in eligible_a and b_name in eligible_b:
+            pairs.add((gene_to_pos[a_name], gene_to_pos[b_name]))
+
+    for a_name, bs in _paralog_sets(context.base.reference).items():
+        if a_name in eligible_a:
+            for b_name in bs:
+                _add(a_name, b_name)
+    for a_name, bs in _complex_co_members(context.base.reference).items():
+        if a_name in eligible_a:
+            for b_name in bs:
+                _add(a_name, b_name)
+    if len(keys):
+        comb_list = keys["combinatorial"].to_numpy(dtype=bool).tolist()
+        for ga, gb, comb in zip(
+            keys["gene_a"].fillna("").astype(str),
+            keys["gene_b"].fillna("").astype(str),
+            comb_list,
+            strict=True,
+        ):
+            if comb:
+                _add(ga, gb)
+                _add(gb, ga)
+
+    if not pairs:
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty.copy()
+    arr = np.asarray(sorted(pairs), dtype=np.int64)
+    return arr[:, 0].copy(), arr[:, 1].copy()
+
+
+@dataclass(frozen=True)
+class NatlossContrastData:
+    """Compact contrastive natural-loss dataset on fit lines.
+
+    Stores dense line-indexed arrays (``lines x unique_A``, ``lines x unique_B``)
+    instead of materialising the ``pairs x lines`` Cartesian product, keeping
+    memory bounded (~50 MB even at 100K pairs x 928 lines).
+    """
+
+    pair_a: np.ndarray  # (pairs,) int64 gene positions on definitions.genes
+    pair_b: np.ndarray  # (pairs,) int64 gene positions on definitions.genes
+    a_genes: np.ndarray  # (n_a,) int64 unique A gene positions
+    b_genes: np.ndarray  # (n_b,) int64 unique B gene positions
+    pair_a_local: np.ndarray  # (pairs,) int32 index into a_genes
+    pair_b_local: np.ndarray  # (pairs,) int32 index into b_genes
+    lines: list[str]  # fit lines, axis 0 of e_b / lost_a / l_tilde_a / weight_a
+    is_holdout: np.ndarray  # (lines,) bool
+    e_b: np.ndarray  # (lines, n_b) float32: measured - stack (NaN where unmeasured)
+    lost_a: np.ndarray  # (lines, n_a) bool
+    l_bar_a: np.ndarray  # (n_a,) float32: training-side loss rate (~is_holdout ONLY)
+    l_tilde_a: np.ndarray  # (lines, n_a) float32: lost_a - l_bar_a
+    weight_a: (
+        np.ndarray
+    )  # (lines, n_a) float32: balanced 1/(2*l_bar) or 1/(2*(1-l_bar))
+
+
+def _empty_contrast_data(fit: list[str], is_holdout: np.ndarray) -> NatlossContrastData:
+    n_fit = len(fit)
+    return NatlossContrastData(
+        pair_a=np.empty(0, dtype=np.int64),
+        pair_b=np.empty(0, dtype=np.int64),
+        a_genes=np.empty(0, dtype=np.int64),
+        b_genes=np.empty(0, dtype=np.int64),
+        pair_a_local=np.empty(0, dtype=np.int32),
+        pair_b_local=np.empty(0, dtype=np.int32),
+        lines=fit,
+        is_holdout=is_holdout,
+        e_b=np.empty((n_fit, 0), dtype=np.float32),
+        lost_a=np.empty((n_fit, 0), dtype=bool),
+        l_bar_a=np.empty(0, dtype=np.float32),
+        l_tilde_a=np.empty((n_fit, 0), dtype=np.float32),
+        weight_a=np.empty((n_fit, 0), dtype=np.float32),
+    )
+
+
+def natloss_contrast_examples(
+    context: FitContext,
+    loss: pd.DataFrame,
+    holdout: Sequence[str],
+    pairs: tuple[np.ndarray, np.ndarray] | None = None,
+) -> NatlossContrastData:
+    """Build the compact contrastive natural-loss dataset on ``context.fit``.
+
+    Reads Wave 1's ``residuals/measured.parquet`` and ``residuals/stack.parquet``
+    and forms ``e_B(c) = y_B^meas(c) - y_hat_B^stack_oof(c)`` with NO holdout-side
+    target recentering. Computes per-A training-side loss rate ``l_bar_A`` strictly
+    on non-holdout fit lines (``~is_holdout``), centred loss indicator
+    ``l_tilde_A(c) = lost_A(c) - l_bar_A``, and balanced weights
+    ``w(A, c) = 1 / (2 * l_bar_A)`` if lost else ``1 / (2 * (1 - l_bar_A))``.
+    """
+    from src.experiments.sl.second_order import _read_residual_table, pair_keys
+
+    fit = list(context.fit)
+    genes = list(context.definitions.genes)
+    holdout_set = set(holdout)
+    is_holdout = np.array([m in holdout_set for m in fit], dtype=bool)
+    if not (~is_holdout).any() or not is_holdout.any():
+        raise ValueError(
+            f"natloss_v2 requires both training and holdout fit lines "
+            f"(got {int((~is_holdout).sum())} train, {int(is_holdout.sum())} holdout)"
+        )
+
+    if pairs is None:
+        keys, _ = pair_keys(context.data.rows)
+        pair_a, pair_b = natloss_pairs_v2(context, keys, loss)
+    else:
+        pair_a = np.asarray(pairs[0], dtype=np.int64)
+        pair_b = np.asarray(pairs[1], dtype=np.int64)
+
+    if len(pair_a) == 0:
+        return _empty_contrast_data(fit, is_holdout)
+
+    res_dir = Path(context.config["out"]) / "residuals"
+    measured, _ = _read_residual_table(res_dir, "measured", fit, genes)
+    stack, _ = _read_residual_table(res_dir, "stack", fit, genes)
+    residual = (measured - stack).astype(np.float32)
+
+    loss_fit = loss.loc[fit]
+    loss_cols = set(loss_fit.columns)
+    train_mask = ~is_holdout
+
+    # Validate each candidate A has both lost and intact lines on training side,
+    # and each candidate B has at least one finite residual on training side.
+    cand_a = np.unique(pair_a)
+    valid_a_pos: set[int] = set()
+    for pos in cand_a.tolist():
+        name = genes[pos]
+        if name not in loss_cols:
+            continue
+        col = loss_fit[name].to_numpy(dtype=bool)
+        tr_rate = float(col[train_mask].mean())
+        if 0.0 < tr_rate < 1.0:
+            valid_a_pos.add(pos)
+
+    cand_b = np.unique(pair_b)
+    b_has_train = np.isfinite(residual[train_mask][:, cand_b]).any(axis=0)
+    valid_b_pos = {
+        int(pos)
+        for pos, ok in zip(cand_b.tolist(), b_has_train.tolist(), strict=True)
+        if ok
+    }
+
+    keep = np.array(
+        [
+            (int(a) in valid_a_pos) and (int(b) in valid_b_pos)
+            for a, b in zip(pair_a.tolist(), pair_b.tolist(), strict=True)
+        ],
+        dtype=bool,
+    )
+    pair_a = pair_a[keep]
+    pair_b = pair_b[keep]
+    if len(pair_a) == 0:
+        return _empty_contrast_data(fit, is_holdout)
+
+    a_genes, pair_a_local = np.unique(pair_a, return_inverse=True)
+    b_genes, pair_b_local = np.unique(pair_b, return_inverse=True)
+    a_genes = a_genes.astype(np.int64, copy=False)
+    b_genes = b_genes.astype(np.int64, copy=False)
+    pair_a_local = pair_a_local.astype(np.int32, copy=False)
+    pair_b_local = pair_b_local.astype(np.int32, copy=False)
+
+    a_names = [genes[int(pos)] for pos in a_genes.tolist()]
+    lost_a = loss_fit[a_names].to_numpy(dtype=bool)  # (n_fit, n_a)
+    l_bar_f64 = lost_a[train_mask].mean(axis=0).astype(np.float64)  # (n_a,)
+    l_tilde_a = (lost_a.astype(np.float64) - l_bar_f64[None, :]).astype(np.float32)
+    weight_a = np.where(
+        lost_a,
+        0.5 / l_bar_f64[None, :],
+        0.5 / (1.0 - l_bar_f64[None, :]),
+    ).astype(np.float32)
+    e_b = residual[:, b_genes].astype(np.float32, copy=True)
+
+    return NatlossContrastData(
+        pair_a=pair_a,
+        pair_b=pair_b,
+        a_genes=a_genes,
+        b_genes=b_genes,
+        pair_a_local=pair_a_local,
+        pair_b_local=pair_b_local,
+        lines=fit,
+        is_holdout=is_holdout,
+        e_b=e_b,
+        lost_a=lost_a,
+        l_bar_a=l_bar_f64.astype(np.float32),
+        l_tilde_a=l_tilde_a,
+        weight_a=weight_a,
+    )
+
+
+class NatlossContrastModel(nn.Module):
+    """True contrastive natural-loss interaction model over frozen gene sources.
+
+    Decomposes residual ``e_B(c) = y_B^meas(c) - y_hat_B^stack_oof(c)`` into:
+    - ``gamma(u_b)`` (``Linear(width, rank, bias=False)``): residual first-order
+      main effect of ``B``
+    - ``alpha(u_a, u_b)`` (2-layer GELU MLP ``3*width -> width -> 1``):
+      context-free second-order shift under natural loss of ``A``
+    - ``beta(u_a, u_b)`` (2-layer GELU MLP ``3*width -> hidden -> rank``):
+      context-specific second-order interaction vector
+    """
+
+    def __init__(
+        self,
+        sources: Mapping[str, tuple[Tensor, Tensor]],
+        width: int,
+        hidden: int,
+        rank: int,
+    ) -> None:
+        super().__init__()
+        if not sources:
+            raise ValueError("sources must not be empty")
+        self.width = int(width)
+        self.hidden = int(hidden)
+        self.rank = int(rank)
+        self.source_names = tuple(sources)
+        for name, (vectors, present) in sources.items():
+            self.register_buffer(f"vectors_{name}", vectors.float(), persistent=False)
+            self.register_buffer(f"present_{name}", present.bool(), persistent=False)
+        self.encoder = GeneEncoder(
+            {name: int(vectors.shape[1]) for name, (vectors, _) in sources.items()},
+            self.width,
+        )
+        pair_dim = 3 * self.width
+        self.gamma_head = nn.Linear(self.width, self.rank, bias=False)
+        self.alpha_head = nn.Sequential(
+            nn.Linear(pair_dim, self.width),
+            nn.GELU(),
+            nn.Linear(self.width, 1),
+        )
+        self.beta_head = nn.Sequential(
+            nn.Linear(pair_dim, self.hidden),
+            nn.GELU(),
+            nn.Linear(self.hidden, self.rank),
+        )
+
+    def genes(self, indices: Tensor | None = None) -> Tensor:
+        """Frozen-source encoding for all genes ``(genes, width)`` or the row
+        subset ``indices`` (exact identity because ``GeneEncoder`` is row-wise)."""
+        if indices is None:
+            vectors = {
+                name: getattr(self, f"vectors_{name}") for name in self.source_names
+            }
+            present = {
+                name: getattr(self, f"present_{name}") for name in self.source_names
+            }
+        else:
+            vectors = {
+                name: getattr(self, f"vectors_{name}")[indices]
+                for name in self.source_names
+            }
+            present = {
+                name: getattr(self, f"present_{name}")[indices]
+                for name in self.source_names
+            }
+        return self.encoder(vectors, present)
+
+    @staticmethod
+    def _pair_features(u_a: Tensor, u_b: Tensor) -> Tensor:
+        return torch.cat([u_a, u_b, u_a * u_b], dim=-1)
+
+    def gamma(self, b: Tensor, u: Tensor | None = None) -> Tensor:
+        """Residual first-order main-effect vector ``(n, rank)`` for gene ``b``."""
+        if u is None:
+            u = self.genes()
+        return self.gamma_head(u[b])
+
+    def alpha(self, a: Tensor, b: Tensor, u: Tensor | None = None) -> Tensor:
+        """Context-free second-order shift ``(n,)`` for directed pair ``(a, b)``."""
+        if u is None:
+            u = self.genes()
+        return self.alpha_head(self._pair_features(u[a], u[b])).squeeze(-1)
+
+    def beta(self, a: Tensor, b: Tensor, u: Tensor | None = None) -> Tensor:
+        """Directional interaction vector ``(n, rank)`` for directed pair ``(a, b)``."""
+        if u is None:
+            u = self.genes()
+        return self.beta_head(self._pair_features(u[a], u[b]))
+
+    def forward(
+        self,
+        a: Tensor,
+        b: Tensor,
+        h_c: Tensor,
+        l_tilde: Tensor,
+        u: Tensor | None = None,
+    ) -> Tensor:
+        """Predict ``e_B(c)`` for aligned 1D tensors ``(a, b, l_tilde)`` and
+        ``h_c`` of shape ``(n, rank)``."""
+        if u is None:
+            u = self.genes()
+        u_a = u[a]
+        u_b = u[b]
+        pf = self._pair_features(u_a, u_b)
+        main = (self.gamma_head(u_b) * h_c).sum(dim=-1)
+        shift = self.alpha_head(pf).squeeze(-1)
+        inter = (self.beta_head(pf) * h_c).sum(dim=-1)
+        return main + l_tilde * (shift + inter)
+
+
+def _pair_batch_size(batch: int, n_lines: int) -> int:
+    """Choose a pair minibatch size that keeps per-step ``(pairs, lines)``
+    tensors compact while respecting ``settings['batch']``."""
+    return max(1, min(int(batch), max(1, (int(batch) * 32) // max(int(n_lines), 1))))
+
+
+def fit_natloss_v2(
+    data: NatlossContrastData,
+    states: pd.DataFrame,
+    sources: Mapping[str, tuple[Tensor, Tensor]],
+    settings: Mapping[str, Any],
+    *,
+    shuffled: bool,
+    seed: int,
+    device: torch.device,
+) -> tuple[NatlossContrastModel, dict[str, Any]]:
+    """Train ``NatlossContrastModel`` with balanced contrastive MSE on non-holdout
+    fit lines, early-stopping on holdout balanced MSE, and return the restored
+    best model together with interaction-only holdout telemetry.
+
+    When ``shuffled=True``, ``alpha`` and ``beta`` see a deterministically
+    permuted ``(A, B)`` pair during training while ``gamma`` still reads the true
+    ``B`` (keeping ``B``'s residual first-order main effect intact); holdout is
+    always evaluated on the true unshuffled pairs.
+    """
+    width = int(settings["width"])
+    hidden = int(settings["hidden"])
+    rank = int(settings["rank"])
+    batch_size = int(settings["batch"])
+    learning_rate = float(settings["learning_rate"])
+    weight_decay = float(settings["weight_decay"])
+    max_epochs = int(settings["max_epochs"])
+    patience = int(settings["patience"])
+
+    n_pairs = int(len(data.pair_a))
+    if n_pairs == 0:
+        raise ValueError("natloss_v2 has no training pairs")
+
+    train_lines = np.flatnonzero(~data.is_holdout)
+    holdout_lines = np.flatnonzero(data.is_holdout)
+    n_tr_lines = int(len(train_lines))
+    n_ho_lines = int(len(holdout_lines))
+    if n_tr_lines == 0 or n_ho_lines == 0:
+        raise ValueError(
+            f"natloss_v2 needs both training and holdout lines "
+            f"(got {n_tr_lines} train, {n_ho_lines} holdout)"
+        )
+
+    h_all = states.loc[list(data.lines)].to_numpy(dtype=np.float32)
+    if h_all.shape[1] != rank:
+        raise ValueError(f"states width {h_all.shape[1]} != natloss_v2.rank {rank}")
+
+    # Store compact line tables transposed to (unique_gene, lines) for contiguous
+    # row gathers on each pair minibatch.
+    e_b_tr_np = np.ascontiguousarray(data.e_b[train_lines].T)  # (n_b, n_tr)
+    e_b_ho_np = np.ascontiguousarray(data.e_b[holdout_lines].T)  # (n_b, n_ho)
+    valid_b_tr_np = np.isfinite(e_b_tr_np)
+    valid_b_ho_np = np.isfinite(e_b_ho_np)
+
+    n_train_examples = int(valid_b_tr_np.sum(axis=1)[data.pair_b_local].sum())
+    n_holdout_examples = int(valid_b_ho_np.sum(axis=1)[data.pair_b_local].sum())
+    if n_train_examples == 0 or n_holdout_examples == 0:
+        raise ValueError(
+            f"natloss_v2 needs finite training and holdout targets "
+            f"(got {n_train_examples} train, {n_holdout_examples} holdout)"
+        )
+
+    h_tr = torch.as_tensor(h_all[train_lines], dtype=torch.float32, device=device)
+    h_ho = torch.as_tensor(h_all[holdout_lines], dtype=torch.float32, device=device)
+
+    e_b_tr_safe = torch.as_tensor(
+        np.where(valid_b_tr_np, e_b_tr_np, 0.0), dtype=torch.float32, device=device
+    )
+    valid_b_tr = torch.as_tensor(valid_b_tr_np, dtype=torch.bool, device=device)
+    e_b_ho_safe = torch.as_tensor(
+        np.where(valid_b_ho_np, e_b_ho_np, 0.0), dtype=torch.float32, device=device
+    )
+    valid_b_ho = torch.as_tensor(valid_b_ho_np, dtype=torch.bool, device=device)
+
+    l_tilde_tr = torch.as_tensor(
+        np.ascontiguousarray(data.l_tilde_a[train_lines].T),
+        dtype=torch.float32,
+        device=device,
+    )
+    weight_tr = torch.as_tensor(
+        np.ascontiguousarray(data.weight_a[train_lines].T),
+        dtype=torch.float32,
+        device=device,
+    )
+    l_tilde_ho = torch.as_tensor(
+        np.ascontiguousarray(data.l_tilde_a[holdout_lines].T),
+        dtype=torch.float32,
+        device=device,
+    )
+    weight_ho = torch.as_tensor(
+        np.ascontiguousarray(data.weight_a[holdout_lines].T),
+        dtype=torch.float32,
+        device=device,
+    )
+
+    pair_a_t = torch.as_tensor(data.pair_a, dtype=torch.long, device=device)
+    pair_b_t = torch.as_tensor(data.pair_b, dtype=torch.long, device=device)
+    pair_a_loc_t = torch.as_tensor(data.pair_a_local, dtype=torch.long, device=device)
+    pair_b_loc_t = torch.as_tensor(data.pair_b_local, dtype=torch.long, device=device)
+
+    if shuffled:
+        rng = np.random.default_rng(int(seed))
+        shuf_perm = rng.permutation(n_pairs)
+        if n_pairs >= 2 and np.array_equal(shuf_perm, np.arange(n_pairs)):
+            shuf_perm = np.roll(shuf_perm, 1)
+        train_int_a_t = torch.as_tensor(
+            data.pair_a[shuf_perm], dtype=torch.long, device=device
+        )
+        train_int_b_t = torch.as_tensor(
+            data.pair_b[shuf_perm], dtype=torch.long, device=device
+        )
+    else:
+        train_int_a_t = pair_a_t
+        train_int_b_t = pair_b_t
+
+    # Compact active-gene indexing for fast full-holdout passes.
+    active_genes_np = np.union1d(data.a_genes, data.b_genes).astype(np.int64)
+    active_genes_t = torch.as_tensor(active_genes_np, dtype=torch.long, device=device)
+    pair_a_act_t = torch.as_tensor(
+        np.searchsorted(active_genes_np, data.pair_a), dtype=torch.long, device=device
+    )
+    pair_b_act_t = torch.as_tensor(
+        np.searchsorted(active_genes_np, data.pair_b), dtype=torch.long, device=device
+    )
+
+    train_pbatch = _pair_batch_size(batch_size, n_tr_lines)
+    eval_pbatch = max(1, min(4096, max(1, 262144 // max(n_ho_lines, 1))))
+
+    torch.manual_seed(int(seed))
+    model = NatlossContrastModel(sources, width, hidden, rank).to(device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=learning_rate, weight_decay=weight_decay
+    )
+    generator = torch.Generator()
+    generator.manual_seed(int(seed))
+
+    def _holdout_mse() -> float:
+        model.eval()
+        se_sum = 0.0
+        w_sum = 0.0
+        with torch.no_grad():
+            u_act = model.genes(active_genes_t)
+            for start in range(0, n_pairs, eval_pbatch):
+                stop = min(start + eval_pbatch, n_pairs)
+                u_a = u_act[pair_a_act_t[start:stop]]
+                u_b = u_act[pair_b_act_t[start:stop]]
+                pf = model._pair_features(u_a, u_b)
+                main = model.gamma_head(u_b) @ h_ho.T
+                shift = model.alpha_head(pf)  # (p, 1)
+                beta_dot = model.beta_head(pf) @ h_ho.T
+                lt = l_tilde_ho[pair_a_loc_t[start:stop]]
+                pred = main + lt * (shift + beta_dot)
+                b_loc = pair_b_loc_t[start:stop]
+                valid = valid_b_ho[b_loc]
+                w_eff = torch.where(valid, weight_ho[pair_a_loc_t[start:stop]], 0.0)
+                diff = pred - e_b_ho_safe[b_loc]
+                se_sum += float((w_eff * diff * diff).sum().item())
+                w_sum += float(w_eff.sum().item())
+        return se_sum / w_sum if w_sum > 0.0 else float("nan")
+
+    best_mse = math.inf
+    best_epoch = 0
+    best_state: dict[str, Tensor] | None = None
+    stale = 0
+    train_losses: list[float] = []
+    holdout_mses: list[float] = []
+    label = "shuffled" if shuffled else "true"
+
+    for epoch in range(1, max_epochs + 1):
+        model.train()
+        perm = torch.randperm(n_pairs, generator=generator).to(device)
+        se_total = 0.0
+        w_total = 0.0
+        for start in range(0, n_pairs, train_pbatch):
+            p_idx = perm[start : start + train_pbatch]
+            b_true_g = pair_b_t[p_idx]
+            a_int_g = train_int_a_t[p_idx]
+            b_int_g = train_int_b_t[p_idx]
+            a_loc = pair_a_loc_t[p_idx]
+            b_loc = pair_b_loc_t[p_idx]
+
+            valid = valid_b_tr[b_loc]
+            w_eff = torch.where(valid, weight_tr[a_loc], 0.0)
+            step_w = w_eff.sum()
+            if float(step_w.item()) <= 0.0:
+                continue
+
+            optimizer.zero_grad(set_to_none=True)
+            # Encode only the unique genes appearing in this minibatch.
+            n_step = int(p_idx.numel())
+            stacked = torch.cat([a_int_g, b_int_g, b_true_g], dim=0)
+            uniq_g, inv = torch.unique(stacked, return_inverse=True)
+            u_uniq = model.genes(uniq_g)
+            u_a_int = u_uniq[inv[:n_step]]
+            u_b_int = u_uniq[inv[n_step : 2 * n_step]]
+            u_b_true = u_uniq[inv[2 * n_step :]]
+
+            pf = model._pair_features(u_a_int, u_b_int)
+            main = model.gamma_head(u_b_true) @ h_tr.T
+            shift = model.alpha_head(pf)
+            beta_dot = model.beta_head(pf) @ h_tr.T
+            pred = main + l_tilde_tr[a_loc] * (shift + beta_dot)
+            diff = pred - e_b_tr_safe[b_loc]
+            se_step = (w_eff * diff * diff).sum()
+            loss = se_step / step_w
+            loss.backward()
+            optimizer.step()
+
+            se_total += float(se_step.item())
+            w_total += float(step_w.item())
+
+        train_mse = se_total / w_total if w_total > 0.0 else float("nan")
+        val_mse = _holdout_mse()
+        if not math.isfinite(train_mse) or not math.isfinite(val_mse):
+            raise FloatingPointError(
+                f"natloss_v2 ({label}) epoch {epoch}: non-finite loss "
+                f"(train={train_mse}, holdout={val_mse})"
+            )
+        train_losses.append(train_mse)
+        holdout_mses.append(val_mse)
+        log.info(
+            "natloss_v2 (%s) epoch %d: train_mse=%.6f holdout_mse=%.6f",
+            label,
+            epoch,
+            train_mse,
+            val_mse,
+        )
+        if val_mse < best_mse:
+            best_mse = val_mse
+            best_epoch = epoch
+            stale = 0
+            best_state = {
+                k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+            }
+        else:
+            stale += 1
+            if stale >= patience:
+                break
+
+    assert best_state is not None
+    model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
+    model.eval()
+
+    # Interaction-only holdout telemetry on the restored best model (always
+    # evaluated on true unshuffled pairs, with no holdout-side target recentering).
+    w_sum_f64 = 0.0
+    overall_se_f64 = 0.0
+    overall_zero_se_f64 = 0.0
+    int_se_f64 = 0.0
+    int_zero_se_f64 = 0.0
+    sum_wx = 0.0
+    sum_wy = 0.0
+    sum_wxx = 0.0
+    sum_wyy = 0.0
+    sum_wxy = 0.0
+    beta_n = 0
+    beta_sum = 0.0
+    beta_sum2 = 0.0
+    pred_int_chunks: list[np.ndarray] = []
+    y_int_chunks: list[np.ndarray] = []
+    lost_pred_chunks: list[np.ndarray] = []
+    lost_y_chunks: list[np.ndarray] = []
+    lost_ho_t = torch.as_tensor(
+        np.ascontiguousarray(data.lost_a[holdout_lines].T),
+        dtype=torch.bool,
+        device=device,
+    )
+
+    with torch.no_grad():
+        u_act = model.genes(active_genes_t)
+        for start in range(0, n_pairs, eval_pbatch):
+            stop = min(start + eval_pbatch, n_pairs)
+            u_a = u_act[pair_a_act_t[start:stop]]
+            u_b = u_act[pair_b_act_t[start:stop]]
+            pf = model._pair_features(u_a, u_b)
+            main = model.gamma_head(u_b) @ h_ho.T
+            shift = model.alpha_head(pf)
+            beta_dot = model.beta_head(pf) @ h_ho.T
+
+            a_loc = pair_a_loc_t[start:stop]
+            b_loc = pair_b_loc_t[start:stop]
+            lt = l_tilde_ho[a_loc]
+            valid = valid_b_ho[b_loc]
+            if not bool(valid.any().item()):
+                continue
+
+            pred_int_mat = lt * beta_dot
+            y_all_mat = e_b_ho_safe[b_loc]
+            y_int_mat = y_all_mat - main - lt * shift
+            pred_all_mat = main + lt * shift + pred_int_mat
+            w_mat = weight_ho[a_loc]
+
+            v_pred_int = pred_int_mat[valid].detach().cpu().numpy().astype(np.float64)
+            v_y_int = y_int_mat[valid].detach().cpu().numpy().astype(np.float64)
+            v_pred_all = pred_all_mat[valid].detach().cpu().numpy().astype(np.float64)
+            v_y_all = y_all_mat[valid].detach().cpu().numpy().astype(np.float64)
+            v_w = w_mat[valid].detach().cpu().numpy().astype(np.float64)
+            v_beta_dot = beta_dot[valid].detach().cpu().numpy().astype(np.float64)
+
+            w_sum_f64 += float(v_w.sum())
+            overall_se_f64 += float(np.sum(v_w * np.square(v_pred_all - v_y_all)))
+            overall_zero_se_f64 += float(np.sum(v_w * np.square(v_y_all)))
+            int_se_f64 += float(np.sum(v_w * np.square(v_pred_int - v_y_int)))
+            int_zero_se_f64 += float(np.sum(v_w * np.square(v_y_int)))
+
+            sum_wx += float(np.sum(v_w * v_pred_int))
+            sum_wy += float(np.sum(v_w * v_y_int))
+            sum_wxx += float(np.sum(v_w * v_pred_int * v_pred_int))
+            sum_wyy += float(np.sum(v_w * v_y_int * v_y_int))
+            sum_wxy += float(np.sum(v_w * v_pred_int * v_y_int))
+
+            beta_n += int(v_beta_dot.size)
+            beta_sum += float(v_beta_dot.sum())
+            beta_sum2 += float(np.sum(v_beta_dot * v_beta_dot))
+
+            pred_int_chunks.append(v_pred_int.astype(np.float32))
+            y_int_chunks.append(v_y_int.astype(np.float32))
+
+            valid_lost = valid & lost_ho_t[a_loc]
+            if bool(valid_lost.any().item()):
+                lost_pred_chunks.append(
+                    pred_int_mat[valid_lost].detach().cpu().numpy().astype(np.float32)
+                )
+                lost_y_chunks.append(
+                    y_int_mat[valid_lost].detach().cpu().numpy().astype(np.float32)
+                )
+
+    overall_zero_ratio = (
+        float(overall_se_f64 / overall_zero_se_f64)
+        if overall_zero_se_f64 > 0.0
+        else float("nan")
+    )
+    interaction_zero_ratio = (
+        float(int_se_f64 / int_zero_se_f64) if int_zero_se_f64 > 0.0 else float("nan")
+    )
+
+    if w_sum_f64 > 0.0:
+        mx = sum_wx / w_sum_f64
+        my = sum_wy / w_sum_f64
+        vx = max(0.0, sum_wxx / w_sum_f64 - mx * mx)
+        vy = max(0.0, sum_wyy / w_sum_f64 - my * my)
+        cov = sum_wxy / w_sum_f64 - mx * my
+        raw_sd = float(math.sqrt(vx))
+        if vx > 1e-24 and vy > 1e-24:
+            interaction_pearson = float(max(-1.0, min(1.0, cov / math.sqrt(vx * vy))))
+        else:
+            interaction_pearson = float("nan")
+    else:
+        raw_sd = float("nan")
+        interaction_pearson = float("nan")
+
+    if beta_n > 0:
+        b_mean = beta_sum / beta_n
+        beta_dot_sd = float(math.sqrt(max(0.0, beta_sum2 / beta_n - b_mean * b_mean)))
+    else:
+        beta_dot_sd = float("nan")
+
+    if pred_int_chunks:
+        all_pred_int = np.concatenate(pred_int_chunks)
+        all_y_int = np.concatenate(y_int_chunks)
+        if (
+            all_pred_int.size >= 2
+            and float(np.ptp(all_pred_int)) > 1e-12
+            and float(np.ptp(all_y_int)) > 1e-12
+        ):
+            interaction_spearman = float(spearmanr(all_pred_int, all_y_int).statistic)
+        else:
+            interaction_spearman = float("nan")
+    else:
+        interaction_spearman = float("nan")
+
+    if lost_pred_chunks:
+        lost_p = np.concatenate(lost_pred_chunks).astype(np.float64)
+        lost_y = np.concatenate(lost_y_chunks).astype(np.float64)
+        if (
+            lost_p.size >= 2
+            and float(np.ptp(lost_p)) > 1e-12
+            and float(np.ptp(lost_y)) > 1e-12
+        ):
+            interaction_lost_pearson = float(np.corrcoef(lost_p, lost_y)[0, 1])
+            interaction_lost_spearman = float(spearmanr(lost_p, lost_y).statistic)
+        else:
+            interaction_lost_pearson = float("nan")
+            interaction_lost_spearman = float("nan")
+    else:
+        interaction_lost_pearson = float("nan")
+        interaction_lost_spearman = float("nan")
+
+    report: dict[str, Any] = {
+        "epochs": len(train_losses),
+        "best_epoch": int(best_epoch),
+        "train_loss": train_losses,
+        "holdout_mse": holdout_mses,
+        "train_examples": n_train_examples,
+        "holdout_examples": n_holdout_examples,
+        "overall_zero_ratio": overall_zero_ratio,
+        "interaction_zero_ratio": interaction_zero_ratio,
+        "interaction_pearson": interaction_pearson,
+        "interaction_spearman": interaction_spearman,
+        "interaction_lost_pearson": interaction_lost_pearson,
+        "interaction_lost_spearman": interaction_lost_spearman,
+        "raw_sd": raw_sd,
+        "beta_dot_sd": beta_dot_sd,
+    }
+    return model, report
+
+
+def natloss_v2(context: FitContext, device: torch.device) -> dict[str, Any]:
+    """Step ``natloss_v2``: fit the true contrastive natural-loss interaction model
+    and its pair-shuffled control on ``context.fit`` and write the width-3
+    stratified channel ``natloss_contrast_v2``."""
+    from src.experiments.sl.second_order import (
+        _complex_co_members,
+        _paralog_sets,
+        line_states,
+        natloss_holdout,
+        natloss_sources,
+        natural_loss,
+        pair_keys,
+        write_channel,
+    )
+
+    out = Path(context.config["out"])
+    settings = context.config["natloss_v2"]
+    rank = int(settings["rank"])
+    seed = int(context.config["seed"])
+
+    keys, _ = pair_keys(context.data.rows)
+    genes = list(context.definitions.genes)
+    gene_set = set(genes)
+    paralogs = _paralog_sets(context.base.reference)
+    complexes = _complex_co_members(context.base.reference)
+    comb_keys = (
+        keys.loc[keys["combinatorial"].to_numpy(dtype=bool)] if len(keys) else keys
+    )
+    loss_genes = sorted(
+        (
+            set(comb_keys["gene_a"].fillna("").astype(str))
+            | set(comb_keys["gene_b"].fillna("").astype(str))
+            | set(paralogs)
+            | {p for ps in paralogs.values() for p in ps}
+            | set(complexes)
+        )
+        & gene_set
+    )
+    log.info(
+        "natloss_v2: %d pair keys, natural loss of %d genes", len(keys), len(loss_genes)
+    )
+    loss = natural_loss(context, loss_genes)
+    holdout = natloss_holdout(context, n_folds=int(settings["holdout_folds"]))
+    pairs = natloss_pairs_v2(context, keys, loss)
+    data = natloss_contrast_examples(context, loss, holdout, pairs=pairs)
+    states = line_states(context, rank=rank)
+    n_pairs = int(len(data.pair_a))
+    n_a_genes = int(len(data.a_genes))
+    n_b_genes = int(len(data.b_genes))
+    log.info(
+        "natloss_v2: %d directed pairs (%d A genes, %d B genes), %d train / %d holdout "
+        "lines",
+        n_pairs,
+        n_a_genes,
+        n_b_genes,
+        int((~data.is_holdout).sum()),
+        int(data.is_holdout.sum()),
+    )
+
+    sources = natloss_sources(context)
+    model, fit_report = fit_natloss_v2(
+        data,
+        states,
+        sources,
+        settings,
+        shuffled=False,
+        seed=seed,
+        device=device,
+    )
+    _, shuffled_report = fit_natloss_v2(
+        data,
+        states,
+        sources,
+        settings,
+        shuffled=True,
+        seed=seed,
+        device=device,
+    )
+
+    chunk_size = max(int(settings["batch"]), 65536)
+    gene_to_pos = {g: i for i, g in enumerate(genes)}
+    ga_list = keys["gene_a"].fillna("").astype(str).tolist()
+    gb_list = keys["gene_b"].fillna("").astype(str).tolist()
+    comb_arr = keys["combinatorial"].to_numpy(dtype=bool)
+    a_idx = np.array([gene_to_pos.get(g, -1) for g in ga_list], dtype=np.int64)
+    b_idx = np.array([gene_to_pos.get(g, -1) for g in gb_list], dtype=np.int64)
+    valid_pos = np.flatnonzero((a_idx >= 0) & (b_idx >= 0))
+
+    betas = np.zeros((len(keys), rank), dtype=np.float64)
+    model.eval()
+    with torch.no_grad():
+        u = model.genes()
+        for start in range(0, len(valid_pos), chunk_size):
+            k_slice = valid_pos[start : start + chunk_size]
+            a_t = torch.as_tensor(a_idx[k_slice], dtype=torch.long, device=device)
+            b_t = torch.as_tensor(b_idx[k_slice], dtype=torch.long, device=device)
+            b_ab = model.beta(a_t, b_t, u=u)
+            is_comb = comb_arr[k_slice]
+            if is_comb.any():
+                comb_t = torch.as_tensor(
+                    np.flatnonzero(is_comb), dtype=torch.long, device=device
+                )
+                b_ba = model.beta(b_t[comb_t], a_t[comb_t], u=u)
+                b_ab[comb_t] = 0.5 * (b_ab[comb_t] + b_ba)
+            betas[k_slice] = b_ab.detach().cpu().numpy().astype(np.float64)
+    if not np.isfinite(betas).all():
+        raise FloatingPointError("natloss_v2: non-finite beta loadings")
+
+    state_map = {m: states.loc[m].to_numpy(dtype=np.float64) for m in states.index}
+    values, report = stratify_channel(
+        lambda m: (betas @ state_map[m])[:, None],
+        keys,
+        context.base.reference,
+        context.fit,
+        context.sl,
+    )
+    columns = [f"contrast_{name}" for name, _ in STRATUM_NAMES]
+    check = {
+        "overall_zero_ratio": fit_report["overall_zero_ratio"],
+        "interaction_zero_ratio": fit_report["interaction_zero_ratio"],
+        "interaction_pearson": fit_report["interaction_pearson"],
+        "interaction_spearman": fit_report["interaction_spearman"],
+        "interaction_lost_pearson": fit_report["interaction_lost_pearson"],
+        "interaction_lost_spearman": fit_report["interaction_lost_spearman"],
+        "raw_sd": fit_report["raw_sd"],
+        "beta_dot_sd": fit_report["beta_dot_sd"],
+        "shuffled_overall_zero_ratio": shuffled_report["overall_zero_ratio"],
+        "shuffled_interaction_zero_ratio": shuffled_report["interaction_zero_ratio"],
+        "shuffled_interaction_pearson": shuffled_report["interaction_pearson"],
+        "shuffled_interaction_spearman": shuffled_report["interaction_spearman"],
+        "shuffled_interaction_lost_pearson": shuffled_report[
+            "interaction_lost_pearson"
+        ],
+        "shuffled_interaction_lost_spearman": shuffled_report[
+            "interaction_lost_spearman"
+        ],
+        "shuffled_raw_sd": shuffled_report["raw_sd"],
+        "shuffled_beta_dot_sd": shuffled_report["beta_dot_sd"],
+        "pairs": n_pairs,
+        "a_genes": n_a_genes,
+        "b_genes": n_b_genes,
+        "train_examples": int(fit_report["train_examples"]),
+        "holdout_examples": int(fit_report["holdout_examples"]),
+        "train_lines": int((~data.is_holdout).sum()),
+        "holdout_lines": int(len(holdout)),
+        "best_epoch": int(fit_report["best_epoch"]),
+        "shuffled_best_epoch": int(shuffled_report["best_epoch"]),
+        "epochs": int(fit_report["epochs"]),
+        "shuffled_epochs": int(shuffled_report["epochs"]),
+    }
+    meta = {
+        "columns": columns,
+        "centring": "fit",
+        **check,
+        **report,
+    }
+    write_channel(out, "natloss_contrast_v2", values, keys, context.sl, [], meta)
+    payload: dict[str, Any] = {
+        **check,
+        **report,
+        "curves": {
+            name: {key: fit[key] for key in ("train_loss", "holdout_mse")}
+            for name, fit in (("true", fit_report), ("shuffled", shuffled_report))
+        },
+    }
+    log.info(
+        "natloss_v2: interaction_zero_ratio=%.4f (shuffled %.4f), "
+        "pearson=%.4f (shuffled %.4f), spearman=%.4f (shuffled %.4f), "
+        "raw_sd=%.4f (shuffled %.4f), constant_pairs=%d",
+        check["interaction_zero_ratio"],
+        check["shuffled_interaction_zero_ratio"],
+        check["interaction_pearson"],
+        check["shuffled_interaction_pearson"],
+        check["interaction_spearman"],
+        check["shuffled_interaction_spearman"],
+        check["raw_sd"],
+        check["shuffled_raw_sd"],
+        report["constant_pairs"],
+    )
     return payload

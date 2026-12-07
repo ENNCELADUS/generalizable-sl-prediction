@@ -289,6 +289,20 @@ def test_the_second_order_config_loads_and_refuses_bad_keys_or_steps(tmp_path):
     }
     assert config["ridge"]["alphas"] == [1, 10, 100, 1000, 10000, 100000]
     assert config["natloss"]["rank"] == 8
+    assert config["natloss_v2"] == {
+        "width": 64,
+        "hidden": 128,
+        "rank": 32,
+        "min_loss_lines": 20,
+        "min_loss_lineages": 3,
+        "min_intact_lines": 20,
+        "holdout_folds": 10,
+        "batch": 4096,
+        "learning_rate": 1.0e-3,
+        "weight_decay": 0.01,
+        "max_epochs": 30,
+        "patience": 4,
+    }
 
     # unknown step refused by parser
     with pytest.raises(SystemExit):
@@ -316,6 +330,26 @@ def test_the_second_order_config_loads_and_refuses_bad_keys_or_steps(tmp_path):
         broken = {**config, "reporters_v2": {**config["reporters_v2"], key: bad_val}}
         bad.write_text(yaml.safe_dump(broken))
         with pytest.raises(ValueError, match=f"reporters_v2\\.{key}"):
+            second_order.load_config(bad)
+
+    # bad natloss_v2 fields refused by load_config
+    for key, bad_val in (
+        ("width", 0),
+        ("hidden", 0),
+        ("rank", 0),
+        ("min_loss_lines", 0),
+        ("min_loss_lineages", 0),
+        ("min_intact_lines", 0),
+        ("holdout_folds", 1),
+        ("batch", 0),
+        ("learning_rate", 0.0),
+        ("weight_decay", -0.1),
+        ("max_epochs", 0),
+        ("patience", 0),
+    ):
+        broken = {**config, "natloss_v2": {**config["natloss_v2"], key: bad_val}}
+        bad.write_text(yaml.safe_dump(broken))
+        with pytest.raises(ValueError, match=f"natloss_v2\\.{key}"):
             second_order.load_config(bad)
 
 
@@ -3568,6 +3602,15 @@ def test_second_order_r2_reexports_match_module():
     assert second_order.reporters_v2 is second_order_r2.reporters_v2
     assert second_order.save_reporter_sets is second_order_r2.save_reporter_sets
     assert second_order.load_reporter_sets is second_order_r2.load_reporter_sets
+    assert second_order.natloss_pairs_v2 is second_order_r2.natloss_pairs_v2
+    assert second_order.NatlossContrastData is second_order_r2.NatlossContrastData
+    assert (
+        second_order.natloss_contrast_examples
+        is second_order_r2.natloss_contrast_examples
+    )
+    assert second_order.NatlossContrastModel is second_order_r2.NatlossContrastModel
+    assert second_order.fit_natloss_v2 is second_order_r2.fit_natloss_v2
+    assert second_order.natloss_v2 is second_order_r2.natloss_v2
 
 
 def test_stratify_channel_handles_empty_stratum_and_nan_centring():
@@ -4119,3 +4162,631 @@ def test_reporters_v2_oracle_zeros_missing_lines_after_centring(tmp_path, monkey
     assert loaded.shape == (len(ctx.sl), len(keys_saved), 3)
     assert missing == ["SL_NO_GE"]
     assert np.all(loaded[ctx.sl.index("SL_NO_GE")] == 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Revision 2 Task 3: true contrastive natural-loss interaction (natloss_v2)
+# ---------------------------------------------------------------------------
+
+
+def _natloss_v2_world(
+    tmp_path: Path,
+    *,
+    genes: list[str],
+    selective: list[str],
+    fit: list[str],
+    sl_train: list[str],
+    sl_held: list[str],
+    rows: pd.DataFrame,
+    paralogs: pd.DataFrame,
+    complexes: pd.DataFrame,
+    measured: pd.DataFrame,
+    stack: pd.DataFrame,
+    lineages: dict[str, str] | None = None,
+    patients: dict[str, str] | None = None,
+    embed_dim: int = 8,
+    source_dims: tuple[int, int] = (4, 4),
+    seed: int = 0,
+    natloss_v2_overrides: dict[str, object] | None = None,
+) -> second_order.FitContext:
+    """Build a synthetic FitContext for ``natloss_v2`` tests with multi-lineage
+    metadata and Wave 1 ``residuals/{measured,stack}.parquet``."""
+    all_lines = [*fit, *sl_train, *sl_held]
+    ctx, _ = _natloss_world(
+        tmp_path,
+        genes=genes,
+        selective=selective,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        measured=measured,
+        linear=stack,
+        patients=patients,
+        embed_dim=embed_dim,
+        source_dims=source_dims,
+        seed=seed,
+    )
+    if lineages is not None:
+        ctx.base.models["lineage"] = [lineages.get(m, "Lung") for m in all_lines]
+    else:
+        default_lins = ("Lung", "Breast", "Colon", "Skin")
+        ctx.base.models["lineage"] = [
+            default_lins[i % len(default_lins)] for i in range(len(all_lines))
+        ]
+    if natloss_v2_overrides:
+        ctx.config["natloss_v2"].update(natloss_v2_overrides)
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    stack.loc[all_lines, genes].astype(np.float32).to_parquet(res_dir / "stack.parquet")
+    return ctx
+
+
+def test_natloss_v2_pairs_exclude_anchor_non_partner_pairs_and_enforce_multi_lineage(
+    tmp_path,
+):
+    genes = [
+        "A_OK",
+        "A_ONE_LIN",
+        "A_ALL_LOST",
+        "A_RARE",
+        "B_PAR",
+        "B_CPLX",
+        "B_COMB",
+        "B_ANC_ONLY",
+        "B_NONSEL",
+    ]
+    selective = [g for g in genes if g != "B_NONSEL"]
+    fit = [f"F{i}" for i in range(40)]
+    all_lines = [*fit, "SL0", "SL1"]
+    zeros = pd.DataFrame(0.0, index=all_lines, columns=genes)
+
+    # 4 OncoTree lineages across the 40 fit lines (10 lines each).
+    lineages = {m: f"Lin{i // 10}" for i, m in enumerate(fit)}
+    lineages["SL0"] = "Lin0"
+    lineages["SL1"] = "Lin1"
+
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A_OK", "A_ONE_LIN", "A_ALL_LOST", "A_RARE", "A_OK"],
+            "paralog": ["B_PAR", "B_PAR", "B_PAR", "B_PAR", "B_NONSEL"],
+            "identity": [80.0] * 5,
+        }
+    )
+    complexes = pd.DataFrame(
+        {
+            "complex_id": [1, 1, 1],
+            "gene": ["A_OK", "B_CPLX", "B_NONSEL"],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "val", "val"],
+            "model_id": ["SL0", "SL0", "SL1", "SL1"],
+            "design": ["combinatorial", "anchor", "anchor", "anchor"],
+            "condition": ["genetic"] * 4,
+            "study_id": ["S0"] * 4,
+            "list_id": ["S0:SL0", "S0:SL0:a", "S0:SL1:a", "S0:SL1:d"],
+            "gene_a": ["A_OK", "A_OK", "A_OK", "drug:olaparib"],
+            "gene_b": ["B_COMB", "B_ANC_ONLY", "B_PAR", "B_COMB"],
+            "label": [1, 0, 1, 0],
+        }
+    )
+    ctx = _natloss_v2_world(
+        tmp_path,
+        genes=genes,
+        selective=selective,
+        fit=fit,
+        sl_train=["SL0"],
+        sl_held=["SL1"],
+        rows=rows,
+        paralogs=paralogs,
+        complexes=complexes,
+        measured=zeros,
+        stack=zeros,
+        lineages=lineages,
+        natloss_v2_overrides={
+            "min_loss_lines": 8,
+            "min_loss_lineages": 3,
+            "min_intact_lines": 8,
+        },
+    )
+    keys, _ = second_order.pair_keys(rows)
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    # A_OK: lost in 12 lines across 3 lineages (Lin0/1/2), 28 intact >= 8
+    loss.loc[fit[0:4] + fit[10:14] + fit[20:24], "A_OK"] = True
+    # B_COMB: also eligible A (12 lost, 3 lineages, 28 intact) -> reverse comb pair
+    loss.loc[fit[0:4] + fit[10:14] + fit[20:24], "B_COMB"] = True
+    # A_ONE_LIN: lost in 10 lines, all in Lin0 (1 lineage < 3) -> EXCLUDED
+    loss.loc[fit[0:10], "A_ONE_LIN"] = True
+    # A_ALL_LOST: lost in 35 lines across 4 lineages, only 5 intact < 8 -> EXCLUDED
+    loss.loc[fit[:35], "A_ALL_LOST"] = True
+    # A_RARE: lost in 6 lines across 3 lineages (6 < 8) -> EXCLUDED
+    loss.loc[fit[0:2] + fit[10:12] + fit[20:22], "A_RARE"] = True
+
+    pair_a, pair_b = second_order.natloss_pairs_v2(ctx, keys, loss)
+    assert pair_a.dtype == np.int64 and pair_b.dtype == np.int64
+    pos_pairs = list(zip(pair_a.tolist(), pair_b.tolist(), strict=True))
+    assert pos_pairs == sorted(set(pos_pairs))
+    named = {(genes[a], genes[b]) for a, b in pos_pairs}
+    # Included: paralog (A_OK, B_PAR), complex (A_OK, B_CPLX), combinatorial
+    # (A_OK, B_COMB) & reverse.
+    # Excluded: genome-wide anchor-only (A_OK, B_ANC_ONLY), single-lineage A_ONE_LIN,
+    # all-lost A_ALL_LOST, rare A_RARE, non-selective B_NONSEL, drug:olaparib.
+    assert named == {
+        ("A_OK", "B_PAR"),
+        ("A_OK", "B_CPLX"),
+        ("A_OK", "B_COMB"),
+        ("B_COMB", "A_OK"),
+    }
+
+
+def test_natloss_v2_does_not_recenter_holdout_targets(tmp_path):
+    genes = ["A", "B", "C"]
+    fit = [f"F{i}" for i in range(24)]
+    all_lines = [*fit, "SL0", "SL1"]
+    rng = np.random.default_rng(707)
+
+    measured = pd.DataFrame(
+        rng.normal(0.0, 1.0, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    stack = pd.DataFrame(
+        rng.normal(0.0, 0.5, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "val"],
+            "model_id": ["SL0", "SL1"],
+            "design": ["combinatorial", "combinatorial"],
+            "condition": ["genetic", "genetic"],
+            "study_id": ["S0", "S0"],
+            "list_id": ["S0:SL0", "S0:SL1"],
+            "gene_a": ["A", "A"],
+            "gene_b": ["B", "B"],
+            "label": [1, 0],
+        }
+    )
+    paralogs = pd.DataFrame({"gene": ["A"], "paralog": ["C"], "identity": [75.0]})
+    ctx = _natloss_v2_world(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=["SL0"],
+        sl_held=["SL1"],
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        measured=measured,
+        stack=stack,
+        natloss_v2_overrides={
+            "rank": 4,
+            "min_loss_lines": 4,
+            "min_loss_lineages": 2,
+            "min_intact_lines": 4,
+            "holdout_folds": 4,
+        },
+    )
+    holdout = second_order.natloss_holdout(
+        ctx, n_folds=int(ctx.config["natloss_v2"]["holdout_folds"])
+    )
+    holdout_set = set(holdout)
+    train_lines = [m for m in fit if m not in holdout_set]
+
+    # Add a large constant shift (+5.0) to holdout measured values for B:
+    # if holdout targets were recentered on holdout, that shift would disappear!
+    measured.loc[holdout, "B"] = measured.loc[holdout, "B"] + 5.0
+    # Put a NaN on one holdout line for B to verify NaNs stay NaN (not filled).
+    measured.loc[holdout[0], "B"] = np.nan
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    measured.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+
+    # Plant different loss rates on train (6/18 = 1/3) vs holdout (5/6).
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    loss.loc[train_lines[:6], "A"] = True
+    loss.loc[holdout[:5], "A"] = True
+
+    data = second_order.natloss_contrast_examples(ctx, loss, holdout)
+    assert list(data.lines) == fit
+    assert data.is_holdout.sum() == len(holdout)
+
+    # l_bar_a must equal training-side loss rate ONLY (6/18 = 1/3), NOT overall (11/24)
+    # and NOT holdout (5/6).
+    a_loc = int(data.pair_a_local[0])
+    expected_l_bar = 6.0 / len(train_lines)
+    np.testing.assert_allclose(float(data.l_bar_a[a_loc]), expected_l_bar, rtol=1e-6)
+
+    # l_tilde_a and weight_a on holdout lines use the training-side l_bar_a ONLY.
+    ho_mask = data.is_holdout
+    lost_ho = loss.loc[fit, "A"].to_numpy(dtype=bool)[ho_mask]
+    np.testing.assert_allclose(
+        data.l_tilde_a[ho_mask, a_loc],
+        lost_ho.astype(np.float32) - expected_l_bar,
+        rtol=1e-6,
+        atol=1e-6,
+    )
+    expected_w_ho = np.where(
+        lost_ho, 0.5 / expected_l_bar, 0.5 / (1.0 - expected_l_bar)
+    )
+    np.testing.assert_allclose(
+        data.weight_a[ho_mask, a_loc], expected_w_ho, rtol=1e-6, atol=1e-6
+    )
+
+    # Holdout target e_B(c) == measured - stack exactly (no holdout-side recentering!)
+    b_pos = genes.index("B")
+    b_loc = int(np.flatnonzero(data.b_genes == b_pos)[0])
+    meas_f32 = measured.loc[fit, "B"].to_numpy(dtype=np.float32)
+    stack_f32 = stack.loc[fit, "B"].to_numpy(dtype=np.float32)
+    expected_e_b = meas_f32 - stack_f32
+    assert np.isnan(data.e_b[fit.index(holdout[0]), b_loc])
+    finite = np.isfinite(expected_e_b)
+    np.testing.assert_allclose(
+        data.e_b[finite, b_loc], expected_e_b[finite], rtol=1e-6, atol=1e-6
+    )
+    # Mean of holdout e_B retains the +5.0 shift (not centered to 0).
+    ho_valid = ho_mask & np.isfinite(data.e_b[:, b_loc])
+    assert float(data.e_b[ho_valid, b_loc].mean()) > 3.0
+
+
+def _plant_contrastive_world(
+    tmp_path: Path, *, with_interaction: bool, seed: int = 808
+) -> tuple[second_order.FitContext, pd.DataFrame]:
+    """Synthetic world with 96 fit lines, 8 A genes paired with 16 dedicated B
+    genes (2 B partners per A, no cross-A interference on intact lines), strong
+    first-order B-only slope ``<gamma_B, h_c>``, and optional planted second-order
+    contrastive interaction ``lost_A * (alpha_AB + <beta_AB, h_c>)``."""
+    a_genes = [f"A{i}" for i in range(8)]
+    b_genes = [f"B{i}" for i in range(16)]
+    extra_genes = ["U0", "U1"]
+    genes = [*a_genes, *b_genes, *extra_genes]
+    fit = [f"F{i}" for i in range(96)]
+    sl_train = ["SL0", "SL1"]
+    sl_held = ["SL2", "SL3"]
+    all_lines = [*fit, *sl_train, *sl_held]
+    zeros = pd.DataFrame(0.0, index=all_lines, columns=genes)
+
+    # Each A_k has two dedicated paralog partners B_{2k}, B_{2k+1}.
+    pair_a_names = [a_genes[k] for k in range(8) for _ in range(2)]
+    pair_b_names = [b_genes[2 * k + j] for k in range(8) for j in range(2)]
+    b_to_a = dict(zip(pair_b_names, pair_a_names, strict=True))
+    paralogs = pd.DataFrame(
+        {
+            "gene": pair_a_names,
+            "paralog": pair_b_names,
+            "identity": [75.0] * len(pair_a_names),
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "train", "val", "test"],
+            "model_id": ["SL0", "SL0", "SL1", "SL2", "SL3"],
+            "design": [
+                "combinatorial",
+                "combinatorial",
+                "anchor",
+                "anchor",
+                "anchor",
+            ],
+            "condition": ["genetic"] * 5,
+            "study_id": ["S0"] * 5,
+            "list_id": ["S0:SL0", "S0:SL0", "S0:SL1", "S0:SL2", "S0:SL3"],
+            "gene_a": ["A0", "U0", "A0", "B0", "drug:olaparib"],
+            "gene_b": ["B0", "U1", "B0", "A0", "B0"],
+            "label": [1, 0, 1, 1, 0],
+        }
+    )
+    ctx = _natloss_v2_world(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        measured=zeros,
+        stack=zeros,
+        embed_dim=8,
+        source_dims=(4, 4),
+        seed=seed,
+        natloss_v2_overrides={
+            "width": 32,
+            "hidden": 64,
+            "rank": 4,
+            "min_loss_lines": 10,
+            "min_loss_lineages": 3,
+            "min_intact_lines": 10,
+            "holdout_folds": 4,
+            "batch": 32,
+            "learning_rate": 5e-3,
+            "weight_decay": 0.01,
+            "max_epochs": 40,
+            "patience": 5,
+        },
+    )
+
+    holdout = second_order.natloss_holdout(
+        ctx, n_folds=int(ctx.config["natloss_v2"]["holdout_folds"])
+    )
+    holdout_set = set(holdout)
+    train_lines = [m for m in fit if m not in holdout_set]
+
+    rng = np.random.default_rng(seed + 1)
+    # Each A_k is lost in ~40% of both train and holdout lines across all 4 lineages.
+    loss = pd.DataFrame(False, index=fit, columns=genes, dtype=bool)
+    for k, a_gene in enumerate(a_genes):
+        tr_idx = rng.choice(
+            len(train_lines), size=int(0.4 * len(train_lines)), replace=False
+        )
+        ho_idx = rng.choice(len(holdout), size=int(0.4 * len(holdout)), replace=False)
+        for idx in tr_idx.tolist():
+            loss.loc[train_lines[idx], a_gene] = True
+        for idx in ho_idx.tolist():
+            loss.loc[holdout[idx], a_gene] = True
+
+    states = second_order.line_states(ctx, rank=int(ctx.config["natloss_v2"]["rank"]))
+    h_fit = states.loc[fit].to_numpy(dtype=np.float64)  # (96, 4)
+
+    v1, p1 = ctx.data.sources["source_a"]
+    v2, p2 = ctx.data.sources["source_b"]
+    feat = (v1.numpy() * p1.numpy()[:, None] + v2.numpy() * p2.numpy()[:, None]).astype(
+        np.float64
+    )
+    w_gamma = rng.normal(0.0, 1.2, size=(4, 4))
+    w_a = rng.normal(0.0, 1.0, size=(4, 4))
+    w_b = rng.normal(0.0, 1.0, size=(4, 4))
+    w_ab = rng.normal(0.0, 1.0, size=(4, 4))
+    w_alpha = rng.normal(0.0, 0.5, size=4)
+    gene_pos = {g: i for i, g in enumerate(genes)}
+
+    stack = pd.DataFrame(
+        rng.normal(0.0, 0.3, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    measured = pd.DataFrame(
+        stack.to_numpy(dtype=np.float64)
+        + rng.normal(0.0, 0.08, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    for li, m in enumerate(fit):
+        for b_g in b_genes:
+            vb = feat[gene_pos[b_g]]
+            # Strong first-order B-only main effect present in EVERY line
+            main_b = float(np.dot(w_gamma @ vb, h_fit[li]))
+            inter = 0.0
+            a_g = b_to_a[b_g]
+            if with_interaction and bool(loss.loc[m, a_g]):
+                va = feat[gene_pos[a_g]]
+                alpha_ab = float(np.dot(w_alpha, va * vb))
+                beta_ab = w_a @ va + w_b @ vb + w_ab @ (va * vb)
+                inter = alpha_ab + float(np.dot(beta_ab, h_fit[li]))
+            measured.loc[m, b_g] = (
+                float(stack.loc[m, b_g]) + main_b + inter + float(rng.normal(0.0, 0.08))
+            )
+
+    res_dir = Path(ctx.config["out"]) / "residuals"
+    measured.loc[all_lines, genes].astype(np.float32).to_parquet(
+        res_dir / "measured.parquet"
+    )
+    stack.loc[all_lines, genes].astype(np.float32).to_parquet(res_dir / "stack.parquet")
+    return ctx, loss
+
+
+def test_natloss_v2_recovers_planted_contrastive_slope_and_ignores_first_order_b_effect(
+    tmp_path,
+):
+    import torch
+
+    # Case 1: Strong first-order B-only slope PLUS planted contrastive interaction.
+    ctx_sig, loss_sig = _plant_contrastive_world(
+        tmp_path / "signal", with_interaction=True, seed=808
+    )
+    settings_sig = ctx_sig.config["natloss_v2"]
+    holdout_sig = second_order.natloss_holdout(
+        ctx_sig, n_folds=int(settings_sig["holdout_folds"])
+    )
+    states_sig = second_order.line_states(ctx_sig, rank=int(settings_sig["rank"]))
+    data_sig = second_order.natloss_contrast_examples(ctx_sig, loss_sig, holdout_sig)
+    sources_sig = second_order.natloss_sources(ctx_sig)
+
+    model_true, rep_true = second_order.fit_natloss_v2(
+        data_sig,
+        states_sig,
+        sources_sig,
+        settings_sig,
+        shuffled=False,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+    _, rep_shuf = second_order.fit_natloss_v2(
+        data_sig,
+        states_sig,
+        sources_sig,
+        settings_sig,
+        shuffled=True,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+    assert rep_true["interaction_zero_ratio"] < 0.5
+    assert rep_true["interaction_pearson"] > 0.5
+    assert rep_true["interaction_spearman"] > 0.5
+    assert rep_true["raw_sd"] > 0.1
+    # Shuffled control keeps B's main effect intact (overall_zero_ratio < 0.9)
+    # while breaking the pair interaction.
+    assert rep_shuf["interaction_zero_ratio"] > rep_true["interaction_zero_ratio"] + 0.3
+    assert rep_true["interaction_pearson"] > rep_shuf["interaction_pearson"] + 0.3
+
+    # Case 2: Pure first-order B-only world (no second-order interaction) ->
+    # gamma absorbs the B-only slope, beta stays near 0.
+    ctx_main, loss_main = _plant_contrastive_world(
+        tmp_path / "main_only", with_interaction=False, seed=809
+    )
+    settings_main = ctx_main.config["natloss_v2"]
+    holdout_main = second_order.natloss_holdout(
+        ctx_main, n_folds=int(settings_main["holdout_folds"])
+    )
+    states_main = second_order.line_states(ctx_main, rank=int(settings_main["rank"]))
+    data_main = second_order.natloss_contrast_examples(
+        ctx_main, loss_main, holdout_main
+    )
+    sources_main = second_order.natloss_sources(ctx_main)
+
+    model_main, rep_main = second_order.fit_natloss_v2(
+        data_main,
+        states_main,
+        sources_main,
+        settings_main,
+        shuffled=False,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+    # Overall model explains the strong first-order B-only slope well,
+    # while beta produces near-zero interaction predictions.
+    assert rep_main["overall_zero_ratio"] < 0.3
+    assert rep_main["interaction_zero_ratio"] >= 0.9
+    with torch.no_grad():
+        a_t = torch.as_tensor(data_main.pair_a, dtype=torch.long)
+        b_t = torch.as_tensor(data_main.pair_b, dtype=torch.long)
+        beta_norm_main = float(model_main.beta(a_t, b_t).abs().mean().item())
+        beta_norm_sig = float(
+            model_true.beta(
+                torch.as_tensor(data_sig.pair_a, dtype=torch.long),
+                torch.as_tensor(data_sig.pair_b, dtype=torch.long),
+            )
+            .abs()
+            .mean()
+            .item()
+        )
+    assert beta_norm_main < 0.25 * beta_norm_sig
+
+
+def test_natloss_v2_channel_is_stratified_and_symmetric_on_combinatorial_rows(
+    tmp_path, monkeypatch
+):
+    import torch
+
+    ctx, loss = _plant_contrastive_world(
+        tmp_path / "chan", with_interaction=True, seed=909
+    )
+    split_path = _write_split(
+        tmp_path / "split_natloss_v2.json",
+        {"train": [*ctx.fit, *ctx.training], "val": ["SL2"], "test": ["SL3"]},
+    )
+    monkeypatch.setattr(
+        second_order,
+        "natural_loss",
+        lambda c, gs: loss.reindex(columns=list(gs), fill_value=False),
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+
+    # Verify NatlossContrastModel.beta is directional in general.
+    torch.manual_seed(0)
+    probe = second_order.NatlossContrastModel(
+        ctx.data.sources, width=16, hidden=32, rank=4
+    )
+    assert not torch.allclose(
+        probe.beta(torch.tensor([0]), torch.tensor([4])),
+        probe.beta(torch.tensor([4]), torch.tensor([0])),
+    )
+
+    assert (
+        second_order.main(["dummy.yaml", "--steps", "natloss_v2", "--device", "cpu"])
+        == 0
+    )
+
+    out_dir = Path(ctx.config["out"])
+    manifest = json.loads((out_dir / "manifest.json").read_text())
+    assert "natloss_v2" in manifest["steps"]
+    payload = manifest["steps"]["natloss_v2"]
+    for req_key in (
+        "interaction_zero_ratio",
+        "interaction_pearson",
+        "interaction_spearman",
+        "raw_sd",
+        "shuffled_interaction_zero_ratio",
+        "shuffled_interaction_pearson",
+        "shuffled_interaction_spearman",
+        "shuffled_raw_sd",
+        "pairs",
+        "a_genes",
+        "holdout_lines",
+        "sd",
+        "strata",
+    ):
+        assert req_key in payload
+
+    chan_dir = out_dir / "natloss_contrast_v2"
+    values = np.load(chan_dir / "values.npy").astype(np.float64)
+    keys = pd.read_parquet(chan_dir / "pairs.parquet")
+    report = json.loads((chan_dir / "report.json").read_text())
+
+    assert values.shape == (len(ctx.sl), len(keys), 3)
+    assert report["width"] == 3
+    assert report["centring"] == "fit"
+    assert report["lines_without_value"] == []
+    assert report["strata"] == [0, 1, 2]
+
+    def key_row(ga: str, gb: str, comb: bool) -> int:
+        matches = keys.index[
+            (keys["gene_a"] == ga)
+            & (keys["gene_b"] == gb)
+            & (keys["combinatorial"] == comb)
+        ].tolist()
+        assert len(matches) == 1
+        return int(matches[0])
+
+    # (A0, B0, comb=True) -> comb_paralog (stratum 0)
+    # (U0, U1, comb=True) -> comb_other (stratum 1)
+    # (A0, B0, comb=False) & (B0, A0, comb=False) -> anchor (stratum 2)
+    # (drug:olaparib, B0, comb=False) -> zero everywhere
+    comb_par_i = key_row("A0", "B0", True)
+    comb_oth_i = key_row("U0", "U1", True)
+    anc_ab_i = key_row("A0", "B0", False)
+    anc_ba_i = key_row("B0", "A0", False)
+    drug_i = key_row("drug:olaparib", "B0", False)
+
+    # Stratum isolation
+    assert np.any(values[:, comb_par_i, 0] != 0.0)
+    assert np.all(values[:, comb_par_i, 1:] == 0.0)
+    assert np.any(values[:, comb_oth_i, 1] != 0.0)
+    assert np.all(values[:, comb_oth_i, [0, 2]] == 0.0)
+    assert np.any(values[:, anc_ab_i, 2] != 0.0)
+    assert np.all(values[:, anc_ab_i, :2] == 0.0)
+    assert np.all(values[:, drug_i, :] == 0.0)
+
+    # Anchor rows are directional
+    assert not np.allclose(values[:, anc_ab_i, 2], values[:, anc_ba_i, 2], atol=1e-2)
+
+    # Combinatorial row (rescaled by its stratum SD) equals the exact symmetric average
+    # of both anchor directions (rescaled by anchor stratum SD).
+    sd_par = float(report["stratum_sd"]["0"][0])
+    sd_anc = float(report["stratum_sd"]["2"][0])
+    np.testing.assert_allclose(
+        values[:, comb_par_i, 0] * sd_par,
+        0.5 * (values[:, anc_ab_i, 2] + values[:, anc_ba_i, 2]) * sd_anc,
+        rtol=1e-2,
+        atol=1e-2,
+    )
+
+    # Fail-closed reader round-trip
+    loaded, _, missing = second_order.read_pair_channel(
+        chan_dir, ctx.sl, ctx.data.rows, ctx.fit, split_path
+    )
+    assert missing == []
+    assert loaded.shape == (len(ctx.sl), len(keys), 3)
