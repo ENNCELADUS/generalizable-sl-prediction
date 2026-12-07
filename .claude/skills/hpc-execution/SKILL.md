@@ -44,6 +44,10 @@ Git on the H20 is 2.56.1, built from source (without the Rust parts) into `/2023
 shared disk; `/usr/local/bin/git` in each container is a link to it, and `hpc/pull.sh` calls it by its full path. A
 recreated container has only its own git 2.25.1 until the link is made again:
 `ln -sfn /2023533015/.local/git-2.56.1/bin/git /usr/local/bin/git`.
+Its HTTPS helper also needs the system library `libcurl-gnutls.so.4` (package `libcurl3-gnutls`), which a new
+container may lack (`git-remote-https: libcurl-gnutls.so.4: cannot open shared object file`). Install it with
+`chmod 1777 /tmp && apt-get update && apt-get install -y libcurl3-gnutls`: `apt` reaches the Ubuntu mirrors, and it
+fails with "Couldn't create temporary file" while `/tmp` is not `1777`. Port 30838 was set up this way on 2026-12-07.
 
 The checkout drifts: read
 `git branch --show-current`, `git log -1` and `git status --short` before assuming your code is present, and never discard

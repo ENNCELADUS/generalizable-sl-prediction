@@ -1534,7 +1534,7 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
 - **Runs.** The default and four arms at seeds 0 to 2 (`<config>_seed{0,1,2}_idgap_w1`, 15 runs, none failed; H20
   worktree `/2023533015/VCC_Project_second_order`, code `e014066`); reports
   `outputs/sl/late_fusion/late_fusion_idgap_w1_seeds012_meanscore/` (`configs/sl/late_fusion_idgap_w1.yaml`, with
-  `other_lines: 4`, code `5cdf5e6`) and `outputs/sl/benchmark_baselines/benchmark_idgap_w1_seeds012/`. Local record:
+  `other_lines: 4`, code `5cdf5e6`) and `outputs/sl/benchmark_baselines/benchmark_idgap_w1_seeds012_meanscore/` (code `fbce539`). Local record:
   `results/sl_idgap_w1/summary.html`.
 - **Results** (mean of three seeds; mean of the four metrics):
 
@@ -1590,8 +1590,9 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
   5. *The default does not use its own line* (+0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008], equal to §18.1). The
      first report of this study gave +0.011 / +0.010 because `late_fusion` then took the mean of the metrics of the
      four other-line scores; it now takes the metrics of their mean score, the control of §18.1, and the mean score of
-     four inputs is an ensemble that gains about +0.007. The harness's `scorer_means` (the `_other_lines` rows of
-     every harness report) still takes the mean of the metrics.
+     four inputs is an ensemble that gains about +0.007. The harness's `scorer_means` (the `_other_lines` rows) takes
+     the same mean score since `fbce539`, and its run of this study equals `late_fusion` for every arm; harness
+     reports before it (§5 to §18) hold the mean of the metrics, which is up to about +0.007 higher.
 - **Not run:** the second wave of the plan (a low-rank model of the natural loss, one Hallmark scalar, DNA partner
   loss). Coverage for it (`coverage.json`): a gene of the pair is lost in 10 fit lines or more for
   76.0% of the pair keys; the two genes are in one Hallmark set for
