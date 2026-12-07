@@ -1036,8 +1036,8 @@ CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decouple
 `sl-second-order` (`src.experiments.sl.second_order`, `configs/sl/second_order.yaml`) writes the channel caches that
 `model.pair_channels` reads ([card](../docs/data/gene-in-line-features.md)) under
 `data/sl_gene_in_line/v2/second_order/`. Each step reads the default's data (`configs/sl/encoder_stack_decoupled.yaml`)
-on CPU and adds its record to `manifest.json`. Run the steps in this sequence: `reporters` reads the tables of
-`residuals`.
+on CPU and adds its record to `manifest.json`. Run the steps in this sequence: `reporters` and `natloss` read the tables
+of `residuals`. `natloss` fits a model (GPU with `--device cuda`) and records its cache check in the manifest.
 
 ```bash
 for STEP in residuals reporters coverage; do
@@ -1050,6 +1050,17 @@ for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag 
   configs/sl/idgap_reporter_linear_gated.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1.yaml --run-id late_fusion_idgap_w1_seeds012_meanscore
 hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1.yaml --run-id benchmark_idgap_w1_seeds012_meanscore
+
+# Wave 2 (SL protocol §19.2): the Hallmark and DNA partner-loss caches (CPU), the natural-loss cache (GPU), the three
+# arms at three seeds (run ids `<config>_seed{0,1,2}_idgap_w2`; the base is the Wave 1 runs), then the two reports (CPU)
+for STEP in hallmark dna_partner_loss; do
+  OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps $STEP
+done
+CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss --device cuda
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag idgap_w2 configs/sl/idgap_natloss_lowrank_stack.yaml \
+  configs/sl/idgap_pathway_hallmark1.yaml configs/sl/idgap_dna_partner_loss.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w2.yaml --run-id late_fusion_idgap_w2_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2.yaml --run-id benchmark_idgap_w2_seeds012
 ```
 
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,

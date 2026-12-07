@@ -1,0 +1,137 @@
+# Second-order identification Wave 2 (docs/specs/2026-12-06-sl-second-order-identification-design.md §5):
+# the base (the Wave 1 runs of Stack-Large alone with the pair head in two parts, `--tag idgap_w1`) and the three
+# Wave 2 arms (`--tag idgap_w2`, seeds 0 to 2), each with its four other-line controls (`_other_line*`) and their mean
+# score (`_other_lines`, `scorer_means`). Gives Table 6 cross-line ordering and the training rows (anti-goal 1) beside
+# the per-seed paired differences (own minus four other lines; arm minus base at the same seed).
+#   hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2.yaml --run-id benchmark_idgap_w2_seeds012  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  # Base: Stack-Large alone with the pair head in two parts (the Wave 1 runs)
+  encoder_stack_decoupled_s0: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s1: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s2: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding.parquet
+  # Natural-loss low-rank arm
+  idgap_natloss_lowrank_stack_s0: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed0_idgap_w2/scores/embedding.parquet
+  idgap_natloss_lowrank_stack_s1: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed1_idgap_w2/scores/embedding.parquet
+  idgap_natloss_lowrank_stack_s2: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed2_idgap_w2/scores/embedding.parquet
+  # One-scalar Hallmark arm
+  idgap_pathway_hallmark1_s0: outputs/sl/embedding/idgap_pathway_hallmark1_seed0_idgap_w2/scores/embedding.parquet
+  idgap_pathway_hallmark1_s1: outputs/sl/embedding/idgap_pathway_hallmark1_seed1_idgap_w2/scores/embedding.parquet
+  idgap_pathway_hallmark1_s2: outputs/sl/embedding/idgap_pathway_hallmark1_seed2_idgap_w2/scores/embedding.parquet
+  # DNA partner-loss arm
+  idgap_dna_partner_loss_s0: outputs/sl/embedding/idgap_dna_partner_loss_seed0_idgap_w2/scores/embedding.parquet
+  idgap_dna_partner_loss_s1: outputs/sl/embedding/idgap_dna_partner_loss_seed1_idgap_w2/scores/embedding.parquet
+  idgap_dna_partner_loss_s2: outputs/sl/embedding/idgap_dna_partner_loss_seed2_idgap_w2/scores/embedding.parquet
+  # Other-line controls: base: Stack-Large alone with the pair head in two parts (the Wave 1 runs)
+  encoder_stack_decoupled_s0_other_line: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line.parquet
+  encoder_stack_decoupled_s0_other_line_2: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line_2.parquet
+  encoder_stack_decoupled_s0_other_line_3: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line_3.parquet
+  encoder_stack_decoupled_s0_other_line_4: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding_other_line_4.parquet
+  encoder_stack_decoupled_s1_other_line: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line.parquet
+  encoder_stack_decoupled_s1_other_line_2: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line_2.parquet
+  encoder_stack_decoupled_s1_other_line_3: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line_3.parquet
+  encoder_stack_decoupled_s1_other_line_4: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding_other_line_4.parquet
+  encoder_stack_decoupled_s2_other_line: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line.parquet
+  encoder_stack_decoupled_s2_other_line_2: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line_2.parquet
+  encoder_stack_decoupled_s2_other_line_3: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line_3.parquet
+  encoder_stack_decoupled_s2_other_line_4: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding_other_line_4.parquet
+  # Other-line controls: natural-loss low-rank arm
+  idgap_natloss_lowrank_stack_s0_other_line: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed0_idgap_w2/scores/embedding_other_line.parquet
+  idgap_natloss_lowrank_stack_s0_other_line_2: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed0_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_natloss_lowrank_stack_s0_other_line_3: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed0_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_natloss_lowrank_stack_s0_other_line_4: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed0_idgap_w2/scores/embedding_other_line_4.parquet
+  idgap_natloss_lowrank_stack_s1_other_line: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed1_idgap_w2/scores/embedding_other_line.parquet
+  idgap_natloss_lowrank_stack_s1_other_line_2: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed1_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_natloss_lowrank_stack_s1_other_line_3: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed1_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_natloss_lowrank_stack_s1_other_line_4: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed1_idgap_w2/scores/embedding_other_line_4.parquet
+  idgap_natloss_lowrank_stack_s2_other_line: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed2_idgap_w2/scores/embedding_other_line.parquet
+  idgap_natloss_lowrank_stack_s2_other_line_2: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed2_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_natloss_lowrank_stack_s2_other_line_3: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed2_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_natloss_lowrank_stack_s2_other_line_4: outputs/sl/embedding/idgap_natloss_lowrank_stack_seed2_idgap_w2/scores/embedding_other_line_4.parquet
+  # Other-line controls: one-scalar Hallmark arm
+  idgap_pathway_hallmark1_s0_other_line: outputs/sl/embedding/idgap_pathway_hallmark1_seed0_idgap_w2/scores/embedding_other_line.parquet
+  idgap_pathway_hallmark1_s0_other_line_2: outputs/sl/embedding/idgap_pathway_hallmark1_seed0_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_pathway_hallmark1_s0_other_line_3: outputs/sl/embedding/idgap_pathway_hallmark1_seed0_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_pathway_hallmark1_s0_other_line_4: outputs/sl/embedding/idgap_pathway_hallmark1_seed0_idgap_w2/scores/embedding_other_line_4.parquet
+  idgap_pathway_hallmark1_s1_other_line: outputs/sl/embedding/idgap_pathway_hallmark1_seed1_idgap_w2/scores/embedding_other_line.parquet
+  idgap_pathway_hallmark1_s1_other_line_2: outputs/sl/embedding/idgap_pathway_hallmark1_seed1_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_pathway_hallmark1_s1_other_line_3: outputs/sl/embedding/idgap_pathway_hallmark1_seed1_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_pathway_hallmark1_s1_other_line_4: outputs/sl/embedding/idgap_pathway_hallmark1_seed1_idgap_w2/scores/embedding_other_line_4.parquet
+  idgap_pathway_hallmark1_s2_other_line: outputs/sl/embedding/idgap_pathway_hallmark1_seed2_idgap_w2/scores/embedding_other_line.parquet
+  idgap_pathway_hallmark1_s2_other_line_2: outputs/sl/embedding/idgap_pathway_hallmark1_seed2_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_pathway_hallmark1_s2_other_line_3: outputs/sl/embedding/idgap_pathway_hallmark1_seed2_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_pathway_hallmark1_s2_other_line_4: outputs/sl/embedding/idgap_pathway_hallmark1_seed2_idgap_w2/scores/embedding_other_line_4.parquet
+  # Other-line controls: dNA partner-loss arm
+  idgap_dna_partner_loss_s0_other_line: outputs/sl/embedding/idgap_dna_partner_loss_seed0_idgap_w2/scores/embedding_other_line.parquet
+  idgap_dna_partner_loss_s0_other_line_2: outputs/sl/embedding/idgap_dna_partner_loss_seed0_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_dna_partner_loss_s0_other_line_3: outputs/sl/embedding/idgap_dna_partner_loss_seed0_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_dna_partner_loss_s0_other_line_4: outputs/sl/embedding/idgap_dna_partner_loss_seed0_idgap_w2/scores/embedding_other_line_4.parquet
+  idgap_dna_partner_loss_s1_other_line: outputs/sl/embedding/idgap_dna_partner_loss_seed1_idgap_w2/scores/embedding_other_line.parquet
+  idgap_dna_partner_loss_s1_other_line_2: outputs/sl/embedding/idgap_dna_partner_loss_seed1_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_dna_partner_loss_s1_other_line_3: outputs/sl/embedding/idgap_dna_partner_loss_seed1_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_dna_partner_loss_s1_other_line_4: outputs/sl/embedding/idgap_dna_partner_loss_seed1_idgap_w2/scores/embedding_other_line_4.parquet
+  idgap_dna_partner_loss_s2_other_line: outputs/sl/embedding/idgap_dna_partner_loss_seed2_idgap_w2/scores/embedding_other_line.parquet
+  idgap_dna_partner_loss_s2_other_line_2: outputs/sl/embedding/idgap_dna_partner_loss_seed2_idgap_w2/scores/embedding_other_line_2.parquet
+  idgap_dna_partner_loss_s2_other_line_3: outputs/sl/embedding/idgap_dna_partner_loss_seed2_idgap_w2/scores/embedding_other_line_3.parquet
+  idgap_dna_partner_loss_s2_other_line_4: outputs/sl/embedding/idgap_dna_partner_loss_seed2_idgap_w2/scores/embedding_other_line_4.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # Line use: each run minus the mean score of its four other lines
+  - [encoder_stack_decoupled_s0, encoder_stack_decoupled_s0_other_lines]
+  - [encoder_stack_decoupled_s1, encoder_stack_decoupled_s1_other_lines]
+  - [encoder_stack_decoupled_s2, encoder_stack_decoupled_s2_other_lines]
+  - [idgap_natloss_lowrank_stack_s0, idgap_natloss_lowrank_stack_s0_other_lines]
+  - [idgap_natloss_lowrank_stack_s1, idgap_natloss_lowrank_stack_s1_other_lines]
+  - [idgap_natloss_lowrank_stack_s2, idgap_natloss_lowrank_stack_s2_other_lines]
+  - [idgap_pathway_hallmark1_s0, idgap_pathway_hallmark1_s0_other_lines]
+  - [idgap_pathway_hallmark1_s1, idgap_pathway_hallmark1_s1_other_lines]
+  - [idgap_pathway_hallmark1_s2, idgap_pathway_hallmark1_s2_other_lines]
+  - [idgap_dna_partner_loss_s0, idgap_dna_partner_loss_s0_other_lines]
+  - [idgap_dna_partner_loss_s1, idgap_dna_partner_loss_s1_other_lines]
+  - [idgap_dna_partner_loss_s2, idgap_dna_partner_loss_s2_other_lines]
+  # Arm minus base at the same seed
+  - [idgap_natloss_lowrank_stack_s0, encoder_stack_decoupled_s0]
+  - [idgap_natloss_lowrank_stack_s1, encoder_stack_decoupled_s1]
+  - [idgap_natloss_lowrank_stack_s2, encoder_stack_decoupled_s2]
+  - [idgap_pathway_hallmark1_s0, encoder_stack_decoupled_s0]
+  - [idgap_pathway_hallmark1_s1, encoder_stack_decoupled_s1]
+  - [idgap_pathway_hallmark1_s2, encoder_stack_decoupled_s2]
+  - [idgap_dna_partner_loss_s0, encoder_stack_decoupled_s0]
+  - [idgap_dna_partner_loss_s1, encoder_stack_decoupled_s1]
+  - [idgap_dna_partner_loss_s2, encoder_stack_decoupled_s2]
+scorer_means:
+  encoder_stack_decoupled_s0_other_lines: [encoder_stack_decoupled_s0_other_line, encoder_stack_decoupled_s0_other_line_2, encoder_stack_decoupled_s0_other_line_3, encoder_stack_decoupled_s0_other_line_4]
+  encoder_stack_decoupled_s1_other_lines: [encoder_stack_decoupled_s1_other_line, encoder_stack_decoupled_s1_other_line_2, encoder_stack_decoupled_s1_other_line_3, encoder_stack_decoupled_s1_other_line_4]
+  encoder_stack_decoupled_s2_other_lines: [encoder_stack_decoupled_s2_other_line, encoder_stack_decoupled_s2_other_line_2, encoder_stack_decoupled_s2_other_line_3, encoder_stack_decoupled_s2_other_line_4]
+  idgap_natloss_lowrank_stack_s0_other_lines: [idgap_natloss_lowrank_stack_s0_other_line, idgap_natloss_lowrank_stack_s0_other_line_2, idgap_natloss_lowrank_stack_s0_other_line_3, idgap_natloss_lowrank_stack_s0_other_line_4]
+  idgap_natloss_lowrank_stack_s1_other_lines: [idgap_natloss_lowrank_stack_s1_other_line, idgap_natloss_lowrank_stack_s1_other_line_2, idgap_natloss_lowrank_stack_s1_other_line_3, idgap_natloss_lowrank_stack_s1_other_line_4]
+  idgap_natloss_lowrank_stack_s2_other_lines: [idgap_natloss_lowrank_stack_s2_other_line, idgap_natloss_lowrank_stack_s2_other_line_2, idgap_natloss_lowrank_stack_s2_other_line_3, idgap_natloss_lowrank_stack_s2_other_line_4]
+  idgap_pathway_hallmark1_s0_other_lines: [idgap_pathway_hallmark1_s0_other_line, idgap_pathway_hallmark1_s0_other_line_2, idgap_pathway_hallmark1_s0_other_line_3, idgap_pathway_hallmark1_s0_other_line_4]
+  idgap_pathway_hallmark1_s1_other_lines: [idgap_pathway_hallmark1_s1_other_line, idgap_pathway_hallmark1_s1_other_line_2, idgap_pathway_hallmark1_s1_other_line_3, idgap_pathway_hallmark1_s1_other_line_4]
+  idgap_pathway_hallmark1_s2_other_lines: [idgap_pathway_hallmark1_s2_other_line, idgap_pathway_hallmark1_s2_other_line_2, idgap_pathway_hallmark1_s2_other_line_3, idgap_pathway_hallmark1_s2_other_line_4]
+  idgap_dna_partner_loss_s0_other_lines: [idgap_dna_partner_loss_s0_other_line, idgap_dna_partner_loss_s0_other_line_2, idgap_dna_partner_loss_s0_other_line_3, idgap_dna_partner_loss_s0_other_line_4]
+  idgap_dna_partner_loss_s1_other_lines: [idgap_dna_partner_loss_s1_other_line, idgap_dna_partner_loss_s1_other_line_2, idgap_dna_partner_loss_s1_other_line_3, idgap_dna_partner_loss_s1_other_line_4]
+  idgap_dna_partner_loss_s2_other_lines: [idgap_dna_partner_loss_s2_other_line, idgap_dna_partner_loss_s2_other_line_2, idgap_dna_partner_loss_s2_other_line_3, idgap_dna_partner_loss_s2_other_line_4]
+cross_line_ordering:
+  - encoder_stack_decoupled_s0
+  - encoder_stack_decoupled_s1
+  - encoder_stack_decoupled_s2
+  - idgap_natloss_lowrank_stack_s0
+  - idgap_natloss_lowrank_stack_s1
+  - idgap_natloss_lowrank_stack_s2
+  - idgap_pathway_hallmark1_s0
+  - idgap_pathway_hallmark1_s1
+  - idgap_pathway_hallmark1_s2
+  - idgap_dna_partner_loss_s0
+  - idgap_dna_partner_loss_s1
+  - idgap_dna_partner_loss_s2
+bulk_training_lines: true

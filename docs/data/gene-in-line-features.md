@@ -25,7 +25,7 @@ Format: `genes.json` (sorted `gene_a`/`gene_b` of `benchmark_v2/labels.parquet`,
 | `depmap_copy_number/` | `log2(relative CN + 1)` + deep-loss flag (`2^v - 1 < 2^-0.8`) | 2 | All 1,724 split lines (1,102 covered) |
 | `protein_abundance/`, `promoter_methylation/` | Sanger DIA protein level; CCLE RRBS 1 kb TSS mean | 1 / 1 | All split lines ([depmap-context.md](depmap-context.md)) |
 
-## Second-Order Pair-Channel Caches (`v2/second_order/`, 2026-12-06)
+## Second-Order Pair-Channel Caches (`v2/second_order/`, 2026-12-06; Wave 2 caches 2026-12-07)
 
 Written by `sl-second-order` (`src.experiments.sl.second_order`), read by `model.pair_channels`. The root holds
 `manifest.json` (the SHA-256 of the split file, the fit lines, the record of each step), `residuals/` and `coverage.json`.
@@ -41,11 +41,16 @@ Format of a channel `<name>/`: `values.npy` (benchmark lines × pair keys × wid
 | `reporter_linear/` | the same on the bridged linear residuals | 2 | fit lines |
 | `reporter_stack/` | the same on the Stack-Large ridge residuals | 2 | fit lines |
 | `reporter_gate_linear/` | the first `reporter_linear` scalar × (1 − share of the other paralogs of the pair that the line expresses) | 1 | 80 SL training lines |
+| `natloss_lowrank_stack/` | `⟨β(A, B), h_c⟩`: `h_c`, 8 components of the line's mean Stack-Large cell embedding (fitted on the fit lines); `β = W · [u_A ; u_B ; u_A ⊙ u_B]` with `u` from the frozen gene sources, fitted on the residual of B (measured − linear, centred in the lines that lose A) in the fit lines that lose A, early stop on 10% of the fit patients. Mean of the two orders on a combinatorial pair; anchor first on an anchor pair | 1 | fit lines |
+| `hallmark_both/` | mean over the Hallmark sets that hold both genes of the line's set activity (mean scaled expression of the set's genes, then mean 0 and SD 1 on the fit lines); 0 when no set holds both genes | 1 | fit lines |
+| `dna_partner_loss/` | share of the other paralogs of the pair (held in `wide_expression`) that the line loses by a damaging mutation, a deep copy-number loss or silencing, and 1 if it loses all of them; a line without DNA reads silencing alone | 2 | 80 SL training lines |
 
 Rules: every fit (linear model, ridge, natural loss, reporter sets) reads the fit lines only; a fit line's residual is
 out of fold (5 patient folds). Each pair is centred on its mean over the centring lines and each column is divided by
 one SD, so a channel holds only the difference between lines. `reporter_measured` is 0 on a benchmark line without
-measured GeneEffect, and `report.json` lists those lines. A drug anchor and a pair without a reporter read 0.
+measured GeneEffect, and `report.json` lists those lines. A drug anchor and a pair without a reporter read 0. The step
+record of `natloss` in `manifest.json` holds the cache check on the holdout lines: the squared error as a ratio to a
+zero predictor, and the Pearson and Spearman correlations of the model and of a model fitted on shuffled pairs.
 
 ## Fit Rules & Known Limits
 

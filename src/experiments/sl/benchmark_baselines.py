@@ -347,8 +347,9 @@ NAMES |= {
     )
     if f"{run}{suffix}" not in NAMES
 }  # fmt: skip
-# the second-order pair channels (SL protocol §19): each run of the three seeds of the
-# default and of the reporter arms, with its other-line controls
+# the second-order pair channels (SL protocol §19): each run of the three seeds of
+# the default, of the reporter arms (Wave 1) and of the Wave 2 arms, with its
+# other-line controls
 NAMES |= {
     f"{run}_s{seed}{suffix}": f"Gene-knowledge model, {model}, seed {seed}{control}"
     for run, model in (
@@ -362,6 +363,12 @@ NAMES |= {
          "reporter channel on the Stack-Large ridge residuals"),
         ("idgap_reporter_linear_gated",
          "reporter channel on the bridged linear residuals, with the paralog gate"),
+        ("idgap_natloss_lowrank_stack",
+         "natural-loss low-rank channel on the Stack-Large line state"),
+        ("idgap_pathway_hallmark1",
+         "one Hallmark activity channel of the sets of both genes"),
+        ("idgap_dna_partner_loss",
+         "partner-loss channel of the other paralogs, DNA and silencing"),
     )
     for seed in (0, 1, 2)
     for suffix, control in (
