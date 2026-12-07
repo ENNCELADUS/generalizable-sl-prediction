@@ -469,44 +469,48 @@ def test_the_harness_reports_the_ordering_for_the_named_scorers(tmp_path):
     )
 
 
-def test_a_scorer_mean_is_the_mean_of_its_scorers_per_line():
-    lines = pd.DataFrame(
-        {"split": "val", "scorer": ["a", "a", "b"], "model_id": ["L0", "L1", "L0"],
-         "positives": [3, 4, 5], "studies": [2, 1, 1], "screens": [4, 1, 2],
-         "recall_top10": [0.2, 0.5, 0.4], "ndcg_top10": [0.1, 0.5, 0.3],
-         "auroc": [0.6, 0.5, 0.8], "auprc_corrected": [0.0, 0.0, 0.5],
-         "four_metric_mean": [0.225, 0.375, 0.5]}
-    )  # fmt: skip
-    out = with_scorer_means(lines, {"m": ["a", "b"]})
-    assert list(out.columns) == list(lines.columns)
-    assert out.iloc[:3].equals(lines)
-    derived = out[out["scorer"] == "m"]
-    # L1 has no score of b: no derived row
-    assert derived["model_id"].tolist() == ["L0"]
-    row = derived.iloc[0]
-    metrics = ["recall_top10", "ndcg_top10", "auroc", "auprc_corrected"]
-    assert row[metrics].tolist() == pytest.approx([0.3, 0.2, 0.7, 0.25])
-    # the derived mean of four is the mean of the derived four
-    assert row["four_metric_mean"] == pytest.approx(0.3625)
-    assert row[["positives", "studies", "screens"]].tolist() == [3, 2, 4]
+def test_a_scorer_mean_scores_each_row_with_the_mean_of_its_scorers():
+    scorers = {"a": np.array([1.0, 2.0]), "b": np.array([3.0, 0.0])}
+    out = with_scorer_means(scorers, {"m": ["a", "b"], "n": ["a", "c"]})
+    assert out["m"].tolist() == pytest.approx([2.0, 1.0])
+    # c has no score of these rows: no derived scorer
+    assert set(out) == {"a", "b", "m"}
 
 
 def test_a_paired_difference_can_name_a_scorer_mean(tmp_path, monkeypatch):
     monkeypatch.setitem(benchmark_baselines.NAMES, "two_scores", "Mean of two scores")
     tail = (
         "paired_differences: [[kg4sl, two_scores]]\n"
-        "scorer_means: {two_scores: [kg4sl, cilantro_sl]}\ncross_line_ordering: []\n"
+        "scorer_means: {two_scores: [kg4sl, cilantro_sl]}\n"
+        "cross_line_ordering: [two_scores]\n"
     )
     out = run(load_config(write_harness(tmp_path, tail)), "r0")
     metrics = json.loads((out / "metrics.json").read_text())
-    # on E0: KG4SL 1.0, Cilantro-SL 0.0, so their mean is 0.5
+    scores = pd.read_parquet(out / "scores.parquet")
+    by = {
+        name: scores[scores["scorer"] == name].set_index(
+            ["split", "model_id", "list_id", "gene_a", "gene_b"]
+        )["score"]
+        for name in ("kg4sl", "cilantro_sl", "two_scores")
+    }
+    # the control of SL protocol §18.1: the mean score, not the mean of the metrics
+    mean = (by["kg4sl"] + by["cilantro_sl"]) / 2
+    assert by["two_scores"].reindex(mean.index).to_numpy() == pytest.approx(
+        mean.to_numpy()
+    )
+    lines = line_records(
+        list_records(scores[scores["scorer"].isin(["kg4sl", "two_scores"])], 2)
+    ).set_index(["scorer", "split", "model_id"])["recall_top10"]
     gap = next(
         r for r in metrics["paired_differences"]
         if (r["split"], r["group"], r["stratum"], r["metric"])
         == ("test", "all", "all", "recall_top10")
     )  # fmt: skip
     assert (gap["scorer"], gap["control"], gap["lines"]) == ("kg4sl", "two_scores", 1)
-    assert gap["difference"] == pytest.approx(0.5)
+    assert gap["difference"] == pytest.approx(
+        lines["kg4sl", "test", "E0"] - lines["two_scores", "test", "E0"]
+    )
+    assert "two_scores" in metrics["cross_line_ordering"]
     assert "| Mean of two scores | — | " in (out / "results.md").read_text()
 
 

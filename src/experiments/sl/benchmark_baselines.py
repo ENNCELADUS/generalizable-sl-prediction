@@ -24,8 +24,9 @@ and for each stratum and subset of held-out pairs (STRATA, SUBSETS), ranked insi
 it in each screen. Each (scorer, control) pair of the config's ``paired_differences``
 gets its per-line difference with the same line bootstrap. The training lines are
 scored too, all pairs only and in sample, by every scorer whose table covers them.
-Each derived scorer of ``scorer_means`` is a line's mean over its scorers (e.g. one
-model on the input of several other lines). Each scorer of ``cross_line_ordering``
+Each derived scorer of ``scorer_means`` scores a row with the mean of its scorers'
+scores, then is ranked as any scorer (e.g. one model on the input of several other
+lines: the control of SL protocol §18.1). Each scorer of ``cross_line_ordering``
 gets the share of (SL line, not-SL line) examples of one study and gene pair that it
 orders correctly, on each side (``cross_line_ordering``). With
 ``bulk_training_lines``, the split file's bulk-only lines with a labelled row are
@@ -300,7 +301,7 @@ NAMES |= {
 # the pair head in two parts (SL protocol §16): *_mean_input is that run's score on the
 # reference input (with the head in two parts: its first part, the same in every
 # line), *_other_line and on its score on another line's input (controls, no refit),
-# *_other_lines their mean over the four lines
+# *_other_lines their mean score over the four lines
 NAMES |= {
     f"{run}{suffix}": f"Gene-knowledge model, {model}{control}"
     for run, model in (
@@ -340,7 +341,7 @@ NAMES |= {
         ("_mean_input", ", scored on the reference input (control)"),
         *((f"_other_line{k}", ", scored on another line's input (control)")
           for k in ("", "_2", "_3", "_4")),
-        ("_other_lines", ", scored on another line's input, mean of four (control)"),
+        ("_other_lines", ", mean score on four other lines' inputs (control)"),
         ("_no_cells", ", scored without basal cells (control)"),
         ("_no_context", ", scored without the context token (control)"),
     )
@@ -367,7 +368,7 @@ NAMES |= {
         ("", ""),
         *((f"_other_line{k}", ", scored on another line's input (control)")
           for k in ("", "_2", "_3", "_4")),
-        ("_other_lines", ", scored on another line's input, mean of four (control)"),
+        ("_other_lines", ", mean score on four other lines' inputs (control)"),
     )
 }  # fmt: skip
 # the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
@@ -441,8 +442,7 @@ def load_config(path: Path) -> dict[str, Any]:
     )
     if unknown:
         raise ValueError(f"scorer_means names unknown scorers: {sorted(unknown)}")
-    # a scorer mean has no row scores to order
-    unknown = set(config["cross_line_ordering"]) - (set(NAMES) - set(means))
+    unknown = set(config["cross_line_ordering"]) - set(NAMES)
     if unknown:
         raise ValueError(
             f"cross_line_ordering names unknown scorers: {sorted(unknown)}"
@@ -713,27 +713,15 @@ def line_records(lists: pd.DataFrame) -> pd.DataFrame:
 
 
 def with_scorer_means(
-    lines: pd.DataFrame, means: Mapping[str, Sequence[str]]
-) -> pd.DataFrame:
-    """``lines`` (line_records) and, for each derived scorer of ``means``, each line's
-    mean of its scorers' METRICS and of their mean; positives, studies and screens of
-    the first listed scorer. A line that one of the scorers lacks has no derived
-    row."""
-    keys = ["split", "model_id"]
-    derived = []
-    for name, members in means.items():
-        chosen = lines[lines["scorer"].isin(members)]
-        values = chosen.groupby(keys).agg(
-            **{m: (m, "mean") for m in (*METRICS, MEAN_OF_FOUR)},
-            scorers=("scorer", "nunique"),
-        )
-        values = values[values["scorers"] == len(set(members))].drop(columns="scorers")
-        first = lines[lines["scorer"] == members[0]].set_index(keys)
-        counts = first[["positives", "studies", "screens"]]
-        derived.append(
-            counts.join(values, how="inner").reset_index().assign(scorer=name)
-        )
-    return pd.concat([lines, *derived], ignore_index=True)[list(lines.columns)]
+    scorers: Mapping[str, np.ndarray], means: Mapping[str, Sequence[str]]
+) -> dict[str, np.ndarray]:
+    """``scorers`` and, for each derived scorer of ``means``, the row mean of its
+    scorers' scores; none when one of them lacks the rows."""
+    return dict(scorers) | {
+        name: np.mean([scorers[m] for m in members], axis=0)
+        for name, members in means.items()
+        if all(m in scorers for m in members)
+    }
 
 
 def cross_line_ordering(
@@ -999,7 +987,9 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         ].isin(effects.index)
         return scores[~without].reset_index(drop=True), int(without.sum())
 
+    means = config["scorer_means"]
     scorers, covered, partner = scorers_for(held, strict=True)
+    scorers = with_scorer_means(scorers, means)
     held["stratum"] = strata(training, held)
     # every row set reported: all rows, each stratum, each subset
     masks = {"all": np.ones(len(held), dtype=bool)}
@@ -1016,8 +1006,7 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     groups = line_groups(split_table, non_cancer_lines(Path(config["model"])))
     by_stratum, results, differences = [], [], []
     reps, seed = int(config["bootstrap"]), int(config["seed"])
-    means = config["scorer_means"]
-    train_scorers = scorers_for(training, strict=False)[0]
+    train_scorers = with_scorer_means(scorers_for(training, strict=False)[0], means)
     # held-out lines on each side, and the training lines in sample
     ordering = {
         name: cross_line_ordering(held, scorers[name], reps, seed)
@@ -1033,9 +1022,7 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         if chosen.empty:
             continue
         stratum_lists = list_records(chosen, int(config["top_k"]))
-        stratum_lines = with_scorer_means(line_records(stratum_lists), means).assign(
-            stratum=stratum
-        )
+        stratum_lines = line_records(stratum_lists).assign(stratum=stratum)
         results += [
             row | {"stratum": stratum}
             for row in summary(stratum_lines, groups, reps, seed)
@@ -1055,9 +1042,7 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         training[[*LIST_KEYS, "gene_a", "gene_b", "label"]], train_scorers
     )
     train_lists = list_records(train_scores, int(config["top_k"]))
-    train_lines = with_scorer_means(line_records(train_lists), means).assign(
-        stratum="all"
-    )
+    train_lines = line_records(train_lists).assign(stratum="all")
     results += [
         row | {"stratum": "all"} for row in summary(train_lines, groups, reps, seed)
     ]
