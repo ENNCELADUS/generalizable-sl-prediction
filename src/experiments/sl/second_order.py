@@ -35,6 +35,11 @@ from src.experiments.config import read_yaml, require_keys
 from src.experiments.linear_model.base import linear_model_inputs, stages
 from src.experiments.run_dir import open_manifest, record_step
 from src.experiments.sl import embedding
+from src.experiments.sl.second_order_r2 import (
+    bh_fdr as bh_fdr,
+    key_strata as key_strata,
+    stratify_channel as stratify_channel,
+)
 from src.experiments.sl.conditional import (
     FULL,
     bridged_rows,

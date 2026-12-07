@@ -3318,3 +3318,254 @@ def test_the_natural_loss_model_reads_the_sources_of_the_genes_it_names():
     aligned, mask = second_order.natloss_sources(context)["s"]
     assert torch.equal(aligned, vectors[[1, 2]])
     assert torch.equal(mask, present[[1, 2]])
+
+
+def test_key_strata_classifies_comb_paralog_comb_other_and_anchor_symmetrically():
+    from types import SimpleNamespace
+
+    reference = SimpleNamespace(
+        paralogs=pd.DataFrame(
+            {
+                "gene": ["P1", "P3"],
+                "paralog": ["P2", "P4"],
+            }
+        )
+    )
+    keys = pd.DataFrame(
+        {
+            "gene_a": ["P1", "P4", "G1", "P1", "P4"],
+            "gene_b": ["P2", "P3", "G2", "P2", "P3"],
+            "combinatorial": [True, True, True, False, False],
+        }
+    )
+    strata = second_order.key_strata(keys, reference)
+    assert strata.tolist() == [0, 0, 1, 2, 2]
+
+    empty = keys.iloc[:0]
+    assert second_order.key_strata(empty, reference).tolist() == []
+
+
+def test_stratify_channel_isolates_strata_and_scales_each_independently(tmp_path):
+    from types import SimpleNamespace
+
+    reference = SimpleNamespace(
+        paralogs=pd.DataFrame({"gene": ["P1", "C1"], "paralog": ["P2", "C2"]})
+    )
+    # 5 pairs:
+    # 0: comb_paralog varying (P1, P2)
+    # 1: comb_paralog constant (C1, C2)
+    # 2: comb_other varying (G1, G2)
+    # 3: anchor varying even though P1/P2 are paralogs (P1, P2, comb=False)
+    # 4: anchor varying (G1, G2, comb=False)
+    keys = pd.DataFrame(
+        {
+            "gene_a": ["P1", "C1", "G1", "P1", "G1"],
+            "gene_b": ["P2", "C2", "G2", "P2", "G2"],
+            "combinatorial": [True, True, True, False, False],
+        }
+    )
+    table = {
+        "C0": np.array(
+            [
+                [10.0, 1.0],
+                [5.0, -2.0],
+                [20.0, 0.0],
+                [0.0, 100.0],
+                [10.0, 0.0],
+            ]
+        ),
+        "C1": np.array(
+            [
+                [11.0, 3.0],
+                [5.0, -2.0],
+                [23.0, 6.0],
+                [100.0, 200.0],
+                [10.0, 0.0],
+            ]
+        ),
+        "C2": np.array(
+            [
+                [12.0, 5.0],
+                [5.0, -2.0],
+                [26.0, 12.0],
+                [200.0, 300.0],
+                [10.0, 0.0],
+            ]
+        ),
+        "H0": np.array(
+            [
+                [13.0, 7.0],
+                [99.0, 42.0],
+                [29.0, 18.0],
+                [300.0, 400.0],
+                [20.0, 5.0],
+            ]
+        ),
+        # No-value line intentionally has 0.0 (not NaN) to verify it receives 0.0
+        # after centring rather than (0.0 - mean) / sd, and never enters mean/SD.
+        "NOVAL": np.zeros((5, 2), dtype=np.float64),
+    }
+
+    values, report = second_order.stratify_channel(
+        lambda line: table[line],
+        keys,
+        reference,
+        ["C0", "C1", "C2", "NOVAL"],
+        ["C0", "C1", "C2", "H0", "NOVAL"],
+        lines_without_value=("NOVAL",),
+    )
+    assert values.dtype == np.float16
+    assert values.shape == (5, 5, 6)
+
+    # Lines without value are identically 0.0 after centring (no constant offset).
+    assert np.all(values[4] == 0.0)
+
+    # Constant pair (pair 1) is 0.0 everywhere.
+    assert np.all(values[:, 1, :] == 0.0)
+
+    # Stratum isolation: each pair is non-zero only in its own stratum block.
+    assert np.all(values[:, 0, 2:] == 0.0)
+    assert np.all(values[:, 2, :2] == 0.0)
+    assert np.all(values[:, 2, 4:] == 0.0)
+    assert np.all(values[:, 3, :4] == 0.0)
+    # Pair 4 is constant in centring -> 0.0 everywhere too.
+    assert np.all(values[:, 4, :] == 0.0)
+
+    # Independent SD per stratum (unaffected by other strata or NOVAL).
+    sd0 = [
+        float(np.std([-1.0, 0.0, 1.0], ddof=0)),
+        float(np.std([-2.0, 0.0, 2.0], ddof=0)),
+    ]
+    sd1 = [
+        float(np.std([-3.0, 0.0, 3.0], ddof=0)),
+        float(np.std([-6.0, 0.0, 6.0], ddof=0)),
+    ]
+    sd2 = [
+        float(np.std([-100.0, 0.0, 100.0], ddof=0)),
+        float(np.std([-100.0, 0.0, 100.0], ddof=0)),
+    ]
+    np.testing.assert_allclose(report["sd"], sd0 + sd1 + sd2, rtol=1e-12)
+    assert report["strata"] == [0, 1, 2]
+    assert report["constant_pairs"] == 2
+    assert report["stratum_constant_pairs"] == {"0": 1, "1": 0, "2": 1}
+    np.testing.assert_allclose(report["stratum_sd"]["0"], sd0, rtol=1e-12)
+    np.testing.assert_allclose(report["stratum_sd"]["1"], sd1, rtol=1e-12)
+    np.testing.assert_allclose(report["stratum_sd"]["2"], sd2, rtol=1e-12)
+
+    # Held-out line values match per-pair centred / stratum SD.
+    np.testing.assert_allclose(
+        values[3, 0, 0:2].astype(np.float64),
+        [(13.0 - 11.0) / sd0[0], (7.0 - 3.0) / sd0[1]],
+        rtol=1e-3,
+    )
+    np.testing.assert_allclose(
+        values[3, 2, 2:4].astype(np.float64),
+        [(29.0 - 23.0) / sd1[0], (18.0 - 6.0) / sd1[1]],
+        rtol=1e-3,
+    )
+    np.testing.assert_allclose(
+        values[3, 3, 4:6].astype(np.float64),
+        [(300.0 - 100.0) / sd2[0], (400.0 - 200.0) / sd2[1]],
+        rtol=1e-3,
+    )
+
+    # Subset of strata + write_channel compatibility.
+    sub_vals, sub_report = second_order.stratify_channel(
+        lambda line: table[line],
+        keys,
+        reference,
+        ["C0", "C1", "C2"],
+        ["C0", "H0", "NOVAL"],
+        strata=(0, 2),
+        lines_without_value=("NOVAL",),
+    )
+    assert sub_vals.shape == (3, 5, 4)
+    assert sub_report["strata"] == [0, 2]
+    np.testing.assert_allclose(sub_report["sd"], sd0 + sd2, rtol=1e-12)
+    assert np.all(sub_vals[2] == 0.0)
+    second_order.write_channel(
+        tmp_path,
+        "strat",
+        sub_vals,
+        keys,
+        ["C0", "H0", "NOVAL"],
+        ["NOVAL"],
+        {
+            "columns": ["s0_a", "s0_b", "s2_a", "s2_b"],
+            "centring": "fit",
+            **sub_report,
+        },
+    )
+
+
+def test_bh_fdr_controls_false_discoveries_and_preserves_nans():
+    from scipy.stats import false_discovery_control
+
+    raw = np.array([0.001, 0.04, np.nan, 0.03, 0.03, 0.8, 1.0, 0.0])
+    got = second_order.bh_fdr(raw)
+    assert np.isnan(got[2])
+    valid = ~np.isnan(raw)
+    expected = false_discovery_control(raw[valid], method="bh")
+    np.testing.assert_allclose(got[valid], expected, rtol=1e-12, atol=1e-12)
+
+    # 2D preservation, all-NaN, empty, and invalid p-values.
+    mat = np.array([[0.01, np.nan], [0.02, 0.5]])
+    got_2d = second_order.bh_fdr(mat)
+    assert got_2d.shape == (2, 2)
+    assert np.isnan(got_2d[0, 1])
+    np.testing.assert_allclose(
+        got_2d[~np.isnan(mat)],
+        false_discovery_control(mat[~np.isnan(mat)], method="bh"),
+        rtol=1e-12,
+    )
+
+    all_nan = np.array([np.nan, np.nan])
+    assert np.isnan(second_order.bh_fdr(all_nan)).all()
+    assert second_order.bh_fdr(np.empty(0, dtype=np.float64)).shape == (0,)
+
+    with pytest.raises(ValueError):
+        second_order.bh_fdr(np.array([-0.1, 0.5]))
+    with pytest.raises(ValueError):
+        second_order.bh_fdr(np.array([0.5, 1.2]))
+    with pytest.raises(ValueError):
+        second_order.bh_fdr(np.array([0.5, np.inf]))
+
+
+def test_second_order_r2_reexports_match_module():
+    from src.experiments.sl import second_order_r2
+
+    assert second_order.key_strata is second_order_r2.key_strata
+    assert second_order.stratify_channel is second_order_r2.stratify_channel
+    assert second_order.bh_fdr is second_order_r2.bh_fdr
+
+
+def test_stratify_channel_handles_empty_stratum_and_nan_centring():
+    from types import SimpleNamespace
+
+    reference = SimpleNamespace(paralogs=pd.DataFrame(columns=["gene", "paralog"]))
+    keys = pd.DataFrame(
+        {
+            "gene_a": ["G1", "G3"],
+            "gene_b": ["G2", "G4"],
+            "combinatorial": [True, True],
+        }
+    )
+    table = {
+        "C0": np.array([[1.0], [np.nan]]),
+        "C1": np.array([[3.0], [np.nan]]),
+        "H0": np.array([[5.0], [42.0]]),
+    }
+    vals, rep = second_order.stratify_channel(
+        lambda m: table[m], keys, reference, ["C0", "C1"], ["C0", "C1", "H0"]
+    )
+    assert vals.shape == (3, 2, 3)
+    # Strata 0 and 2 are empty -> zero SD and zero columns; pair 1 is all-NaN in
+    # centring -> constant -> zero on every line.
+    assert np.all(vals[:, :, 0] == 0.0)
+    assert np.all(vals[:, :, 2] == 0.0)
+    assert np.all(vals[:, 1, :] == 0.0)
+    assert rep["stratum_pairs"] == {"0": 0, "1": 2, "2": 0}
+    assert rep["stratum_constant_pairs"] == {"0": 0, "1": 1, "2": 0}
+    np.testing.assert_allclose(rep["stratum_sd"]["0"], [0.0])
+    np.testing.assert_allclose(rep["stratum_sd"]["1"], [1.0])
+    np.testing.assert_allclose(rep["stratum_sd"]["2"], [0.0])
