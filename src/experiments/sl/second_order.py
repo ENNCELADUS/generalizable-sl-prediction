@@ -1910,6 +1910,207 @@ def coverage(context: FitContext) -> dict[str, Any]:
     return payload
 
 
+def expression_frame(context: FitContext) -> pd.DataFrame:
+    """Return ``context.data.expression`` as a float64 DataFrame (lines x genes),
+    failing closed on column-count or column-order drift against ``bridged_rows``."""
+    expr = context.data.expression.detach().cpu().numpy().astype(np.float64)
+    if expr.ndim != 2 or expr.shape[0] != len(context.data.lines):
+        raise ValueError(
+            f"expression shape {expr.shape} does not match "
+            f"{len(context.data.lines)} lines"
+        )
+    _, bridged, _ = bridged_rows(context.base)
+    names = list(bridged.columns)
+    if len(names) != expr.shape[1]:
+        raise ValueError(
+            f"bridged_rows column count ({len(names)}) != "
+            f"expression width ({expr.shape[1]})"
+        )
+    frame = pd.DataFrame(expr, index=list(context.data.lines), columns=names)
+    shared_fit = [m for m in context.fit if m in bridged.index]
+    if len(shared_fit) < 2:
+        raise ValueError(
+            f"fewer than 2 fit lines in bridged_rows ({len(shared_fit)}); "
+            "cannot verify expression column order"
+        )
+    x = frame.loc[shared_fit].to_numpy(dtype=np.float64)
+    y = bridged.loc[shared_fit, names].to_numpy(dtype=np.float64)
+    if not np.isfinite(x).all():
+        raise ValueError("expression tensor contains non-finite values on fit lines")
+    xc = x - x.mean(axis=0, keepdims=True)
+    yc = y - y.mean(axis=0, keepdims=True)
+    xn = np.linalg.norm(xc, axis=0)
+    yn = np.linalg.norm(yc, axis=0)
+    x_sd = np.sqrt(np.mean(xc * xc, axis=0))
+    non_constant = x_sd > 1e-6
+    denom = xn * yn
+    ok = non_constant & np.isfinite(y).all(axis=0) & (denom > 0.0)
+    corr = np.full(len(names), np.nan, dtype=np.float64)
+    corr[ok] = np.sum(xc[:, ok] * yc[:, ok], axis=0) / denom[ok]
+    bad = np.flatnonzero(non_constant & (~np.isfinite(corr) | (corr < 0.999)))
+    if bad.size:
+        sample = [(names[i], float(corr[i])) for i in bad[:5]]
+        raise ValueError(
+            f"expression column order mismatch against bridged_rows: "
+            f"{bad.size} columns with r < 0.999, e.g. {sample}"
+        )
+    return frame
+
+
+def hallmark_activity(context: FitContext) -> pd.DataFrame:
+    """Per-line Hallmark set activity (lines x sorted sets), scaled to mean 0 and
+    SD 1 (``ddof=0``) over ``context.fit`` only.
+
+    A set with no gene in the expression columns or with SD 0 on ``context.fit``
+    has no activity (NaN column).
+    """
+    expr = expression_frame(context)
+    lines = list(context.data.lines)
+    table = context.base.reference.hallmark
+    sets = sorted(table["gene_set"].dropna().astype(str).unique().tolist())
+    if not sets:
+        return pd.DataFrame(index=lines, columns=sets, dtype=np.float64)
+    if not context.fit:
+        raise ValueError("fit lines must not be empty")
+    line_pos = {m: i for i, m in enumerate(lines)}
+    missing_fit = [m for m in context.fit if m not in line_pos]
+    if missing_fit:
+        raise ValueError(f"fit lines absent from data.lines: {missing_fit[:10]}")
+    fit_idx = np.array([line_pos[m] for m in context.fit], dtype=np.int64)
+
+    set_genes: dict[str, set[str]] = {}
+    clean = table.dropna(subset=["gene_set", "gene"])
+    for gene_set, gene in zip(
+        clean["gene_set"].astype(str), clean["gene"].astype(str), strict=True
+    ):
+        set_genes.setdefault(gene_set, set()).add(gene)
+
+    expr_arr = expr.to_numpy(dtype=np.float64)
+    expr_pos = {g: i for i, g in enumerate(expr.columns)}
+    out = np.full((len(lines), len(sets)), np.nan, dtype=np.float64)
+    for j, name in enumerate(sets):
+        cols = sorted(expr_pos[g] for g in set_genes.get(name, set()) if g in expr_pos)
+        if not cols:
+            continue
+        raw_col = expr_arr[:, cols].mean(axis=1)
+        fit_vals = raw_col[fit_idx]
+        if not np.isfinite(fit_vals).all():
+            continue
+        mu = float(fit_vals.mean())
+        sd = float(fit_vals.std(ddof=0))
+        if not np.isfinite(sd) or sd <= 1e-12:
+            continue
+        out[:, j] = (raw_col - mu) / sd
+    return pd.DataFrame(out, index=lines, columns=sets)
+
+
+def hallmark(context: FitContext) -> dict[str, Any]:
+    """Step ``hallmark``: compute and write the width-1 ``hallmark_both`` channel
+    (mean activity of the active Hallmark sets containing both genes of a pair)."""
+    out = Path(context.config["out"])
+    keys, _ = pair_keys(context.data.rows)
+    activity = hallmark_activity(context)
+    sets = list(activity.columns)
+    act_arr = activity.to_numpy(dtype=np.float64)
+    has_activity = np.isfinite(act_arr).all(axis=0)
+    sets_without_activity = [
+        s for s, ok in zip(sets, has_activity, strict=True) if not ok
+    ]
+
+    membership = hallmark_membership(keys, context.base.reference)
+    if len(sets):
+        membership[:, ~has_activity] = False
+    n_shared = membership.sum(axis=1)
+    pairs_with_a_shared_set = int((n_shared > 0).sum())
+
+    active_cols = np.flatnonzero(has_activity)
+    active_pair_indices = [np.flatnonzero(membership[:, k]) for k in active_cols]
+    p_active = act_arr[:, active_cols]
+    line_at = {m: i for i, m in enumerate(activity.index)}
+    inv_denom = np.where(n_shared > 0, 1.0 / np.maximum(1, n_shared), 0.0)
+    n_keys = len(keys)
+
+    def raw(model_id: str) -> np.ndarray:
+        vals = np.zeros(n_keys, dtype=np.float64)
+        p_row = p_active[line_at[model_id]]
+        for k, idx in enumerate(active_pair_indices):
+            if idx.size:
+                vals[idx] += p_row[k]
+        vals *= inv_denom
+        return vals[:, None]
+
+    values, report = centred_channel(raw, context.fit, context.sl)
+    meta = {
+        "columns": ["mean_activity"],
+        "centring": "fit",
+        "sets": int(has_activity.sum()),
+        "sets_without_activity": sets_without_activity,
+        "pairs_with_a_shared_set": pairs_with_a_shared_set,
+        **report,
+    }
+    write_channel(out, "hallmark_both", values, keys, context.sl, [], meta)
+    payload: dict[str, Any] = {
+        "pairs": int(len(keys)),
+        "channels": {
+            "hallmark_both": {
+                **meta,
+                "width": 1,
+                "lines_without_value": [],
+            }
+        },
+    }
+    log.info(
+        "hallmark: %d pairs (%d with shared set), %d active sets (%d without activity)",
+        len(keys),
+        pairs_with_a_shared_set,
+        meta["sets"],
+        len(sets_without_activity),
+    )
+    return payload
+
+
+def dna_partner_loss(context: FitContext) -> dict[str, Any]:
+    """Step ``dna_partner_loss``: compute and write the width-2
+    ``dna_partner_loss`` channel (``frac_other_lost``, ``all_other_lost``), centred
+    on ``context.training``."""
+    out = Path(context.config["out"])
+    keys, _ = pair_keys(context.data.rows)
+    gil_meta = _load_gene_in_line_meta(
+        Path(context.config["gene_in_line"]), with_dna=True
+    )
+    p_index = _build_other_paralog_index(
+        keys, context.base.reference, gil_meta.wide_genes, context.definitions.genes
+    )
+    values, report = centred_channel(
+        lambda m: partner_loss(keys, m, True, meta=gil_meta, paralog_index=p_index),
+        context.training,
+        context.sl,
+    )
+    meta = {
+        "columns": ["frac_other_lost", "all_other_lost"],
+        "centring": "training",
+        **report,
+    }
+    write_channel(out, "dna_partner_loss", values, keys, context.sl, [], meta)
+    payload: dict[str, Any] = {
+        "pairs": int(len(keys)),
+        "channels": {
+            "dna_partner_loss": {
+                **meta,
+                "width": 2,
+                "lines_without_value": [],
+            }
+        },
+    }
+    log.info(
+        "dna_partner_loss: %d pairs (%d constant), sd=%s",
+        len(keys),
+        report["constant_pairs"],
+        report["sd"],
+    )
+    return payload
+
+
 def _unimplemented(step: str) -> dict[str, Any]:
     raise NotImplementedError(f"second_order step {step!r} is not implemented yet")
 
@@ -1934,6 +2135,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     steps["residuals"] = lambda: residuals(context)
     steps["reporters"] = lambda: reporters(context)
     steps["coverage"] = lambda: coverage(context)
+    steps["hallmark"] = lambda: hallmark(context)
+    steps["dna_partner_loss"] = lambda: dna_partner_loss(context)
     payload = steps[args.steps]()
     record_step(manifest, args.steps, payload)
     log.info("%s: done", args.steps)

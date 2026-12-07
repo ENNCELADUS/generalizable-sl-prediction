@@ -375,12 +375,12 @@ def test_fit_context_and_manifest_wire_base_data_and_refuse_drift(
     with pytest.raises(ValueError, match="other settings"):
         second_order.open_root_manifest(context)
 
-    # main dispatches to an unimplemented step (hallmark is Task 16)
+    # main dispatches to an unimplemented step (natloss is implemented separately)
     monkeypatch.setattr(second_order, "load_config", lambda p: cfg)
-    with pytest.raises(NotImplementedError, match="hallmark"):
+    with pytest.raises(NotImplementedError, match="natloss"):
         context.fit = ["F1", "F2", "F3"]
         monkeypatch.setattr(second_order, "fit_context", lambda c: context)
-        second_order.main(["dummy.yaml", "--steps", "hallmark"])
+        second_order.main(["dummy.yaml", "--steps", "natloss"])
 
 
 # ---------------------------------------------------------------------------
@@ -834,6 +834,7 @@ def _make_reporter_context(
     complexes: pd.DataFrame,
     hallmark: pd.DataFrame,
     lineages: dict[str, str] | None = None,
+    expression: pd.DataFrame | np.ndarray | None = None,
 ) -> second_order.FitContext:
     """Build a lightweight synthetic FitContext for reporter and coverage tests."""
     from types import SimpleNamespace
@@ -893,9 +894,16 @@ def _make_reporter_context(
         bridge=None,
         config={},
     )
+    if expression is None:
+        expr_arr = np.zeros((len(all_lines), len(genes)), dtype=np.float32)
+    elif isinstance(expression, pd.DataFrame):
+        expr_arr = expression.loc[all_lines].to_numpy(dtype=np.float32)
+    else:
+        expr_arr = np.asarray(expression, dtype=np.float32)
     data = SimpleNamespace(
         lines=all_lines,
         genes=list(genes),
+        expression=torch.tensor(expr_arr, dtype=torch.float32),
         rows=rows_aug,
         fit=torch.arange(len(fit), dtype=torch.long),
         training_lines=torch.tensor([line_pos[m] for m in sl_train], dtype=torch.long),
@@ -1926,3 +1934,611 @@ def test_the_coverage_has_its_four_items_for_all_and_for_flipping_pairs(
     manifest = json.loads((Path(ctx.config["out"]) / "manifest.json").read_text())
     assert "coverage" in manifest["steps"]
     assert manifest["steps"]["coverage"]["fit_lines_bridged_expression_floor"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Wave 2: hallmark_both and dna_partner_loss channel steps
+# ---------------------------------------------------------------------------
+
+
+def _scale_expression_like_load_data(raw: pd.DataFrame, fit: list[str]) -> pd.DataFrame:
+    """Apply the positive affine column scaling of ``embedding.load_data``."""
+    centre = raw.loc[fit].mean(axis=0)
+    scale = raw.loc[fit].std(axis=0)
+    return (raw - centre) / scale.where(scale > 0.0, 1.0)
+
+
+def test_a_hallmark_pair_with_one_gene_in_a_set_is_zero(tmp_path, monkeypatch):
+    genes = ["A", "B", "C", "D"]
+    fit = ["F0", "F1", "F2", "F3"]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    rng = np.random.default_rng(101)
+    bridged = pd.DataFrame(
+        rng.normal(2.0, 1.0, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    scaled_expr = _scale_expression_like_load_data(bridged, fit)
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    # Set H1 contains A and B (both genes of (A, B)) plus C (only one gene of (C, D)).
+    hallmark = pd.DataFrame({"gene_set": ["H1", "H1", "H1"], "gene": ["A", "B", "C"]})
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "val", "val"],
+            "model_id": ["SL0", "SL0", "SL1", "SL1"],
+            "design": ["combinatorial"] * 4,
+            "condition": ["genetic"] * 4,
+            "study_id": ["S0"] * 4,
+            "list_id": ["S0:SL0", "S0:SL0", "S0:SL1", "S0:SL1"],
+            "gene_a": ["A", "C", "A", "C"],
+            "gene_b": ["B", "D", "B", "D"],
+            "label": [1, 0, 1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=hallmark,
+        expression=scaled_expr,
+    )
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, bridged, {}))
+
+    payload = second_order.hallmark(ctx)
+    keys, _ = second_order.pair_keys(rows)
+    ab_i = int(keys.index[(keys["gene_a"] == "A") & (keys["gene_b"] == "B")][0])
+    cd_i = int(keys.index[(keys["gene_a"] == "C") & (keys["gene_b"] == "D")][0])
+
+    chan_dir = Path(ctx.config["out"]) / "hallmark_both"
+    values = np.load(chan_dir / "values.npy")
+    report = json.loads((chan_dir / "report.json").read_text())
+
+    assert values.shape == (len(ctx.sl), len(keys), 1)
+    assert np.all(values[:, cd_i, :] == 0.0)
+    assert np.any(values[:, ab_i, :] != 0.0)
+    assert report["constant_pairs"] == 1
+    assert report["pairs_with_a_shared_set"] == 1
+    assert report["sets"] == 1
+    assert report["sets_without_activity"] == []
+    assert report["columns"] == ["mean_activity"]
+    assert report["centring"] == "fit"
+    assert report["width"] == 1
+    assert report["lines_without_value"] == []
+    assert payload["pairs"] == len(keys)
+    assert payload["channels"]["hallmark_both"] == report
+
+
+def test_hallmark_activity_is_scaled_on_the_fit_lines(tmp_path, monkeypatch):
+    genes = ["A", "B", "C", "CONST"]
+    fit = ["F0", "F1", "F2", "F3", "F4"]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    rng = np.random.default_rng(202)
+    bridged = pd.DataFrame(
+        rng.normal(1.5, 0.8, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    # CONST is constant across all fit lines (varying only on SL1) -> SD 0 on fit.
+    bridged.loc[fit, "CONST"] = 2.0
+    bridged.loc["SL0", "CONST"] = 2.0
+    bridged.loc["SL1", "CONST"] = 5.0
+    scaled_expr = _scale_expression_like_load_data(bridged, fit)
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+
+    # H_ACT: active set {A, B}; H_CONST: only CONST (SD 0 on fit -> no activity);
+    # H_MISSING: only genes outside expression columns -> no activity.
+    hallmark = pd.DataFrame(
+        {
+            "gene_set": ["H_MISSING", "H_MISSING", "H_ACT", "H_ACT", "H_CONST"],
+            "gene": ["NOT_EXPR_1", "NOT_EXPR_2", "A", "B", "CONST"],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "val"],
+            "model_id": ["SL0", "SL0", "SL1"],
+            "design": ["combinatorial"] * 3,
+            "condition": ["genetic"] * 3,
+            "study_id": ["S0"] * 3,
+            "list_id": ["S0:SL0", "S0:SL0", "S0:SL1"],
+            "gene_a": ["A", "NOT_EXPR_1", "A"],
+            "gene_b": ["B", "NOT_EXPR_2", "B"],
+            "label": [1, 0, 1],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=hallmark,
+        expression=scaled_expr,
+    )
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, bridged, {}))
+
+    act = second_order.hallmark_activity(ctx)
+    assert list(act.index) == all_lines
+    assert list(act.columns) == ["H_ACT", "H_CONST", "H_MISSING"]
+
+    # H_ACT is scaled to mean 0 and SD 1 (ddof=0) on fit lines only.
+    fit_vals = act.loc[fit, "H_ACT"].to_numpy(dtype=np.float64)
+    assert np.isclose(fit_vals.mean(), 0.0, atol=1e-6)
+    assert np.isclose(fit_vals.std(ddof=0), 1.0, atol=1e-6)
+    # Sets without expression genes or with SD 0 on fit lines are all NaN.
+    assert act["H_MISSING"].isna().all()
+    assert act["H_CONST"].isna().all()
+
+    # Perturbing SL / held-out expression must not change any fit line's activity.
+    bridged2 = bridged.copy()
+    bridged2.loc["SL0", ["A", "B"]] = 100.0
+    bridged2.loc["SL1", ["A", "B"]] = -100.0
+    scaled_expr2 = _scale_expression_like_load_data(bridged2, fit)
+    ctx2 = _make_reporter_context(
+        tmp_path / "perturbed",
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=hallmark,
+        expression=scaled_expr2,
+    )
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, bridged2, {}))
+    act2 = second_order.hallmark_activity(ctx2)
+    np.testing.assert_allclose(
+        act.loc[fit, "H_ACT"].to_numpy(),
+        act2.loc[fit, "H_ACT"].to_numpy(),
+        atol=1e-6,
+    )
+
+    # A pair whose only shared set has no activity leaves membership -> 0, not NaN.
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, bridged, {}))
+    payload = second_order.hallmark(ctx)
+    chan_meta = payload["channels"]["hallmark_both"]
+    assert chan_meta["sets"] == 1
+    assert chan_meta["sets_without_activity"] == ["H_CONST", "H_MISSING"]
+    assert chan_meta["pairs_with_a_shared_set"] == 1
+    assert chan_meta["constant_pairs"] == 1
+    keys, _ = second_order.pair_keys(rows)
+    miss_i = int(keys.index[keys["gene_a"] == "NOT_EXPR_1"][0])
+    values = np.load(Path(ctx.config["out"]) / "hallmark_both" / "values.npy")
+    assert np.isfinite(values).all()
+    assert np.all(values[:, miss_i, :] == 0.0)
+
+
+def test_the_hallmark_value_is_the_mean_activity_of_the_sets_of_both_genes(
+    tmp_path, monkeypatch
+):
+    genes = ["A", "B", "C", "D", "E"]
+    fit = ["F0", "F1", "F2", "F3", "F4"]
+    sl_train, sl_held = ["SL0"], ["SL1"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    rng = np.random.default_rng(303)
+    bridged = pd.DataFrame(
+        rng.normal(0.0, 1.0, size=(len(all_lines), len(genes))),
+        index=all_lines,
+        columns=genes,
+    )
+    scaled_expr = _scale_expression_like_load_data(bridged, fit)
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+
+    # (A, B) is in BOTH H1 and H2; H_EMPTY has no expression gene (inactive);
+    # (C, D) is in H2 only; (A, E) has no shared set (E not in any set).
+    hallmark = pd.DataFrame(
+        {
+            "gene_set": ["H1", "H1", "H2", "H2", "H2", "H2", "H_EMPTY", "H_EMPTY"],
+            "gene": ["A", "B", "A", "B", "C", "D", "Z1", "Z2"],
+        }
+    )
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "val", "val"],
+            "model_id": ["SL0", "SL0", "SL1", "SL1"],
+            "design": ["combinatorial"] * 4,
+            "condition": ["genetic"] * 4,
+            "study_id": ["S0"] * 4,
+            "list_id": ["S0:SL0", "S0:SL0", "S0:SL1", "S0:SL1"],
+            "gene_a": ["A", "C", "B", "A"],
+            "gene_b": ["B", "D", "A", "E"],
+            "label": [1, 0, 1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=pd.DataFrame({"gene": [], "paralog": [], "identity": []}),
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=hallmark,
+        expression=scaled_expr,
+    )
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, bridged, {}))
+
+    # Expected centred values: (p_1 + p_2) / 2 for (A, B), p_2 for (C, D), 0 for (A, E)
+    act = second_order.hallmark_activity(ctx)
+    keys, _ = second_order.pair_keys(rows)
+    ab_i = int(keys.index[(keys["gene_a"] == "A") & (keys["gene_b"] == "B")][0])
+    cd_i = int(keys.index[(keys["gene_a"] == "C") & (keys["gene_b"] == "D")][0])
+    ae_i = int(keys.index[(keys["gene_a"] == "A") & (keys["gene_b"] == "E")][0])
+
+    def expected_raw(line: str) -> np.ndarray:
+        out = np.zeros((len(keys), 1), dtype=np.float64)
+        out[ab_i, 0] = 0.5 * (act.loc[line, "H1"] + act.loc[line, "H2"])
+        out[cd_i, 0] = act.loc[line, "H2"]
+        out[ae_i, 0] = 0.0
+        return out
+
+    expected_vals, expected_report = second_order.centred_channel(
+        expected_raw, fit, ctx.sl
+    )
+
+    # End-to-end CLI dispatch through second_order.main records hallmark in manifest
+    split_path = _write_split(
+        tmp_path / "split_hm.json",
+        {"train": [*fit, *sl_train], "val": sl_held, "test": []},
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+    assert second_order.main(["dummy.yaml", "--steps", "hallmark"]) == 0
+
+    manifest = json.loads((Path(ctx.config["out"]) / "manifest.json").read_text())
+    assert "hallmark" in manifest["steps"]
+    assert manifest["steps"]["hallmark"]["channels"]["hallmark_both"]["sets"] == 2
+    assert manifest["steps"]["hallmark"]["channels"]["hallmark_both"][
+        "sets_without_activity"
+    ] == ["H_EMPTY"]
+
+    chan_dir = Path(ctx.config["out"]) / "hallmark_both"
+    loaded, row_pos, missing = second_order.read_pair_channel(
+        chan_dir, ctx.sl, rows, fit, split_path
+    )
+    assert missing == []
+    assert row_pos[0] == row_pos[2] == ab_i
+    np.testing.assert_allclose(
+        loaded.astype(np.float64),
+        expected_vals.astype(np.float64),
+        rtol=1e-3,
+        atol=1e-3,
+    )
+    report = json.loads((chan_dir / "report.json").read_text())
+    np.testing.assert_allclose(report["sd"], expected_report["sd"], rtol=1e-12)
+    assert report["constant_pairs"] == 1
+    assert report["pairs_with_a_shared_set"] == 2
+
+    # Column-order check refuses a permuted bridged frame and a wrong column count.
+    permuted = bridged[list(reversed(genes))]
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, permuted, {}))
+    with pytest.raises(ValueError):
+        second_order.expression_frame(ctx)
+
+    truncated = bridged[genes[:-1]]
+    monkeypatch.setattr(second_order, "bridged_rows", lambda base: ({}, truncated, {}))
+    with pytest.raises(ValueError):
+        second_order.expression_frame(ctx)
+
+
+def test_a_paralog_counts_as_lost_by_a_damaging_call_a_deep_loss_or_silencing(
+    tmp_path, monkeypatch
+):
+    genes = ["A", "B", "P1", "P2", "P3"]
+    fit = ["F0", "F1"]
+    sl_train = ["SL_NONE", "SL_MUT", "SL_CN", "SL_SIL"]
+    sl_held = ["SL_NODNA", "SL_ALL"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "A", "B"],
+            "paralog": ["P1", "P2", "P3"],
+            "identity": [75.0, 70.0, 65.0],
+        }
+    )
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    rows = pd.DataFrame(
+        {
+            "split": ["train"] * len(sl_train) + ["val", "test"],
+            "model_id": [*sl_train, *sl_held],
+            "design": ["combinatorial"] * (len(sl_train) + len(sl_held)),
+            "condition": ["genetic"] * (len(sl_train) + len(sl_held)),
+            "study_id": ["S0"] * (len(sl_train) + len(sl_held)),
+            "list_id": [f"S0:{m}" for m in [*sl_train, *sl_held]],
+            "gene_a": ["A"] * (len(sl_train) + len(sl_held)),
+            "gene_b": ["B"] * (len(sl_train) + len(sl_held)),
+            "label": [1, 0, 1, 0, 1, 0],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+
+    gil = Path(ctx.config["gene_in_line"])
+    wide_active = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    wide_p3_sil = wide_active.copy()
+    wide_p3_sil[genes.index("P3"), 1] = 1.0  # P3 silenced
+    wide_all_sil = wide_active.copy()
+    wide_all_sil[[genes.index("P1"), genes.index("P2"), genes.index("P3")], 1] = 1.0
+
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {
+            "SL_NONE": wide_active,
+            "SL_MUT": wide_active,
+            "SL_CN": wide_active,
+            "SL_SIL": wide_p3_sil,
+            "SL_NODNA": wide_p3_sil,
+            "SL_ALL": wide_all_sil,
+        },
+    )
+    zero_dna = np.zeros((len(genes), 2), dtype=np.float16)
+    mut_p1 = zero_dna.copy()
+    mut_p1[genes.index("P1"), 0] = 1.0  # damaging mutation on P1
+    cn_p2 = zero_dna.copy()
+    cn_p2[genes.index("P2"), 1] = 1.0  # deep CN loss on P2
+
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        genes,
+        {
+            "SL_NONE": zero_dna,
+            "SL_MUT": mut_p1,
+            "SL_CN": zero_dna,
+            "SL_SIL": zero_dna,
+            # SL_NODNA intentionally absent; SL_ALL has zero mut (lost by silencing)
+            "SL_ALL": zero_dna,
+        },
+    )
+    _write_gil_cache(
+        gil,
+        "depmap_copy_number",
+        genes,
+        {
+            "SL_NONE": zero_dna,
+            "SL_MUT": zero_dna,
+            "SL_CN": cn_p2,
+            "SL_SIL": zero_dna,
+            "SL_ALL": zero_dna,
+        },
+    )
+
+    keys, _ = second_order.pair_keys(rows)
+    expected_vals, expected_report = second_order.centred_channel(
+        lambda m: second_order.partner_loss(keys, m, True, context=ctx),
+        ctx.training,
+        ctx.sl,
+    )
+
+    # End-to-end CLI dispatch through main
+    split_path = _write_split(
+        tmp_path / "split_dna.json",
+        {"train": [*fit, *sl_train], "val": sl_held[:1], "test": sl_held[1:]},
+    )
+    monkeypatch.setattr(second_order, "load_config", lambda p: ctx.config)
+    monkeypatch.setattr(second_order, "fit_context", lambda c: ctx)
+    monkeypatch.setattr(
+        second_order.embedding,
+        "load_config",
+        lambda p: {"split": str(split_path), "labels": "labels.parquet"},
+    )
+    assert second_order.main(["dummy.yaml", "--steps", "dna_partner_loss"]) == 0
+
+    chan_dir = Path(ctx.config["out"]) / "dna_partner_loss"
+    values = np.load(chan_dir / "values.npy")
+    report = json.loads((chan_dir / "report.json").read_text())
+    manifest = json.loads((Path(ctx.config["out"]) / "manifest.json").read_text())
+
+    assert "dna_partner_loss" in manifest["steps"]
+    assert values.shape == (len(ctx.sl), len(keys), 2)
+    np.testing.assert_allclose(
+        values.astype(np.float64),
+        expected_vals.astype(np.float64),
+        rtol=1e-3,
+        atol=1e-3,
+    )
+    # SL_MUT, SL_CN, SL_SIL each have 1/3 lost (all > SL_NONE's 0/3);
+    # SL_NODNA matches SL_SIL.
+    idx_none = ctx.sl.index("SL_NONE")
+    idx_mut = ctx.sl.index("SL_MUT")
+    idx_cn = ctx.sl.index("SL_CN")
+    idx_sil = ctx.sl.index("SL_SIL")
+    idx_nodna = ctx.sl.index("SL_NODNA")
+    assert values[idx_mut, 0, 0] > values[idx_none, 0, 0]
+    assert np.isclose(values[idx_mut, 0, 0], values[idx_cn, 0, 0], atol=1e-3)
+    assert np.isclose(values[idx_mut, 0, 0], values[idx_sil, 0, 0], atol=1e-3)
+    assert np.isclose(values[idx_nodna, 0, 0], values[idx_sil, 0, 0], atol=1e-3)
+    # all_other_lost is constant (0) on training lines -> 0 even on SL_ALL (held-out).
+    assert np.all(values[:, 0, 1] == 0.0)
+
+    assert report["columns"] == ["frac_other_lost", "all_other_lost"]
+    assert report["centring"] == "training"
+    assert report["width"] == 2
+    assert report["lines_without_value"] == []
+    np.testing.assert_allclose(report["sd"], expected_report["sd"], rtol=1e-12)
+
+
+def test_a_pair_without_another_paralog_is_zero(tmp_path):
+    genes = ["A", "B", "P1", "C", "D"]
+    fit = ["F0", "F1"]
+    sl_train = ["SL0", "SL1"]
+    sl_held = ["SL2"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    # (A, B) has another paralog P1; (C, D) are only paralogs of each other
+    # (no OTHER paralog).
+    paralogs = pd.DataFrame(
+        {
+            "gene": ["A", "C", "D"],
+            "paralog": ["P1", "D", "C"],
+            "identity": [70.0, 80.0, 80.0],
+        }
+    )
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "train", "val"],
+            "model_id": ["SL0", "SL1", "SL0", "SL2"],
+            "design": ["combinatorial", "combinatorial", "combinatorial", "anchor"],
+            "condition": ["genetic"] * 4,
+            "study_id": ["S0"] * 4,
+            "list_id": ["S0:SL0", "S0:SL1", "S0:SL0", "S0:SL2"],
+            "gene_a": ["A", "A", "C", "drug:x"],
+            "gene_b": ["B", "B", "D", "B"],
+            "label": [1, 0, 0, 1],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+
+    gil = Path(ctx.config["gene_in_line"])
+    wide_active = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    wide_p1_sil = wide_active.copy()
+    wide_p1_sil[genes.index("P1"), 1] = 1.0
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {"SL0": wide_active, "SL1": wide_p1_sil, "SL2": wide_p1_sil},
+    )
+
+    payload = second_order.dna_partner_loss(ctx)
+    keys, _ = second_order.pair_keys(rows)
+    ab_i = int(keys.index[(keys["gene_a"] == "A") & (keys["gene_b"] == "B")][0])
+    cd_i = int(keys.index[(keys["gene_a"] == "C") & (keys["gene_b"] == "D")][0])
+    drug_i = int(keys.index[keys["gene_a"] == "drug:x"][0])
+
+    values = np.load(Path(ctx.config["out"]) / "dna_partner_loss" / "values.npy")
+    assert values.shape == (len(ctx.sl), len(keys), 2)
+    assert np.any(values[:, ab_i, :] != 0.0)
+    assert np.all(values[:, cd_i, :] == 0.0)
+    assert np.all(values[:, drug_i, :] == 0.0)
+    assert payload["channels"]["dna_partner_loss"]["constant_pairs"] == 2
+
+
+def test_the_dna_channel_is_the_same_for_a_b_and_b_a_on_a_combinatorial_row(tmp_path):
+    genes = ["A", "B", "P1"]
+    fit = ["F0", "F1"]
+    sl_train = ["SL0", "SL1"]
+    sl_held = ["SL2"]
+    all_lines = [*fit, *sl_train, *sl_held]
+
+    paralogs = pd.DataFrame({"gene": ["A"], "paralog": ["P1"], "identity": [75.0]})
+    ge = pd.DataFrame(0.0, index=all_lines, columns=genes)
+    rows = pd.DataFrame(
+        {
+            "split": ["train", "train", "val", "val"],
+            "model_id": ["SL0", "SL1", "SL2", "SL2"],
+            "design": ["combinatorial"] * 4,
+            "condition": ["genetic"] * 4,
+            "study_id": ["S0"] * 4,
+            "list_id": ["S0:SL0", "S0:SL1", "S0:SL2", "S0:SL2"],
+            "gene_a": ["A", "B", "A", "B"],
+            "gene_b": ["B", "A", "B", "A"],
+            "label": [1, 0, 1, 1],
+        }
+    )
+    ctx = _make_reporter_context(
+        tmp_path,
+        genes=genes,
+        selective=genes,
+        fit=fit,
+        sl_train=sl_train,
+        sl_held=sl_held,
+        gene_effect=ge,
+        rows=rows,
+        paralogs=paralogs,
+        complexes=pd.DataFrame({"complex_id": [], "gene": []}),
+        hallmark=pd.DataFrame({"gene_set": [], "gene": []}),
+    )
+
+    gil = Path(ctx.config["gene_in_line"])
+    wide_active = np.column_stack([np.full(len(genes), 2.0), np.zeros(len(genes))])
+    _write_gil_cache(
+        gil,
+        "wide_expression",
+        genes,
+        {"SL0": wide_active, "SL1": wide_active, "SL2": wide_active},
+    )
+    zero_dna = np.zeros((len(genes), 2), dtype=np.float16)
+    mut_p1 = zero_dna.copy()
+    mut_p1[genes.index("P1"), 0] = 1.0
+    _write_gil_cache(
+        gil,
+        "depmap_mutation",
+        genes,
+        {"SL0": zero_dna, "SL1": mut_p1, "SL2": mut_p1},
+    )
+
+    split_path = _write_split(
+        tmp_path / "split_sym.json",
+        {"train": [*fit, *sl_train], "val": sl_held, "test": []},
+    )
+    _make_manifest(Path(ctx.config["out"]), split_path, fit)
+    second_order.dna_partner_loss(ctx)
+
+    loaded, row_pos, missing = second_order.read_pair_channel(
+        Path(ctx.config["out"]) / "dna_partner_loss",
+        ctx.sl,
+        rows,
+        fit,
+        split_path,
+    )
+    assert missing == []
+    assert loaded.shape == (len(ctx.sl), 1, 2)
+    assert row_pos[0] == row_pos[1] == row_pos[2] == row_pos[3] == 0
+    np.testing.assert_array_equal(loaded[:, row_pos[2], :], loaded[:, row_pos[3], :])
+    assert np.any(loaded[:, row_pos[2], :] != 0.0)
