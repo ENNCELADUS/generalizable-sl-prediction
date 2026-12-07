@@ -1506,7 +1506,7 @@ optimiser group (`weight_decay` of the config). The reference input reads 0 in e
 reads the other line's table, and a config with `pair_channels: {}` gives the scores of before (checked: every
 score table of the re-trained default equals the run of §18.2 at each seed). The caches are written by
 `sl-second-order` (`src/experiments/sl/second_order.py`, `configs/sl/second_order.yaml`;
-[card](data/gene-in-line-features.md)). Codex review of the code against the design (`ee84f34..a53760f`): no finding.
+[card](data/gene-in-line-features.md)). Codex review of the first wave's code against the design (`ee84f34..a53760f`): no finding; of the second wave: §19.2.
 
 **Admission of an arm** (design §2): on validation, arm minus the default has a 95% interval above 0 in the mean of
 the four metrics, or in the use of the own line (the metrics of the own score minus those of the mean score on four other lines' inputs) with a point
@@ -1593,8 +1593,92 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
      four inputs is an ensemble that gains about +0.007. The harness's `scorer_means` (the `_other_lines` rows) takes
      the same mean score since `fbce539`, and its run of this study equals `late_fusion` for every arm; harness
      reports before it (§5 to §18) hold the mean of the metrics, which is up to about +0.007 higher.
-- **Not run:** the second wave of the plan (a low-rank model of the natural loss, one Hallmark scalar, DNA partner
-  loss). Coverage for it (`coverage.json`): a gene of the pair is lost in 10 fit lines or more for
-  76.0% of the pair keys; the two genes are in one Hallmark set for
-  1.3%; DNA changes the partner-loss value on
-  9.7% of the benchmark rows.
+
+### 19.2 Natural loss, one Hallmark scalar and DNA partner loss (second wave)
+
+- **Channels** (design §5 Wave 2; coverage from `coverage.json`: a gene of the pair is lost in 10 fit lines or more
+  for 76.0% of the pair keys, the two genes are in one Hallmark set for 1.3%, and DNA changes the partner-loss value
+  on 9.7% of the benchmark rows).
+  - *Natural loss* (`natloss_lowrank_stack`, one scalar, `--steps natloss`, GPU). A shared model
+    β(A, B) = W [u_A; u_B; u_A ⊙ u_B] (W without a bias, rank 8; u from a `GeneEncoder` of width 64 on the frozen gene
+    sources) is fitted on 105,650,271 examples: 787,716 directed pairs (A, B) from the paralogs, the complexes and
+    the benchmark, with A lost in 10 fit lines or more (14,913 genes) and B selective, in each fit line that lost A.
+    The target is the out-of-fold GeneEffect residual of B (measured minus the linear expression model), centred over
+    the lines that lost A. The prediction is ⟨β(A, B), h_c⟩, with h_c the 8 principal components of the mean
+    Stack-Large cell embedding, fitted on the fit lines. Early stop on fold 0 of 10 patient-grouped folds of the
+    fit lines (91 lines, 11,425,755 examples). The channel is the mean of the two orders on a combinatorial key and
+    A = the anchor on an anchor key (0 for a drug anchor). The cache check (telemetry): on the holdout, the MSE is
+    1.0036 times that of a prediction of 0, Pearson 0.0280, Spearman 0.0081 (best epoch 4 of 7); the control with the
+    pairs permuted between the training examples: 1.0001, 0.0017, −0.0008 (best epoch 1 of 4).
+  - *Hallmark* (`hallmark_both`, one scalar, `--steps hallmark`). The mean, over the Hallmark sets that hold both
+    genes, of the set's activity in the line (the mean of the scaled expression of its genes, mean 0 and SD 1 on the
+    fit lines; 50 sets). 12,398 pair keys have a shared set; the other 939,121 read 0.
+  - *DNA partner loss* (`dna_partner_loss`, two scalars, `--steps dna_partner_loss`). The share of the other
+    paralogs of the two genes that the line loses (damaging mutation, deep copy-number loss or silencing; silencing
+    alone in a line without DNA data) and whether it loses all of them; 0 for a pair without other paralogs.
+  - The natural-loss and Hallmark values are centred for each pair on the 928 fit lines, the DNA values on the 80
+    SL training lines. Each arm is the default with one `model.pair_channels` entry (`weight_decay: 0.05`).
+- **Runs.** Three arms at seeds 0 to 2 (`idgap_natloss_lowrank_stack`, `idgap_pathway_hallmark1`,
+  `idgap_dna_partner_loss`; `<config>_seed{0,1,2}_idgap_w2`, 9 runs, none failed; H20 worktree
+  `/2023533015/VCC_Project_second_order`, code `d6af13b`, the Hallmark and DNA caches at `ae2a4a3`); the base is the
+  default's runs of §19.1. Reports `outputs/sl/late_fusion/late_fusion_idgap_w2_seeds012/`
+  (`configs/sl/late_fusion_idgap_w2.yaml`) and `outputs/sl/benchmark_baselines/benchmark_idgap_w2_seeds012/`
+  (`configs/sl/benchmark_idgap_w2.yaml`); the two give the same use of the own line to six decimals in every cell.
+  Codex review of `9403e1d..1c73a31` against the design: one finding, confirmed and fixed in `d6af13b` (the
+  natural-loss model read the gene sources on the data's gene axis, not on the definitions' axis; on the real data
+  the two axes are the same 17,787 genes, and the first natural-loss build was stopped before it wrote a cache).
+  Local record: `results/sl_idgap_w2/summary.html`.
+- **Results** (mean of three seeds; mean of the four metrics):
+
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.540 | 0.536 | 0.493 |
+  | Natural-loss low-rank channel (`idgap_natloss_lowrank_stack`) | 0.541 | 0.536 | 0.493 |
+  | One Hallmark scalar (`idgap_pathway_hallmark1`) | 0.540 | 0.537 | 0.494 |
+  | DNA partner loss (`idgap_dna_partner_loss`) | 0.541 | 0.536 | 0.493 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+  | Natural-loss low-rank channel | 0.325 | 0.794 | 0.536 | 0.489 | 0.300 | 0.779 | 0.457 | 0.437 |
+  | One Hallmark scalar | 0.325 | 0.795 | 0.536 | 0.490 | 0.299 | 0.779 | 0.459 | 0.438 |
+  | DNA partner loss | 0.325 | 0.795 | 0.535 | 0.489 | 0.299 | 0.779 | 0.457 | 0.437 |
+
+  Paired line bootstrap, validation / 16 test lines (use of the own line as in §19.1):
+
+  | Model | Minus the default, mean of the four | Use of the own line | Use of the own line, minus the default |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | | +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] | |
+  | Natural-loss low-rank channel | +0.001 [−0.001, +0.003] / −0.000 [−0.003, +0.002] | +0.005 [−0.002, +0.012] / +0.004 [−0.002, +0.009] | +0.002 [−0.000, +0.003] / +0.001 [−0.001, +0.003] |
+  | One Hallmark scalar | +0.000 [−0.000, +0.001] / +0.000 [−0.000, +0.001] | +0.004 [−0.003, +0.010] / +0.003 [−0.003, +0.008] | +0.000 [−0.001, +0.001] / +0.000 [−0.001, +0.001] |
+  | DNA partner loss | +0.001 [−0.000, +0.001] / −0.000 [−0.001, +0.000] | +0.005 [−0.001, +0.011] / +0.003 [−0.003, +0.008] | +0.001 [−0.000, +0.002] / +0.000 [−0.001, +0.001] |
+
+  Held-out cross-line ordering on the raw score, mean of three seeds (each seed):
+
+  | Model | Validation | Test |
+  | --- | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.605 (0.640, 0.641, 0.533) | 0.500 (0.477, 0.432, 0.592) |
+  | Natural-loss low-rank channel | 0.586 (0.579, 0.631, 0.549) | 0.507 (0.484, 0.440, 0.596) |
+  | One Hallmark scalar | 0.603 (0.640, 0.640, 0.529) | 0.500 (0.475, 0.434, 0.592) |
+  | DNA partner loss | 0.598 (0.631, 0.638, 0.525) | 0.497 (0.463, 0.432, 0.596) |
+
+  Trained channel weights, seeds 0, 1, 2: natural loss −0.064, −0.083, −0.089; Hallmark −0.054, −0.098, −0.090;
+  DNA partner loss, share lost +0.056, +0.049, +0.068, all lost −0.051, −0.028, −0.044.
+- **Reading.**
+  1. *No arm passes the admission rule.* On validation no interval of arm minus the default is above 0. The two
+     nearest are the use of the own line minus the default of the natural-loss arm (+0.0015 [−0.00003, +0.0032]) and
+     of the DNA arm (+0.0010 [−0.00002, +0.0022]). On the 16 test lines every arm is within 0.001 of the default.
+     With the one first-wave arm that passed (§19.1), one arm passes in two waves; the design skips the combined arm
+     when fewer than two pass. The combined arm and the third wave are not run; the next step is the user's decision.
+  2. *The model reads each channel and the score changes little.* Each weight leaves 0 with one sign at the three
+     seeds. The agreement of an arm with the default over the nine pairs of seeds (0.82 on test) is above that of
+     two seeds of one arm (0.73): at the same seed an arm ranks almost as the default does.
+  3. *Natural loss* (reading rule of the design): the holdout correlation is above that of the shuffled control, so
+     the coefficients are not noise and they do not transfer to the screens. The signal that they hold is very
+     small: r² below 0.001, an MSE above that of a prediction of 0, and a holdout loss that is flat over the epochs
+     (0.938 to 0.940).
+  4. *Hallmark* (reading rule of the design): one weight gives the 50 sets one sign, so effects of opposite sign
+     cancel. This null closes the one-scalar form only, not pathway states; 1.3% of the pair keys have a shared set.
+  5. *DNA partner loss*: the default already reads the other paralogs' expression and silencing (`pair_in_line`).
+     The two weights have opposite signs at each seed, and the score does not change.
+  6. *No arm uses its own line more than the default* (+0.000 to +0.002 on validation, +0.000 to +0.001 on test).
