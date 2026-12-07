@@ -2516,6 +2516,18 @@ def fit_natloss(
     return model, report
 
 
+def natloss_sources(context: FitContext) -> dict[str, tuple[Tensor, Tensor]]:
+    """The frozen gene sources on the gene axis of ``context.definitions`` (the pair
+    positions of the natural-loss model): ``fit_definitions_on`` drops the genes with
+    fewer than three fit-line labels from ``context.data.genes``."""
+    position = {g: i for i, g in enumerate(context.data.genes)}
+    rows = torch.as_tensor([position[g] for g in context.definitions.genes])
+    return {
+        name: (vectors[rows], present[rows])
+        for name, (vectors, present) in context.data.sources.items()
+    }
+
+
 def natloss(context: FitContext, device: torch.device) -> dict[str, Any]:
     """Step ``natloss``: fit the low-rank natural-loss model and its shuffled-pair
     control on ``context.fit`` and write ``natloss_lowrank_stack`` (width 1)."""
@@ -2557,10 +2569,11 @@ def natloss(context: FitContext, device: torch.device) -> dict[str, Any]:
 
     settings = context.config["natloss"]
     seed = int(context.config["seed"])
+    sources = natloss_sources(context)
     model, fit_report = fit_natloss(
         examples,
         states,
-        context.data.sources,
+        sources,
         settings,
         shuffled=False,
         seed=seed,
@@ -2569,7 +2582,7 @@ def natloss(context: FitContext, device: torch.device) -> dict[str, Any]:
     _, shuffled_report = fit_natloss(
         examples,
         states,
-        context.data.sources,
+        sources,
         settings,
         shuffled=True,
         seed=seed,

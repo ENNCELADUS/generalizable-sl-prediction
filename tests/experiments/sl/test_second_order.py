@@ -3299,3 +3299,22 @@ def test_the_channel_is_symmetric_on_combinatorial_rows_and_directional_on_ancho
         rtol=1e-2,
         atol=1e-2,
     )
+
+
+def test_the_natural_loss_model_reads_the_sources_of_the_genes_it_names():
+    """A gene that leaves the definitions (fewer than three fit-line labels) must not
+    shift the source rows that the pair positions of the natural-loss model read."""
+    import torch
+    from types import SimpleNamespace
+
+    vectors = torch.arange(6, dtype=torch.float32).reshape(3, 2)
+    present = torch.tensor([True, False, True])
+    context = SimpleNamespace(
+        data=SimpleNamespace(
+            genes=("DROPPED", "A", "B"), sources={"s": (vectors, present)}
+        ),
+        definitions=SimpleNamespace(genes=("A", "B")),
+    )
+    aligned, mask = second_order.natloss_sources(context)["s"]
+    assert torch.equal(aligned, vectors[[1, 2]])
+    assert torch.equal(mask, present[[1, 2]])
