@@ -1682,3 +1682,137 @@ estimate of arm minus the default of 0 or above in the mean of the four. The nex
   5. *DNA partner loss*: the default already reads the other paralogs' expression and silencing (`pair_in_line`).
      The two weights have opposite signs at each seed, and the score does not change.
   6. *No arm uses its own line more than the default* (+0.000 to +0.002 on validation, +0.000 to +0.001 on test).
+
+### 19.3 Revision 2: clean stratified reporters (Wave 1R, 2026-12-07)
+
+Revision 2 of the design (`docs/specs/2026-12-06-sl-second-order-identification-design.md`, Revision 2) repaired five
+defects found in §19.1–§19.2: uncontrolled false positives in reporter discovery, pooling opposite SL mechanisms under
+one scalar, non-contrastive natural-loss regression that confounded main effects with interactions, collinear DNA
+scalars without Wave-1 coupling, and the 1.3%-coverage Hallmark scalar. Implementation in `src/experiments/sl/second_order_r2.py`
+(re-exported from `second_order.py`, code `e659e56`; Codex reviews of Tasks 1–2, 3, and 4 passed with no actionable findings).
+
+- **Channels (`--steps reporters_v2`).** Exact Benjamini–Hochberg FDR at 0.05 over all selective genes (removing the
+  single-gene co-complex fallback and raw `r >= 0.20` cutoff), combining co-complex genes shared with both pair members,
+  928-line joint co-essentiality (`joint_928`), and FDR-controlled silenced-partner co-essentiality (`silenced_fdr`).
+  Null-permutation check on 200 pairs: **0.1 false positives per pair** (`0.0` joint, `0.1` silenced, ~100× cleaner than
+  §19.1). Real coverage (≥ 1 / ≥ 3 reporters): 62.9% / 47.8% across all 951,519 pair keys, 75.2% / 59.1% on the 8,283
+  flipping training pairs, and 77.7% / 60.8% on the 19,250 `comb_paralog` pairs. Each residual source (`reporter_v2_stack`,
+  `reporter_v2_linear`, and diagnostic `reporter_v2_measured`) is decomposed into three mutually exclusive mechanism
+  columns (`comb_paralog`, `comb_other`, `anchor`), centred on the 928 fit lines and scaled per stratum.
+- **Runs.** Three arms at seeds 0 to 2 (`idgap_w1r_reporter_{stack,linear,oracle}`, `<config>_seed{0,1,2}_idgap_w1r`, 9
+  runs, 0 failed; H20 worktree `/2023533015/VCC_Project_second_order`, code `e659e56`); base is the Wave 1 default of
+  §19.1. Reports: `outputs/sl/late_fusion/late_fusion_idgap_w1r_seeds012/` and
+  `outputs/sl/benchmark_baselines/benchmark_idgap_w1r_seeds012/` (exact 6-decimal parity in `own − 4` across all cells).
+  Local record: `results/sl_idgap_r2/summary.html`.
+- **Results** (mean of three seeds; mean of the four metrics):
+
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.540 | 0.536 | 0.493 |
+  | Clean stratified reporter, Stack-Large ridge residuals (`idgap_w1r_reporter_stack`) | **0.544** | 0.536 | **0.499** |
+  | Clean stratified reporter, bridged linear residuals (`idgap_w1r_reporter_linear`) | 0.540 | 0.535 | 0.491 |
+  | Diagnostic: clean stratified reporter, measured GeneEffect residuals (`idgap_w1r_reporter_oracle`) | 0.542 | **0.538** | 0.493 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+  | Clean stratified reporter, Stack-Large ridge residuals | **0.330** | 0.795 | 0.530 | 0.491 | **0.307** | 0.780 | **0.464** | **0.443** |
+  | Clean stratified reporter, bridged linear residuals | 0.325 | 0.795 | 0.532 | 0.488 | 0.300 | **0.781** | 0.451 | 0.433 |
+  | Diagnostic: clean stratified reporter, measured GeneEffect residuals | 0.327 | **0.796** | **0.537** | **0.492** | 0.298 | 0.779 | 0.459 | 0.437 |
+
+  Paired line bootstrap, validation / 16 test lines:
+
+  | Model | Minus the default, mean of the four | Use of the own line | Use of the own line, minus the default |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | | +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] | |
+  | Clean stratified reporter, Stack-Large ridge residuals | +0.004 [+0.000, +0.008] / +0.000 [−0.005, +0.005] | +0.003 [−0.003, +0.010] / +0.004 [−0.004, +0.012] | −0.000 [−0.004, +0.003] / +0.001 [−0.003, +0.006] |
+  | Clean stratified reporter, bridged linear residuals | −0.000 [−0.003, +0.002] / −0.001 [−0.003, +0.001] | +0.004 [−0.002, +0.011] / +0.004 [−0.002, +0.008] | +0.001 [−0.002, +0.003] / +0.001 [−0.001, +0.003] |
+  | Diagnostic: clean stratified reporter, measured GeneEffect residuals | +0.002 [−0.000, +0.005] / +0.001 [−0.001, +0.004] | +0.005 [−0.003, +0.013] / +0.004 [−0.004, +0.012] | +0.001 [−0.002, +0.004] / +0.001 [−0.004, +0.007] |
+
+  Held-out cross-line ordering on the raw score, mean of three seeds (each seed): default 0.605 (0.640, 0.641, 0.533) /
+  0.500 (0.477, 0.432, 0.592); Stack-Large ridge 0.600 (0.622, 0.635, 0.545) / 0.480 (0.468, 0.432, 0.538); bridged
+  linear 0.627 (0.631, 0.646, 0.604) / 0.473 (0.461, 0.431, 0.527); measured GeneEffect diagnostic 0.617 (0.642, 0.650,
+  0.559) / 0.509 (0.480, 0.452, 0.594).
+
+  Trained per-stratum channel weights (`[comb_paralog, comb_other, anchor]`, seeds 0, 1, 2): measured GeneEffect
+  `[+0.233..+0.249, +0.160..+0.191, +0.033..+0.092]`; bridged linear `[+0.185..+0.234, +0.154..+0.180, +0.135..+0.150]`;
+  Stack-Large ridge `[+0.168..+0.203, +0.110..+0.123, −0.183..−0.127]`.
+
+- **Reading.**
+  1. *Mechanism stratification exposed opposing signs and cleaned the oracle.* Stack-Large ridge reporters take strongly
+     positive weights on combinatorial pairs (`+0.17..+0.20` paralogs, `+0.11..+0.12` other) and strongly negative weight
+     on anchors (`−0.18..−0.13`), while measured GeneEffect reporters are monotonically ordered across strata (`+0.24 >
+     +0.17 > +0.06`). Cleaning and stratifying removed the v1 oracle test drop (−0.004 → +0.001) and raised oracle
+     cross-line ordering (0.590/0.494 → 0.617/0.509).
+  2. *The true biological ceiling of single-gene GeneEffect reporters is ≤ +0.002 on held-out SL.* Even with clean
+     FDR-controlled reporters and measured GeneEffect in the scored line, the test gain is +0.001 [−0.001, +0.004] and
+     own-line use minus default is +0.001 [−0.004, +0.007].
+  3. *Admission:* `idgap_w1r_reporter_stack` passes validation by a hairline (+0.00417 [+0.00008, +0.00828]) and does not
+     replicate on the 16 test lines (+0.00020 [−0.00513, +0.00497], nAUPRC 0.330 vs 0.325, recall 0.530 vs 0.535);
+     bridged linear does not pass.
+
+### 19.4 Revision 2: contrastive natural loss and Wave-1-coupled DNA paralog loss (Wave 2R, 2026-12-07)
+
+- **Channels.**
+  - *Contrastive natural-loss interaction* (`natloss_contrast_v2`, 3 stratified columns, `--steps natloss_v2 --device cuda`).
+    Fitted on 199,011,240 contrastive examples (237,994 directed pairs × 837 train lines; 91 holdout lines, 21,637,290
+    examples) explicitly decomposing GeneEffect residuals into additive main effect `⟨α(B), h_c⟩`, pair shift `γ(A, B)`,
+    and natural-loss interaction `loss_A × ⟨β(A, B), h_c⟩` (rank 16 Stack-Large states). Holdout cache check:
+    `interaction_zero_ratio = 1.0071` (shuffled `1.0008`), `interaction_pearson = −0.0090` (shuffled `+0.0010`),
+    `interaction_spearman = +0.0190` (shuffled `+0.0002`), `interaction_lost_pearson = −0.0209`, `best_epoch = 1` of 5
+    (holdout MSE rises monotonically from 1.0170 to 1.0379).
+  - *Wave-1-coupled DNA-gated paralog channel* (`dna_gated_v2_{stack,oracle}`, 2 non-collinear columns restricted to the
+    19,250 `comb_paralog` pairs: `frac_other_lost` and `rep_mean × frac_other_lost`; 17,916 pairs with another paralog,
+    14,948 with clean reporters, 13,972 coupled-eligible; `--steps dna_gated_v2`).
+- **Runs.** Three arms at seeds 0 to 2 (`idgap_w2r_{natloss_contrast,dna_gated_stack,dna_gated_oracle}`,
+  `<config>_seed{0,1,2}_idgap_w2r`, 9 runs, 0 failed; code `e659e56`); base is the Wave 1 default of §19.1. Reports:
+  `outputs/sl/late_fusion/late_fusion_idgap_w2r_seeds012/` and
+  `outputs/sl/benchmark_baselines/benchmark_idgap_w2r_seeds012/` (exact 6-decimal parity in `own − 4`). Local record:
+  `results/sl_idgap_r2/summary.html`.
+- **Results** (mean of three seeds; mean of the four metrics):
+
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.540 | 0.536 | 0.493 |
+  | Contrastive natural-loss interaction (`idgap_w2r_natloss_contrast`) | 0.540 | **0.537** | **0.495** |
+  | DNA-gated paralog arm, clean Stack-Large reporters (`idgap_w2r_dna_gated_stack`) | **0.541** | **0.537** | 0.494 |
+  | Diagnostic: DNA-gated paralog arm, measured GeneEffect reporters (`idgap_w2r_dna_gated_oracle`) | 0.540 | **0.537** | 0.493 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+  | Contrastive natural-loss interaction | **0.326** | 0.795 | **0.536** | **0.491** | **0.302** | **0.780** | 0.458 | **0.439** |
+  | DNA-gated paralog arm, clean Stack-Large reporters | **0.326** | 0.795 | **0.536** | **0.491** | 0.301 | 0.779 | **0.459** | **0.439** |
+  | Diagnostic: DNA-gated paralog arm, measured GeneEffect reporters | **0.326** | 0.795 | **0.536** | **0.491** | 0.300 | 0.778 | 0.457 | 0.438 |
+
+  Paired line bootstrap, validation / 16 test lines:
+
+  | Model | Minus the default, mean of the four | Use of the own line | Use of the own line, minus the default |
+  | --- | ---: | ---: | ---: |
+  | Default: Stack-Large alone, head in two parts | | +0.004 [−0.003, +0.010] / +0.002 [−0.003, +0.008] | |
+  | Contrastive natural-loss interaction | +0.000 [−0.000, +0.001] / +0.001 [−0.000, +0.002] | +0.004 [−0.002, +0.011] / +0.003 [−0.003, +0.008] | +0.000 [−0.001, +0.002] / +0.001 [−0.001, +0.002] |
+  | DNA-gated paralog arm, clean Stack-Large reporters | +0.001 [−0.001, +0.002] / +0.001 [−0.001, +0.002] | +0.004 [−0.002, +0.011] / +0.002 [−0.003, +0.007] | +0.001 [−0.001, +0.002] / +0.000 [−0.001, +0.001] |
+  | Diagnostic: DNA-gated paralog arm, measured GeneEffect reporters | +0.000 [−0.001, +0.001] / +0.001 [−0.001, +0.002] | +0.003 [−0.003, +0.010] / +0.003 [−0.004, +0.010] | −0.001 [−0.003, +0.002] / +0.001 [−0.004, +0.006] |
+
+  Held-out cross-line ordering on the raw score, mean of three seeds (each seed): contrastive natural loss 0.607 (0.633,
+  0.632, 0.556) / 0.501 (0.475, 0.431, 0.596); DNA-gated Stack 0.604 (0.631, 0.633, 0.547) / 0.509 (0.492, 0.434, 0.601);
+  DNA-gated measured GeneEffect 0.608 (0.638, 0.640, 0.547) / 0.502 (0.471, 0.442, 0.593).
+
+  Trained channel weights (seeds 0, 1, 2): contrastive natural loss `[+0.011/−0.018/−0.007, −0.042/−0.026/−0.039,
+  +0.070/+0.018/+0.125]`; DNA-gated Stack `frac_other_lost` `+0.049, +0.055, +0.080`, coupled `rep_mean × frac_other_lost`
+  `+0.193, +0.205, +0.240`; DNA-gated measured GeneEffect `frac_other_lost` `+0.035, +0.041, +0.064`, coupled
+  `+0.167, +0.160, +0.200`.
+
+- **Reading.**
+  1. *No Wave 2R arm passes the admission rule.* Every validation and 16-line test 95% CI spans 0, and own-line use
+     minus default is within −0.001 to +0.001 on both splits. Across Waves 1R and 2R, only one deployable arm
+     (`idgap_w1r_reporter_stack`) passes validation; by the Revision 2 gate (< 2 passing arms), `idgap_combined_r2` is
+     skipped and Wave 3 (dual-inhibitor drug supervision) is not started without user decision.
+  2. *Contrastive natural-loss interaction is a definitive empirical null.* Once additive main effects and pair shifts
+     are explicitly controlled, holdout interaction prediction is worse than 0 from epoch 1 (`MSE/zero = 1.0071`,
+     `Pearson = −0.0090`), closing the DepMap natural-loss interaction route.
+  3. *Wave-1-coupled DNA paralog loss recovers a clean interaction weight but has a 2.0% coverage ceiling.* Removing the
+     collinear `all_other_lost` column eliminated the v1 sign cancellation: both Stack and Oracle arms put 3–4× larger
+     positive weight on `rep_mean × frac_other_lost` (`+0.19..+0.24` and `+0.16..+0.20`) than on standalone
+     `frac_other_lost` (`+0.04..+0.08`). Because `comb_paralog` covers only 19,250 of 951,519 pair keys (2.0%), even
+     the clean oracle lifts the benchmark-wide test score by only +0.001.
