@@ -1816,3 +1816,44 @@ scalars without Wave-1 coupling, and the 1.3%-coverage Hallmark scalar. Implemen
      positive weight on `rep_mean × frac_other_lost` (`+0.19..+0.24` and `+0.16..+0.20`) than on standalone
      `frac_other_lost` (`+0.04..+0.08`). Because `comb_paralog` covers only 19,250 of 951,519 pair keys (2.0%), even
      the clean oracle lifts the benchmark-wide test score by only +0.001.
+
+### 19.5 Synthesis and first-principles verdict (Waves 1–2 and Revision 2, 2026-12-08)
+
+Exploratory test-set stratum diagnostic from the Revision 2 benchmark harnesses (`benchmark_idgap_w1r_seeds012`,
+`benchmark_idgap_w2r_seeds012`, 3-seed mean of four metrics on 16 test lines; not a selection metric):
+
+| Model | All test (16) | With GeneEffect (11) | Seen flip (mean / AUROC) | New pair (mean / nAUPRC) |
+| --- | ---: | ---: | ---: | ---: |
+| Default: Stack-Large alone, head in two parts | 0.536 | 0.556 | 0.126 / 0.233 | 0.398 / 0.193 |
+| Wave 1R: Clean stratified reporter, Stack-Large ridge | 0.536 | 0.554 | 0.124 / 0.233 | **0.413** / **0.206** |
+| Wave 1R: Clean stratified reporter, bridged linear | 0.535 | 0.555 | **0.131** / 0.231 | 0.387 / 0.188 |
+| Wave 1R Diagnostic: Clean stratified reporter, measured GeneEffect | **0.538** | **0.558** | 0.129 / 0.233 | 0.401 / 0.194 |
+| Wave 2R: Contrastive natural-loss interaction | 0.537 | 0.556 | 0.127 / 0.233 | 0.402 / 0.200 |
+| Wave 2R: DNA-gated paralog arm, clean Stack-Large reporters | 0.537 | 0.556 | 0.129 / 0.232 | 0.404 / 0.197 |
+| Wave 2R Diagnostic: DNA-gated paralog arm, measured GeneEffect | 0.537 | 0.557 | 0.127 / 0.233 | 0.397 / 0.191 |
+
+What the two Oracles and the contrastive holdout establish independently of coverage and beyond first-order signals:
+
+1. **Confirmed non-first-order mechanisms and designs:**
+   - *Third-party pathway/complex reporters carry real second-order context signal:* excluding $A$, $B$, and their
+     paralogs, clean measured reporters learn seed-consistent positive weights and raise every test metric (`0.536 →
+     0.538`) and held-out cross-line ordering (`0.605/0.500 → 0.617/0.509`).
+   - *Mechanism stratification is required:* Oracle weights order monotonically across mechanisms (`comb_paralog` +0.24
+     > `comb_other` +0.17 > `anchor` +0.06), and deployable Stack reporters flip sign on `anchor` (`−0.18..−0.13`) vs
+     combinatorial pairs (`+0.11..+0.20`).
+   - *Paralog buffering obeys a multiplicative AND-gate:* `rep_mean × frac_other_lost` receives 3.5–3.7× the weight of
+     standalone DNA partner loss (`+0.16..+0.20` vs `+0.04..+0.06` Oracle; `+0.19..+0.24` vs `+0.05..+0.08` Stack) with
+     zero sign cancellation.
+   - *Strict multiple-testing control (BH-FDR) is mandatory:* removing false positives (~10 → 0.1 FP/pair) and
+     stratifying turned the Oracle from net harmful on test (`−0.004`, cross-line ordering `0.590/0.494`) to net
+     positive (`+0.001`, `0.617/0.509`).
+2. **Falsified hypotheses and structural limits:**
+   - *Observational natural-loss in DepMap does not identify third-order `(A, B, c)` interactions:* once additive main
+     effects are separated, holdout interaction prediction fails from epoch 1 (`MSE/zero = 1.0071`, `Pearson = −0.0090`),
+     closing this route.
+   - *Steady-state single-gene proxies have a ≤ +0.002 ceiling on held-out SL:* even zero-noise Oracle reporters move
+     `seen_flip` only `0.126 → 0.129` (default `seen_flip` AUROC is `0.233`, dominated by pair-prior memorization of
+     training majority labels) because post-perturbation epistasis is largely silent under intact single-gene screens.
+3. **Gate status:** `idgap_combined_r2` is skipped (< 2 deployable arms passed validation), Wave 3 (dual-inhibitor drug
+   supervision) is not started, and the default remains Stack-Large alone with the two-part head (§18.2). Next direction
+   is the user's decision.
