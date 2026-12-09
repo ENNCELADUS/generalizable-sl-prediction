@@ -2061,3 +2061,35 @@ soft target of §20.2 plus `model.second_order` (zero-start weights for each str
 `configs/sl/late_fusion_pair_embedding.yaml` and `configs/sl/benchmark_pair_embedding.yaml`, each arm against the
 calibrated soft target, with the new pairs and the pairs whose label differs.
 
+**Results (2026-12-09; H20 ports 30838 and 30757, code `fc10331` on the branch `feat/pair-embedding`; nine runs, no failure;
+record `results/sl_rootcause_w1/pair_embedding_*`).** The code is the second session's branch with `main` merged in; the arm
+configs, the pretraining steps and the reports are on that branch.
+
+Pretraining telemetry. Static pair encoder: 4,196,148 rows; on the pairs of 1,779 held-out genes (719,111
+rows) the loss is lowest after epoch 1, Spearman 0.044, Pearson 0.334, AUPRC of the strong negative tail
+0.193 against a tail share of 0.091 (pairs shuffled: 0.005). Context encoder, on held-out
+training lines, six fits: it orders a pair between two lines at 0.511 to 0.521 (chance 0.5), tail Spearman
+−0.007 to +0.044 (lines shuffled: −0.045 to +0.023).
+
+**Table 20.5.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the calibrated soft
+target with a 95% bootstrap interval over lines; then the same mean inside the three subsets of the held-out pairs,
+validation / test (no interval).
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the base, validation | Minus the base, test (16) | New pair | Label differs | Label agrees |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.540 | 0.536 | 0.493 | −0.010 [−0.016, −0.006] | −0.003 [−0.006, +0.001] | 0.386 / 0.398 | 0.057 / 0.126 | 0.687 / 0.769 |
+| Calibrated soft target (the base of the arms) | 0.551 | 0.539 | 0.497 | — | — | 0.400 / 0.406 | 0.056 / 0.119 | 0.688 / 0.772 |
+| Base and the static pair embedding | 0.548 | 0.539 | 0.492 | −0.002 [−0.008, +0.004] | +0.000 [−0.005, +0.006] | 0.383 / 0.389 | 0.068 / 0.109 | 0.699 / 0.778 |
+| Base and the context encoder | 0.547 | 0.540 | 0.496 | −0.003 [−0.008, +0.002] | +0.001 [−0.005, +0.007] | 0.392 / 0.410 | 0.061 / 0.101 | 0.697 / 0.776 |
+| Base, the static pair embedding and the context encoder | 0.549 | 0.541 | 0.495 | −0.001 [−0.009, +0.007] | +0.002 [−0.003, +0.008] | 0.377 / 0.397 | 0.062 / 0.095 | 0.711 / 0.781 |
+
+- **No pair-embedding arm is above the calibrated soft target**: −0.003 to −0.001 on validation, +0.000 to +0.002 on the 16
+  test lines, every interval holds 0. The model uses the term (the weights leave zero), so the null is not an unused input.
+- **The static pair embedding helps only the pairs whose label agrees with the training lines** (+0.01) and is below the
+  base on the new pairs (−0.017 on validation and on test). Its encoder does not carry to genes outside its table (Spearman
+  0.044), and the gene-disjoint holdout stops it after one epoch.
+- **The context encoder does not move the pairs whose label differs** (0.101 against 0.119 on test): in pretraining it orders a
+  pair between two held-out training lines at chance.
+- **Answer to the question:** these sources and inputs give no second-order signal that the default lacks. The route is not
+  closed by one run: the next change on it is the epoch choice of the static encoder (a holdout of pairs, not of genes:
+  the new pairs of the benchmark are mostly pairs of genes with labels) and a table without the HAP1 rows (the plan's arm 4).
