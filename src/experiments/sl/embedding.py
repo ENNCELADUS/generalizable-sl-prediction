@@ -179,7 +179,8 @@ table, where the context part is exactly 0, so ``mean_input`` keeps the static p
 alone and ``other_line`` reads the other line's node table. ``gi_weight`` is the
 weight of the GI loss of the whole-model phase with ``context_trainable``
 (``gi_regularisation``: through the live context encoder and the frozen pretrained
-readout; 0: no GI loss). Needs ``model.head: decoupled`` or
+readout; with ``shared``, the shared stage one's own readout and tables, see
+``gi_shared``; 0: no GI loss). Needs ``model.head: decoupled`` or
 ``none`` and ``line_term: null``. ``model.head: none`` (the stage-one-free control):
 the score is the second-order term alone, with one bias per stratum; no stage one
 and no whole-model phase (``stage_two.geneeffect_weights: []``).
@@ -271,6 +272,7 @@ from src.model.sl_embedding import (
 )
 from src.model.sl_second_order import (
     GI_NODES,
+    PAIR_WIDTH as Z_PAIR_WIDTH,
     LocalNetworkContextEncoder,
     SecondOrderTerm,
 )
@@ -732,7 +734,8 @@ def second_order_term(config: Mapping[str, Any], data: Data) -> SecondOrderTerm:
 
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
     term, knowledge = config["line_term"], config["model"]["knowledge_context"]
-    if (data.second_order is None) != (config["model"]["second_order"] is None):
+    order = config["model"]["second_order"]
+    if (data.second_order is None) != (order is None):
         raise ValueError("model.second_order and Data.second_order: both or neither")
     return GeneLineModel(
         data.sources,
@@ -769,6 +772,10 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
             int(config["cells"]["subgroups"]["hidden"]),
             int(config["cells"]["subgroups"]["heads"]),
         ),
+        # the shared multi-task stage one: the static pair encoder reads the gene
+        # encoder, as wide as z_pair (gi_shared)
+        **({"gene_width": Z_PAIR_WIDTH} if order is not None and order["shared"]
+           else {}),
     ).to(data.device)  # fmt: skip
 
 
@@ -1724,7 +1731,9 @@ def fit_pairs(
     does not train in the frozen phase); a number: the whole model
     trains, with the GeneEffect loss at that weight and, with a context encoder that
     trains, the GI loss at ``model.second_order.gi_weight`` (built once per call;
-    none at 0). With ``with_line_term``, the
+    none at 0; with ``shared``, the loss that ``gi_shared.train_shared`` left in
+    ``Data.second_order["gi_loss"]``, else ``gi_regularisation``). With
+    ``with_line_term``, the
     line term trains with the pair head: the loss is ``line_term_loss`` with the
     gradient into ``f``, and validation reads ``line_term_scores``. Returns the
     weights, validation ``SELECT`` metric and history of the best epoch; the
@@ -1748,7 +1757,11 @@ def fit_pairs(
     )
     gi_loss = None
     if joint and term is not None and term.context_trainable and gi_weight:
-        gi_loss = gi_regularisation(config, data.device)
+        gi_loss = (
+            data.second_order["gi_loss"]()
+            if config["model"]["second_order"]["shared"]
+            else gi_regularisation(config, data.device)
+        )
 
     def step() -> Tensor:
         if with_line_term:

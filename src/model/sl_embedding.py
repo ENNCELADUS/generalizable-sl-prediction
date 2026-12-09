@@ -530,7 +530,10 @@ class GeneLineModel(nn.Module):
     ``pair_channels``: None or a mapping from each named pair channel to its width;
     the score adds a zero-initialised bias-free linear term on each channel that
     ``pair`` is given. ``second_order``: None or the second-order term the score adds
-    (needed by the head ``none``)."""
+    (needed by the head ``none``). ``gene_width``: the gene encoder's width; above
+    ``WIDTH`` (the shared multi-task stage one, whose static pair encoder reads the
+    encoder's output, ``wide_vectors``), a bias-free linear map takes it to
+    ``WIDTH``."""
 
     def __init__(
         self,
@@ -555,6 +558,7 @@ class GeneLineModel(nn.Module):
         pair_features: bool = False,
         pair_channels: Mapping[str, int] | None = None,
         second_order: SecondOrderTerm | None = None,
+        gene_width: int = WIDTH,
     ) -> None:
         super().__init__()
         if head == NO_HEAD and second_order is None:
@@ -591,8 +595,15 @@ class GeneLineModel(nn.Module):
             self.register_buffer(f"present_{name}", present.bool(), persistent=False)
         genes = len(next(iter(sources.values()))[0])
         self.gene_encoder = GeneEncoder(
-            {name: vectors.shape[1] for name, (vectors, _) in sources.items()}, WIDTH
+            {name: vectors.shape[1] for name, (vectors, _) in sources.items()},
+            gene_width,
         )
+        # None at WIDTH: the model and its checkpoints are as before the option
+        self.gene_map = (
+            None if gene_width == WIDTH else nn.Linear(gene_width, WIDTH, bias=False)
+        )
+        if self.gene_map is not None and (knowledge or (None,))[0] in TOKEN_FORMS:
+            raise ValueError("gene_width: no attention form of the knowledge")
         # r_g: zero at the start, pulled back to zero by weight decay
         self.deviation = nn.Parameter(torch.zeros(genes, WIDTH))
         # l_g of the ``loading`` fusion: zero at the start, so the untrained V is u
@@ -767,13 +778,19 @@ class GeneLineModel(nn.Module):
             [u, torch.cat([tokens, tokens.new_zeros(1, tokens.shape[1])])], dim=-1
         )
 
-    def source_vectors(self) -> Tensor:
-        """``u0``, the gene encoder's output without the deviation, for every gene,
-        then one zero row."""
+    def wide_vectors(self) -> Tensor:
+        """The gene encoder's output (genes + 1, ``gene_width``) for every gene, then
+        one zero row."""
         vectors = {n: getattr(self, f"vectors_{n}") for n in self.source_names}
         present = {n: getattr(self, f"present_{n}") for n in self.source_names}
         u = self.gene_encoder(vectors, present)
-        return torch.cat([u, u.new_zeros(1, WIDTH)])
+        return torch.cat([u, u.new_zeros(1, u.shape[1])])
+
+    def source_vectors(self) -> Tensor:
+        """``u0``, the gene encoder's output (through ``gene_map`` when it is wider
+        than ``WIDTH``) without the deviation, for every gene, then one zero row."""
+        u = self.wide_vectors()
+        return u if self.gene_map is None else self.gene_map(u)
 
     def line_vectors(self) -> Tensor:
         """The gene vectors the line head reads: ``gene_vectors`` for the ``model``

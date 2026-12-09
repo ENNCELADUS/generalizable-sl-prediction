@@ -40,15 +40,16 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
-  # shared: stage one trains the GeneEffect, Head S1 and context losses on one gene encoder (gi_shared.fit_shared);
-  # the static and context roots give only the pair keys, relations, local networks and node tables, their z_pair
-  # and weights are replaced. gi_weight 0: the GI loss of the whole-model phase reads the decoupled artifacts
+  # shared: stage one trains the GeneEffect, Head S1 and context losses on one width-64 gene encoder and the cell
+  # token map (gi_shared.fit_shared); the static and context roots give only the pair keys, relations, local networks
+  # and node tables, their z_pair and weights are replaced. gi_weight 0.2, as Arm D: the GI loss of the whole-model
+  # phase reads the shared stage one's own readout, z_pair and node tables (gi_shared.train_shared)
   second_order:
     static: data/sl_second_order/v1/static/s1/seed{seed}
     context: data/sl_second_order/v1/context/s1/seed{seed}
     weight_decay: 0.05
     shared: true
-    gi_weight: 0.0
+    gi_weight: 0.2
     context_trainable: true
   pair_channels: {}
   gene_context_inputs: {}

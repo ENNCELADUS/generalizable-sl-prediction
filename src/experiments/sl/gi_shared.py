@@ -3,21 +3,26 @@
 plan Task 13; both local): GeneEffect, static GI and context GI train one model
 together, in place of ``embedding.fit_dependency``.
 
-- One gene encoder: the static pair encoder reads the model's own gene vectors
-  ``u0`` (``GeneLineModel.source_vectors``), so the Head S1 gradient reaches the
-  encoder that GeneEffect trains. ``u0`` is ``sl_embedding.WIDTH`` (32) wide; a
-  bias-free linear map lifts it to the pair encoder's 64. The free per-gene offset
-  ``r_g`` of the model becomes a zero buffer (``drop_offset``), so no phase, stage two
-  included, trains it.
+- One gene encoder of width 64: the model is built with ``gene_width`` 64
+  (``embedding.build_model`` with ``shared``); the static pair encoder reads its
+  output ``GeneLineModel.wide_vectors`` directly, and GeneEffect reads it through the
+  model's bias-free 64 -> 32 map (``gene_map``) into the existing reader. The free
+  per-gene offset ``r_g`` of the model becomes a zero buffer (``drop_offset``), so no
+  phase, stage two included, trains it.
 - The context encoder is the second-order term's own (trained anew; the context root's
-  weights are not used). Its node tokens read the model's ``V(g, c) - V(g, c_ref)``
-  (``gi_node_tables.v1a_difference``, centred per gene on the SL training lines as in
-  the node tables), and its query reads the shared ``z_pair``; both are detached and
-  are computed again before each holdout read, so an epoch reads the model of the end
-  of the epoch before it.
+  weights are not used). In a training step its node tokens read the model's live
+  ``V(g, c) - V(g, c_ref)`` (``live_values``) of the batch's (row line, node gene)
+  pairs alone, with the gradient into the shared gene encoder and the cell token map;
+  each line reads a draw of ``cells.per_step`` cells, as a GeneEffect batch. The
+  per-gene centre (the mean over the SL training lines, as in the node tables) is
+  detached and computed again once per epoch, before each holdout read (``refresh``),
+  with every cell. The query reads the shared ``z_pair`` detached (spec §5.3,
+  ``sg(z_pair)``), also computed again once per epoch; the holdout reads the node
+  tables' ``V`` columns of that refresh.
 - A step reads one GeneEffect batch (``fit_dependency``'s blocks), one Head S1 batch
-  and one balanced context batch (``gi_context``), and sums their losses at the weights
-  ``WEIGHTS``. Head S1 trains on every row (no gene holdout, as the static refit).
+  and one balanced context batch (``gi_context``, ``train.batch`` rows and rank
+  pairs), and sums their losses at the weights ``WEIGHTS``. Head S1 trains on every
+  row (no gene holdout, as the static refit).
 - The run stops on ``0.5 * GeneEffect loss / its epoch-0 value + 0.5 * context holdout
   loss / its epoch-0 value`` (``composite_epochs``): the GeneEffect loss on the SL
   training lines (``embedding.stop_loss``) and the context loss on the held-out lines
@@ -25,13 +30,20 @@ together, in place of ``embedding.fit_dependency``.
   ``stage_one.max_epochs``.
 - At the end (the best epoch) the term's ``z_pair`` of the benchmark keys and the
   ``V`` columns (3-34) of ``Data.gi_nodes`` are the shared model's; stage two then runs
-  as for the decoupled arms.
+  as for the decoupled arms. The GI loss of the whole-model phase (design §5.5, at
+  ``model.second_order.gi_weight``) is the shared model's own: ``train_shared`` leaves
+  it in ``Data.second_order["gi_loss"]`` for ``embedding.fit_pairs``. As Arm D's
+  ``gi_context.gi_reg_batch``, it reads the context rows of every SL training line (no
+  holdout) with fixed node tables and ``z_pair`` (here those of the best epoch, from the
+  shared model) through the live context encoder and a frozen readout (here the shared
+  stage one's own).
 
 The config's ``model.second_order`` names a ``static`` and a ``context`` root (the
 ``s1`` artifacts): ``read_second_order`` reads from them the pair keys' relations,
 local networks, gene PCA and node tables (columns 0-2), and the context root's
 manifest names the gi_pretrain config (``gi_config``); their ``z_pair`` and encoder
-weights are replaced."""
+weights are replaced. The tables that replace them live in memory only: no SL code
+loads ``best.pt`` again."""
 
 from __future__ import annotations
 
@@ -90,26 +102,31 @@ V_COLUMNS = slice(3, 3 + WIDTH)
 @dataclass
 class Shared:
     """The GI side of the shared stage one: the static pair encoder (no gene encoder
-    of its own) and the lift of the model's gene vectors to it, the context readout,
-    Head S1's rows with the pair relations (``rel`` indexes them), the context rows
-    (``gi_context.Inputs``; ``node_lines``: the position in ``Data.lines`` of each
-    node-table row; ``key_genes`` (keys, 2): the gene positions of each context key,
-    ``len(genes)`` for none), the held-out rank pairs, and the two samplers."""
+    of its own), the context readout, Head S1's rows with the pair relations (``rel``
+    indexes them), the context rows (``gi_context.Inputs``) and those of the GI loss
+    of the whole-model phase (``regularise``: every SL training line, no holdout),
+    ``node_lines`` (the position in ``Data.lines`` of each node-table row of the two),
+    ``key_genes`` and ``regularise_genes`` (keys, 2: the gene positions of each
+    context key of the two, ``len(genes)`` for none), the held-out rank pairs, the two
+    samplers, and ``centre`` (genes, ``WIDTH``), the detached per-gene centre of
+    ``V - V_ref`` (``refresh``)."""
 
     static: StaticPairEncoder
-    lift: nn.Linear
     readout: Readout
     rows: Rows
     relations: np.ndarray
     inputs: Inputs
+    regularise: Inputs
     node_lines: list[int]
     key_genes: Tensor
+    regularise_genes: Tensor
     held_pairs: tuple[np.ndarray, np.ndarray]
     draws: Iterator[np.ndarray]
     sampler: _Sampler
+    centre: Tensor | None = None
 
     def modules(self, model: GeneLineModel) -> list[nn.Module]:
-        return [self.static, self.lift, self.readout, model.second_order.context]
+        return [self.static, self.readout, model.second_order.context]
 
 
 def context_root(config: Mapping[str, Any]) -> Path:
@@ -153,39 +170,127 @@ def pair_z(
     model: GeneLineModel, shared: Shared, a: Tensor, b: Tensor, rel: Tensor
 ) -> Tensor:
     """``z_pair`` (rows, 64) of the gene positions ``a``, ``b`` (-1 or ``len(genes)``:
-    no gene, a zero vector) from the model's gene vectors ``u0``."""
-    u = model.source_vectors()
-    return shared.static.pair(shared.lift(u[a]), shared.lift(u[b]), rel)
+    no gene, a zero vector) from the model's width-64 gene encoder."""
+    u = model.wide_vectors()
+    return shared.static.pair(u[a], u[b], rel)
 
 
 def own_v(
     model: GeneLineModel, data: embedding.Data, lines: Sequence[int], chunk: int
-) -> Tensor:
+) -> tuple[Tensor, Tensor]:
     """``V(g, c) - V(g, c_ref)`` (lines, genes, ``WIDTH``) of the model, each gene
-    less its mean over the SL training lines (as the node tables), on the CPU."""
+    less its mean over the SL training lines (as the node tables), and that mean
+    (genes, ``WIDTH``); on the CPU, every cell, no gradient."""
     training = data.training_lines.tolist()
     every = sorted({*lines, *training})
     at = {line: i for i, line in enumerate(every)}
     v = v1a_difference(model, data, every, chunk)
     centre = v[[at[line] for line in training]].mean(dim=0)
-    return v[[at[line] for line in lines]] - centre
+    return v[[at[line] for line in lines]] - centre, centre
+
+
+def key_genes(inputs: Inputs, genes: Sequence[str]) -> Tensor:
+    """(keys, 2): the gene positions of each context key of ``inputs``,
+    ``len(genes)`` for none (an anchor gene A off the gene axis)."""
+    at = pd.Index(genes)
+    a, b = (at.get_indexer(inputs.table[c]) for c in ("gene_a", "gene_b"))
+    if (b < 0).any():
+        raise ValueError("a context key's gene B is off the gene axis")
+    a = np.where(a < 0, len(genes), a)
+    out = torch.full((len(inputs.rel), 2), len(genes), dtype=torch.long)
+    out[inputs.row_key.cpu()] = torch.from_numpy(np.stack([a, b], 1))
+    return out.to(inputs.rel.device)
+
+
+def fill(
+    model: GeneLineModel,
+    data: embedding.Data,
+    shared: Shared,
+    inputs: Inputs,
+    genes: Tensor,
+    chunk: int,
+) -> Tensor:
+    """``inputs`` read the model as it is now: the ``V`` columns of their node tables
+    on the SL training lines, and ``z_pair`` of their keys (``genes``: their gene
+    positions), in eval mode without gradient. Returns the per-gene centre (genes,
+    ``WIDTH``) on the data's device."""
+    training = set(data.training_lines.tolist())
+    rows = [i for i, line in enumerate(shared.node_lines) if line in training]
+    v, centre = own_v(model, data, [shared.node_lines[i] for i in rows], chunk)
+    inputs.values[rows, :-1, V_COLUMNS] = v.to(inputs.values)
+    every = torch.arange(len(inputs.rel), device=inputs.rel.device)
+    with evaluating(model, shared.static), torch.no_grad():
+        inputs.z_pair = torch.cat([
+            pair_z(model, shared, *genes[part].T, inputs.rel[part])
+            for part in every.split(CHUNK)
+        ])  # fmt: skip
+    return centre.to(data.device)
 
 
 def refresh(
     model: GeneLineModel, data: embedding.Data, shared: Shared, chunk: int
 ) -> None:
-    """The context rows read the model as it is now: the ``V`` columns of their node
-    tables on the training lines, and ``z_pair`` of their keys (eval mode)."""
-    inputs, training = shared.inputs, set(data.training_lines.tolist())
-    rows = [i for i, line in enumerate(shared.node_lines) if line in training]
-    v = own_v(model, data, [shared.node_lines[i] for i in rows], chunk)
-    inputs.values[rows, :-1, V_COLUMNS] = v.to(inputs.values)
-    every = torch.arange(len(inputs.rel), device=inputs.rel.device)
-    with evaluating(model, shared.static, shared.lift), torch.no_grad():
-        inputs.z_pair = torch.cat([
-            pair_z(model, shared, *shared.key_genes[part].T, inputs.rel[part])
-            for part in every.split(CHUNK)
-        ])  # fmt: skip
+    """Once per epoch: the context rows read the model as it is now (``fill``), and
+    ``Shared.centre`` is that of the model now (detached)."""
+    shared.centre = fill(model, data, shared, shared.inputs, shared.key_genes, chunk)
+
+
+def live_values(
+    model: GeneLineModel,
+    data: embedding.Data,
+    config: Mapping[str, Any],
+    shared: Shared,
+    rows: Tensor,
+    generator: torch.Generator,
+) -> Tensor:
+    """The node values (rows, 16, 35) of the context rows ``rows``: columns 0-2 of the
+    node tables and, in the ``V`` columns, the model's ``V(g, c) - V(g, c_ref)`` less
+    the detached ``Shared.centre``, computed with gradient for the (row line, node
+    gene) pairs of these rows alone (0 at a padding slot, as in the tables). Each line
+    reads a draw of ``cells.per_step`` cells, as a GeneEffect batch."""
+    inputs, genes = shared.inputs, len(data.genes)
+    out = inputs.node_values(rows)
+    nodes = inputs.nodes[inputs.row_key[rows]]
+    real = inputs.mask[inputs.row_key[rows]] & (nodes < genes)
+    line = torch.as_tensor(shared.node_lines, device=nodes.device)
+    line = line[inputs.row_line[rows]][:, None].expand_as(nodes)
+    # sorted by line, then gene: each line's genes are one run
+    pairs, inverse = torch.unique(line[real] * genes + nodes[real], return_inverse=True)
+    lines, gene = pairs // genes, pairs % genes
+    present, counts = torch.unique_consecutive(lines, return_counts=True)
+    cells = config["cells"]
+    tokens = embedding.line_tokens(
+        model, data, present, int(cells["per_step"]), generator, float(cells["dropout"])
+    )
+    u = model.gene_vectors()
+    needed = torch.unique(gene)
+    base = embedding.reference_line(model, data).block()
+    base = model.embed(u[needed], base, base.of(needed))[0]
+    v = torch.cat([
+        model.embed(u[g], (one := tokens.one(i).block()), one.of(g))[0]
+        for i, g in enumerate(gene.split(counts.tolist()))
+    ])  # fmt: skip
+    v = v - base[torch.searchsorted(needed, gene)] - shared.centre[gene]
+    live = out.new_zeros(*nodes.shape, WIDTH)
+    live[real] = v[inverse]
+    return torch.cat([out[..., : V_COLUMNS.start], live], dim=-1)
+
+
+def context_loss(
+    model: GeneLineModel,
+    data: embedding.Data,
+    config: Mapping[str, Any],
+    shared: Shared,
+    generator: torch.Generator,
+    loss: Mapping[str, Any],
+) -> Tensor:
+    """One balanced context batch (``gi_context._batch_loss``) on the live node
+    values (``live_values``) and the detached ``z_pair``."""
+    return _batch_loss(
+        model.second_order.context, shared.readout, shared.inputs,
+        *shared.sampler.draw(), loss,
+        values=lambda rows: live_values(model, data, config, shared, rows, generator),
+    )  # fmt: skip
 
 
 def build_shared(
@@ -195,12 +300,15 @@ def build_shared(
     rows: Rows,
     relations: np.ndarray,
     inputs: Inputs,
+    regularise: Inputs,
     node_lines: Sequence[int],
     batch: int,
 ) -> Shared:
     """The GI side (``Shared``) of the model, after ``drop_offset``; the context
-    encoder of the model's second-order term is built anew. The new modules draw
-    their weights under the config's seed, outside the global random state."""
+    encoder of the model's second-order term is built anew. ``regularise``: the
+    context rows of the GI loss of the whole-model phase (no holdout), on the node
+    tables of ``node_lines`` as ``inputs``. The new modules draw their weights under
+    the config's seed, outside the global random state."""
     term = model.second_order
     if term is None or term.context is None or not term.context.static:
         raise ValueError(
@@ -210,29 +318,27 @@ def build_shared(
         raise ValueError("model.second_order.shared: node tokens that read stage one")
     if not inputs.holdout.any():
         raise ValueError("no context row on the held-out lines: nothing to stop on")
+    if model.gene_encoder.width != PAIR_WIDTH:
+        raise ValueError("model.second_order.shared: a gene encoder as wide as z_pair")
+    if regularise.holdout.any() or not regularise.stage1a:
+        raise ValueError("the GI loss of the whole-model phase reads every line")
     drop_offset(model)
-    seed, genes = int(config["seed"]), len(data.genes)
-    at = pd.Index(data.genes)
-    a, b = (at.get_indexer(inputs.table[c]) for c in ("gene_a", "gene_b"))
-    if (b < 0).any():
-        raise ValueError("a context key's gene B is off the gene axis")
-    a = np.where(a < 0, genes, a)  # an anchor gene A off the axis: no gene
-    key_genes = torch.full((len(inputs.rel), 2), genes, dtype=torch.long)
-    key_genes[inputs.row_key.cpu()] = torch.from_numpy(np.stack([a, b], 1))
+    seed = int(config["seed"])
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         static = StaticPairEncoder({}, int(relations.shape[1]), {"S1": 1})
-        lift = nn.Linear(WIDTH, PAIR_WIDTH, bias=False)
         readout = Readout()
         kwargs = data.second_order["context"][0]
         term.context = LocalNetworkContextEncoder(**kwargs)
-    for module in (static, lift, readout, term.context):
+    for module in (static, readout, term.context):
         module.to(data.device)
     high, low = inputs.pairs
     with_held = inputs.holdout[high] | inputs.holdout[low]
     return Shared(
-        static=static, lift=lift, readout=readout, rows=rows, relations=relations,
-        inputs=inputs, node_lines=list(node_lines), key_genes=key_genes.to(data.device),
+        static=static, readout=readout, rows=rows, relations=relations,
+        inputs=inputs, regularise=regularise, node_lines=list(node_lines),
+        key_genes=key_genes(inputs, data.genes),
+        regularise_genes=key_genes(regularise, data.genes),
         held_pairs=(high[with_held], low[with_held]),
         draws=batches(len(rows.y), batch, np.random.default_rng(seed)),
         sampler=_Sampler(inputs, batch, seed),
@@ -247,8 +353,9 @@ def load_shared(
 ) -> Shared:
     """``build_shared`` on the artifacts of ``gi`` (the gi_pretrain config): Head S1's
     rows, the pair relations, and the context rows of the context root's variant with
-    its held-out lines. Raises on another split or seed, another gene axis, or an S1
-    or context key that the relations lack."""
+    its held-out lines and, for the GI loss of the whole-model phase, without (as
+    ``gi_context.gi_reg_batch``). Raises on another split or seed, another gene axis,
+    or an S1 or context key that the relations lack."""
     seed = int(config["seed"])
     payload = base_payload(gi, seed)
     if payload != base_payload(config, seed):
@@ -263,6 +370,7 @@ def load_shared(
     check_covered(data.sources, data.genes, rows.a, rows.b)
     variant = read_json(context_root(config) / "manifest.json")["variant"]
     inputs = load_inputs(gi, seed, variant, held_out_lines(gi), data.device)
+    regularise = load_inputs(gi, seed, variant, (), data.device)
     tables = out / "node_tables" / f"seed{seed}"
     if read_json(tables / "genes.json") != list(data.genes):
         raise ValueError(f"{tables}: another gene axis than the model's")
@@ -271,7 +379,7 @@ def load_shared(
         raise ValueError(f"{tables}: lines the model does not read: {missing[:5]}")
     node_lines = [data.lines.index(m) for m in read_json(tables / "lines.json")]
     return build_shared(
-        model, data, config, rows, relations, inputs, node_lines,
+        model, data, config, rows, relations, inputs, regularise, node_lines,
         int(gi["train"]["batch"]),
     )  # fmt: skip
 
@@ -290,7 +398,7 @@ def static_loss(
     model: GeneLineModel, shared: Shared, index: np.ndarray, loss: Mapping[str, Any]
 ) -> Tensor:
     """Head S1's tail-Huber loss of the rows ``index`` (``gi_static.head_loss``)."""
-    rows, device = shared.rows, shared.lift.weight.device
+    rows, device = shared.rows, shared.readout.weight.device
     rel = np.asarray(shared.relations[rows.rel[index]], dtype=np.float32)
     z = pair_z(
         model, shared, torch.from_numpy(rows.a[index]).to(device),
@@ -369,9 +477,8 @@ def shared_epoch(
                 model, data, block, fit_lines, config, generator
             ),
             "static": lambda: static_loss(model, shared, next(shared.draws), loss),
-            "context": lambda: _batch_loss(
-                model.second_order.context, shared.readout, shared.inputs,
-                *shared.sampler.draw(), loss,
+            "context": lambda: context_loss(
+                model, data, config, shared, generator, loss
             ),
         })  # fmt: skip
         embedding.finite_loss(total, "the shared stage one")
@@ -400,7 +507,7 @@ def export(model: GeneLineModel, data: embedding.Data, shared: Shared, chunk: in
     at = torch.tensor(data.rows["gi_key"].to_numpy())
     a[at] = torch.tensor(data.rows["a"].to_numpy())
     b[at] = torch.tensor(data.rows["b"].to_numpy())
-    with evaluating(model, shared.static, shared.lift):
+    with evaluating(model, shared.static):
         z = torch.cat([
             pair_z(model, shared, a[p].to(data.device), b[p].to(data.device),
                    term.rel[p.to(data.device)].float())
@@ -410,7 +517,7 @@ def export(model: GeneLineModel, data: embedding.Data, shared: Shared, chunk: in
     data.second_order["z_pair"] = z
     features = torch.nonzero(data.in_line_at >= 0).squeeze(1)
     features = features[data.in_line_at[features].argsort()].tolist()
-    v = own_v(model, data, features, chunk)
+    v = own_v(model, data, features, chunk)[0]
     data.gi_nodes[:, :-1, V_COLUMNS] = v.to(data.gi_nodes)
 
 
@@ -425,8 +532,11 @@ def train_shared(
     """The shared stage one on ``shared`` (``loss``: the gi_pretrain loss values):
     one optimizer at the stage-one learning rate and weight decay for the model's
     backbone and the GI modules (the basal read keeps ``basal_groups``). Leaves the
-    model and the GI modules at the best composite epoch, and ``export``s. Returns the
-    history (``composite_epochs``)."""
+    model and the GI modules at the best composite epoch, ``export``s, and leaves
+    the GI loss of the whole-model phase in ``Data.second_order["gi_loss"]``: a
+    builder of ``loss_of(encoder)`` (one call per phase, as ``gi_regularisation``)
+    on ``Shared.regularise`` with the best epoch's node tables and ``z_pair`` and its
+    frozen readout. Returns the history (``composite_epochs``)."""
     one = config["stage_one"]
     chunk = int(config["eval"]["genes_per_chunk"])
     gi_parameters = [p for m in shared.modules(model) for p in m.parameters()]
@@ -454,12 +564,12 @@ def train_shared(
     def snapshot() -> dict[str, Any]:
         return copy.deepcopy(
             {"model": model.state_dict(),
-             "gi": [m.state_dict() for m in (shared.static, shared.lift, readout)]}
+             "gi": [m.state_dict() for m in (shared.static, readout)]}
         )  # fmt: skip
 
     def restore(state: Mapping[str, Any]) -> None:
         model.load_state_dict(state["model"])
-        for module, weights in zip((shared.static, shared.lift, readout), state["gi"]):
+        for module, weights in zip((shared.static, readout), state["gi"]):
             module.load_state_dict(weights)
 
     try:
@@ -472,6 +582,17 @@ def train_shared(
         for parameter in model.parameters():
             parameter.requires_grad_(True)
     export(model, data, shared, chunk)
+    fill(model, data, shared, shared.regularise, shared.regularise_genes, chunk)
+    readout.requires_grad_(False)  # frozen, as Arm D's pretrained readout
+    seed, batch = int(config["seed"]), shared.sampler.batch
+
+    def gi_loss() -> Callable[[LocalNetworkContextEncoder], Tensor]:
+        sampler = _Sampler(shared.regularise, batch, seed)
+        return lambda encoder: _batch_loss(
+            encoder, readout, shared.regularise, *sampler.draw(), loss
+        )
+
+    data.second_order["gi_loss"] = gi_loss
     return history
 
 

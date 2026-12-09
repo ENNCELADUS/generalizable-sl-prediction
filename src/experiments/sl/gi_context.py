@@ -279,11 +279,13 @@ class Inputs:
         readout: Readout,
         rows: Tensor,
         lines: Tensor | None = None,
+        values: Tensor | None = None,
     ) -> Tensor:
+        """``values`` (rows, 16, 35): node values in place of ``node_values``."""
         key = self.row_key[rows]
         dz = encoder.centred(
             self.u_pca[self.nodes[key]],
-            self.node_values(rows, lines),
+            self.node_values(rows, lines) if values is None else values,
             self.roles[key],
             self.mask[key],
             None if self.z_pair is None else self.z_pair[key],
@@ -391,12 +393,16 @@ def _batch_loss(
     high: np.ndarray,
     low: np.ndarray,
     loss: Mapping[str, Any],
+    values: Callable[[Tensor], Tensor] | None = None,
 ) -> Tensor:
     """tail-Huber on ``rows`` plus ``lambda_xline`` times the rank loss of the pairs
-    ``(high, low)`` (none: no rank term), in one forward pass."""
+    ``(high, low)`` (none: no rank term), in one forward pass. ``values``: None, or
+    the node values of the rows read (``Inputs.predict``) as a function of them."""
     device = inputs.target.device
     every = torch.as_tensor(np.concatenate([rows, high, low]), device=device)
-    pred = inputs.predict(encoder, readout, every)
+    pred = inputs.predict(
+        encoder, readout, every, values=None if values is None else values(every)
+    )
     n, m = len(rows), len(high)
     value = tail_huber(
         pred[:n],
