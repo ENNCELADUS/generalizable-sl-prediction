@@ -42,6 +42,9 @@ extra_scores:
   rootcause_study_balanced_s0: outputs/sl/embedding/rootcause_study_balanced_seed0_rootcause/scores/embedding.parquet
   rootcause_study_balanced_s1: outputs/sl/embedding/rootcause_study_balanced_seed1_rootcause/scores/embedding.parquet
   rootcause_study_balanced_s2: outputs/sl/embedding/rootcause_study_balanced_seed2_rootcause/scores/embedding.parquet
+  rootcause_combined_s0: outputs/sl/embedding/rootcause_combined_seed0_rootcause/scores/embedding.parquet
+  rootcause_combined_s1: outputs/sl/embedding/rootcause_combined_seed1_rootcause/scores/embedding.parquet
+  rootcause_combined_s2: outputs/sl/embedding/rootcause_combined_seed2_rootcause/scores/embedding.parquet
 top_k: 20
 bootstrap: 1000
 paired_differences:
@@ -72,6 +75,12 @@ paired_differences:
   - [rootcause_study_balanced_s0, encoder_stack_decoupled_s0]
   - [rootcause_study_balanced_s1, encoder_stack_decoupled_s1]
   - [rootcause_study_balanced_s2, encoder_stack_decoupled_s2]
+  - [rootcause_combined_s0, encoder_stack_decoupled_s0]
+  - [rootcause_combined_s1, encoder_stack_decoupled_s1]
+  - [rootcause_combined_s2, encoder_stack_decoupled_s2]
+  - [rootcause_combined_s0, rootcause_pair_lookup_study_s0]
+  - [rootcause_combined_s1, rootcause_pair_lookup_study_s1]
+  - [rootcause_combined_s2, rootcause_pair_lookup_study_s2]
 scorer_means: {}
 cross_line_ordering: []
 bulk_training_lines: true

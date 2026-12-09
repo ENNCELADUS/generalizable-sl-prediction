@@ -1037,8 +1037,8 @@ hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2r.yaml --run-id benchmark_i
 
 ### Root-cause improvement plan (SL protocol §20)
 
-Nine arms on the default (`configs/sl/rootcause_*.yaml`: the soft target, four mining configs, two pair lookups, the
-GeneEffect weights and the study-balanced line draw). No cache step: every value comes from the training rows at load
+Nine arms on the default and their combination (`configs/sl/rootcause_*.yaml`: the soft target, four mining configs,
+two pair lookups, the GeneEffect weights, the study-balanced line draw, and `rootcause_combined`). No cache step: every value comes from the training rows at load
 time. Each arm runs at three seeds against the default's runs with the tag `idgap_w1`; then the two reports (CPU).
 
 ```bash

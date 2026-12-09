@@ -785,7 +785,7 @@ def test_the_root_cause_configs_load_and_name_three_seeds_of_each_arm():
 
     root = Path("configs/sl")
     arms = sorted(p.stem for p in root.glob("rootcause_*.yaml"))
-    assert len(arms) == 9
+    assert len(arms) == 10
     base = load_arm(root / "encoder_stack_decoupled.yaml")
     for arm in arms:  # each arm is the default with a change in the model or stage two
         config = load_arm(root / f"{arm}.yaml")
@@ -797,4 +797,4 @@ def test_the_root_cause_configs_load_and_name_three_seeds_of_each_arm():
     assert runs < set(harness["extra_scores"])
     assert all(f"_seed{name[-1]}_" in harness["extra_scores"][name] for name in runs)
     report = late_fusion.load_config(root / "late_fusion_rootcause.yaml")["runs"]
-    assert len(report) == 10 and all(len(runs) == 3 for runs in report.values())
+    assert len(report) == 11 and all(len(runs) == 3 for runs in report.values())

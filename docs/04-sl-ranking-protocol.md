@@ -1867,7 +1867,7 @@ replaces the second-order pretraining design. Its diagnostic on the validation a
 scores, one weight added, harness metrics): the same study's training rows add +0.029 as the training SL fraction,
 +0.037 as the mean continuous score and +0.043 as both; 65% to 75% of the validation SL rows of the studies with
 training labels are on pairs that most training lines do not call SL, and no lookup moves them. Nine arms on the
-default (`configs/sl/rootcause_*.yaml`, each the default with one change; three seeds, `--tag rootcause`; code
+default and their combination (`configs/sl/rootcause_*.yaml`, each the default with one change; three seeds, `--tag rootcause`; code
 `src/experiments/sl/row_values.py` and `embedding.py`):
 
 - **Soft target** (`stage_two.soft_target: {ramp_start: 0.9, cap: 0.5}`). The pair loss of a not-called training row has
@@ -1891,6 +1891,8 @@ default (`configs/sl/rootcause_*.yaml`, each the default with one change; three 
   `by_study` the model reads the study of a row's screen (the user's decision of 2026-12-09).
 - **GeneEffect weight** (`stage_two.geneeffect_weights: [1.0, 0.1, 0.0]`): one whole-model phase for each weight;
   validation chooses.
+- **Combination** (`rootcause_combined`): the pair lookup by study with the soft target and the mining at `beta` 1,
+  the lookup and the objective with the highest validation mean at seed 0.
 - **Study-balanced line draw** (`stage_two.line_draw: study`): a step draws a study evenly and then one of its
   training lines; the rows of the drawn line are those of all its studies.
 

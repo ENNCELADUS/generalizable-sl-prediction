@@ -397,6 +397,8 @@ NAMES |= {
         ("rootcause_geneeffect_weights",
          "GeneEffect weight chosen among 1.0, 0.1 and 0.0"),
         ("rootcause_study_balanced", "study-balanced line draw"),
+        ("rootcause_combined",
+         "pair lookup by study, soft target and bounded mining"),
     )
     for seed in (0, 1, 2)
 }  # fmt: skip

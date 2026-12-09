@@ -54,3 +54,7 @@ runs:
     - outputs/sl/embedding/rootcause_study_balanced_seed0_rootcause/scores/embedding.parquet
     - outputs/sl/embedding/rootcause_study_balanced_seed1_rootcause/scores/embedding.parquet
     - outputs/sl/embedding/rootcause_study_balanced_seed2_rootcause/scores/embedding.parquet
+  Pair lookup by study, soft target and bounded mining:
+    - outputs/sl/embedding/rootcause_combined_seed0_rootcause/scores/embedding.parquet
+    - outputs/sl/embedding/rootcause_combined_seed1_rootcause/scores/embedding.parquet
+    - outputs/sl/embedding/rootcause_combined_seed2_rootcause/scores/embedding.parquet
