@@ -463,8 +463,11 @@ def build(config: Mapping[str, Any]) -> None:
         read_manifest,
         write_manifest,
     )
-    from src.experiments.sl.second_order import pair_keys
-    from src.experiments.sl.second_order_r2 import key_strata, load_reporter_sets
+    from src.experiments.sl.second_order import (
+        key_strata,
+        load_reporter_sets,
+        pair_keys,
+    )
     from src.experiments.sl.embedding import read_sources
     from src.linear_model.reference import load_reference
 
