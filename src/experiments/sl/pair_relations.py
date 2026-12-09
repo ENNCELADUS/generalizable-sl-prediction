@@ -46,7 +46,7 @@ RELATION_COLUMNS = [
     "string_space_cosine",
     "log1p_shared_string",
     "string_jaccard",
-    "adamic_adar",
+    "log1p_adamic_adar",
 ]
 K_MAX = 16
 ROLE_MEMBER, ROLE_TARGET, ROLE_PARALOG, ROLE_COMPLEX, ROLE_REPORTER = range(5)
@@ -56,7 +56,8 @@ ROLES = np.array(
     + [ROLE_COMPLEX] * 4
     + [ROLE_REPORTER] * 6
 )
-#: The GI tables of the sources step whose keys get relations (all combinatorial).
+#: The GI tables of the sources step whose keys get relations. C1 keeps the benchmark
+#: orientation and its ``combinatorial`` column; the others are combinatorial.
 GI_TABLES = ("S1", "S2a", "S2b", "S3", "C1", "C2")
 CHUNK = 100_000
 
@@ -242,7 +243,7 @@ def relations(
                 (unit[a] * unit[b]).sum(axis=1),
                 np.log1p(n_common),
                 np.divide(n_common, reach, out=np.zeros(len(a)), where=reach > 0),
-                common @ weight,
+                np.log1p(common @ weight),  # the raw sum has a heavy tail (max ~150)
             ]
         )
     return out
@@ -487,14 +488,18 @@ def build(config: Mapping[str, Any]) -> None:
     frames = {"benchmark": pair_keys(labels[labels["label"].notna()])[0]}
     for name in (*GI_TABLES, "S4"):
         file = sources / (f"{name}_keys.parquet" if name == "S4" else f"{name}.parquet")
-        table = pd.read_parquet(file, columns=["gene_a", "gene_b"])
-        unsorted = table["gene_a"] >= table["gene_b"]
+        if name == "C1":
+            table = pd.read_parquet(file, columns=["gene_a", "gene_b", "combinatorial"])
+        else:
+            table = pd.read_parquet(file, columns=["gene_a", "gene_b"])
+            table = table.assign(combinatorial=True)
+        unsorted = table["combinatorial"] & (table["gene_a"] >= table["gene_b"])
         if unsorted.any():
             raise ValueError(
                 f"{file}: {int(unsorted.sum())} pairs not sorted: "
                 f"{table[unsorted].head(5).values.tolist()}"
             )
-        frames[name] = table.drop_duplicates().assign(combinatorial=True)
+        frames[name] = table.drop_duplicates()
     keys = (
         pd.concat(frames.values(), ignore_index=True)
         .drop_duplicates()

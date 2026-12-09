@@ -103,7 +103,7 @@ def test_relations_symmetric():
     # strong neighbours: A {B, R2, S1}, B {A, R2, S1, C1}; shared {R2, S1}
     assert col["log1p_shared_string"] == pytest.approx(np.log1p(2))
     assert col["string_jaccard"] == pytest.approx(2 / 5)
-    assert col["adamic_adar"] == pytest.approx(2 / np.log(3))
+    assert col["log1p_adamic_adar"] == pytest.approx(np.log1p(2 / np.log(3)))
     assert np.isfinite(rel).all()
     # a drug anchor: no gene relation at all
     assert rel[6, RELATION_COLUMNS.index("is_paralog")] == 0
@@ -251,6 +251,14 @@ def test_build_writes_relations_and_neighbourhoods(tmp_path):
         pd.DataFrame({"gene_a": ["CCC"], "gene_b": ["DDD"]}).to_parquet(
             sources / f"{name}.parquet"
         )
+    # C1 keeps the benchmark orientation: an anchor key need not be sorted
+    pd.DataFrame(
+        {
+            "gene_a": ["DDD", "CCC"],
+            "gene_b": ["CCC", "DDD"],
+            "combinatorial": [False, True],
+        }
+    ).to_parquet(sources / "C1.parquet")
     pd.DataFrame({"gene_a": ["AAA"], "gene_b": ["DDD"]}).to_parquet(
         sources / "S4_keys.parquet"
     )
@@ -264,22 +272,23 @@ def test_build_writes_relations_and_neighbourhoods(tmp_path):
         ["AAA", "BBB", True],
         ["AAA", "DDD", True],
         ["CCC", "DDD", True],
+        ["DDD", "CCC", False],
         ["olaparib", "CCC", False],
     ]
-    assert written["stratum"].tolist() == [1, 1, 1, 2]
+    assert written["stratum"].tolist() == [1, 1, 1, 2, 2]
     rel = np.load(root / "relations.npy")
-    assert rel.shape == (4, 11)
+    assert rel.shape == (5, 11)
     # OLDB maps to BBB through HGNC: the STRING edge AAA-BBB scores 0.9
     assert rel[0, RELATION_COLUMNS.index("string_score")] == pytest.approx(0.9)
     with np.load(root / "nodes_reporters.npz") as nodes:
-        assert nodes["nodes"].shape == (4, 16)
+        assert nodes["nodes"].shape == (5, 16)
         assert nodes["genes"].tolist() == genes
-        assert nodes["mask"][3, 10] and nodes["nodes"][3, 10] == 3
+        assert nodes["mask"][4, 10] and nodes["nodes"][4, 10] == 3
         assert not nodes["mask"][:3, 10:].any()
     assert (root / "nodes_string.npz").is_file()
     manifest = json.loads((root / "manifest.json").read_text())
     assert manifest["seed"] is None
-    assert manifest["keys"] == 4
+    assert manifest["keys"] == 5
     assert manifest["dropped_off_axis"] == 1
-    assert manifest["outside_reporters"] == 3
+    assert manifest["outside_reporters"] == 4
     assert manifest["source_keys"]["S4"] == 1
