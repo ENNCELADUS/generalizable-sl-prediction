@@ -1044,6 +1044,7 @@ time. Each arm runs at three seeds against the default's runs with the tag `idga
 ```bash
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag rootcause configs/sl/rootcause_*.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_rootcause.yaml --run-id late_fusion_rootcause_seeds012
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_rootcause_lookup.yaml --run-id late_fusion_rootcause_lookup_seeds012
 hpc/run.sh sl-baselines configs/sl/benchmark_rootcause.yaml --run-id benchmark_rootcause_seeds012
 ```
 
