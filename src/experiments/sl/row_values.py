@@ -35,18 +35,19 @@ def _training(rows: pd.DataFrame, training: np.ndarray) -> np.ndarray:
 
 def oriented_z(rows: pd.DataFrame, training: np.ndarray) -> np.ndarray:
     """Each training row's continuous score as a robust z in its screen (median and
-    MAD, clipped to ``Z_LIMIT``), with the sign of its study that puts the called SL
-    rows above the other rows. NaN for a row outside ``training``, a row without a
-    score, a screen without spread and a study in which the two classes tie."""
+    MAD, clipped to ``Z_LIMIT``), with the sign that puts the called SL rows of the
+    screen above its other rows. The sign is of the screen, not of its study, so
+    no value of a screen reads another line. NaN for a row outside ``training``, a
+    row without a score, and a screen without spread or in which the two classes
+    tie."""
     training = _training(rows, training)
-    frame = rows.loc[training, ["list_id", "study_id", "label"]]
+    frame = rows.loc[training, ["list_id", "label"]]
     score = rows.loc[training, "score"].astype(float)
     centred = score - score.groupby(frame["list_id"]).transform("median")
     mad = centred.abs().groupby(frame["list_id"]).transform("median") * 1.4826
     z = (centred / mad.where(mad > 0)).clip(-Z_LIMIT, Z_LIMIT)
-    by_study = frame["study_id"]
-    called = z.where(frame["label"] == 1).groupby(by_study).transform("mean")
-    other = z.where(frame["label"] == 0).groupby(by_study).transform("mean")
+    called = z.where(frame["label"] == 1).groupby(frame["list_id"]).transform("mean")
+    other = z.where(frame["label"] == 0).groupby(frame["list_id"]).transform("mean")
     sign = np.sign(called - other)
     out = np.full(len(rows), np.nan)
     out[training] = (z * sign.where(sign != 0)).to_numpy()

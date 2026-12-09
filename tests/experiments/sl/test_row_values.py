@@ -29,7 +29,7 @@ def frame() -> tuple[pd.DataFrame, np.ndarray]:
     return rows, (rows["split"] == "train").to_numpy()
 
 
-def test_the_oriented_score_puts_the_called_rows_high_in_every_study():
+def test_the_oriented_score_puts_the_called_rows_high_in_every_screen():
     rows, training = frame()
     z = row_values.oriented_z(rows, training)
     assert np.isnan(z[~training]).all()
@@ -69,6 +69,11 @@ def test_a_row_reads_the_other_training_lines_and_never_its_own():
     again = row_values.other_line_values(changed, training, True)
     assert again[at["S", "L1"]].tolist() == study[at["S", "L1"]].tolist()
     assert again[at["S", "L2"]][0] == 0 and study[at["S", "L2"]][0] == 1
+    # nor do the scores of its own line: each screen has its own orientation
+    changed = rows.copy()
+    changed.loc[rows["list_id"] == "S:L1", "score"] *= -1
+    again = row_values.other_line_values(changed, training, True)
+    assert again[at["S", "L1"]].tolist() == study[at["S", "L1"]].tolist()
     # a validation label reaches no value
     changed = rows.copy()
     changed.loc[at["S", "V"], "label"] = 0

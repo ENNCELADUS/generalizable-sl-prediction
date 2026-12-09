@@ -2841,10 +2841,11 @@ def test_mining_takes_the_hard_not_called_rows_inside_the_class_balance():
     )
     every = torch.cat([called, other]).sort().values
     assert sorted(at.tolist()) == sorted(mined.tolist()) == every[-64:].tolist()
-    # a pool that is not larger than the rows to keep is taken whole
-    small = stage_two(mining=MINING, rows_per_line=2 * len(other))
-    _, whole = embedding.mined_rows(pairs, line, small, generator, 1.0, unread)
-    assert sorted(whole.tolist()) == other.sort().values.tolist()
+    # too few not-called rows for a pool: the draw of step_rows, the same balance
+    small = stage_two(mining=MINING, rows_per_line=4 * len(other))
+    at, drawn = embedding.mined_rows(pairs, line, small, generator, 1.0, unread)
+    assert len(drawn) == 2 * len(other) == len(at) // 2
+    assert set(drawn.tolist()) <= set(other.tolist())
 
 
 def test_the_hardness_rises_over_the_warm_up():

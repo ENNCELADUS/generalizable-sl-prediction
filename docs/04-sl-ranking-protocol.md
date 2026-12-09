@@ -1871,14 +1871,15 @@ default (`configs/sl/rootcause_*.yaml`, each the default with one change; three 
 `src/experiments/sl/row_values.py` and `embedding.py`):
 
 - **Soft target** (`stage_two.soft_target: {ramp_start: 0.9, cap: 0.5}`). The pair loss of a not-called training row has
-  the target `cap` times the ramp of its oriented continuous score (robust z in the screen, the sign of the study that
-  puts the called rows high) among the not-called rows of its screen, from the 90th percentile to the top. A called row
+  the target `cap` times the ramp of its oriented continuous score (robust z in the screen, with the sign that puts
+  the screen's called rows high) among the not-called rows of its screen, from the 90th percentile to the top. A called row
   keeps 1. The draws, the benchmark labels and the metrics do not change.
 - **Mining of hard rows** (`stage_two.mining: {pool, beta, warmup_epochs, scope}`; online hard example mining,
   Shrivastava 2016). `scope: not_called` keeps the class balance: half of a line's rows are called rows drawn as before;
   the other half are the rows with the largest `beta × loss + Gumbel noise` of a pool of `pool` times as many
   not-called rows, drawn without repeats at the benchmark's rates and scored by the current model without gradients.
-  `beta: .inf` takes the top rows. `beta` rises from 0 over the warm-up epochs of each phase. `scope: every_row` is
+  `beta: .inf` takes the top rows. `beta` rises from 0 over the warm-up epochs of each phase. A line with no more
+  not-called rows than that half has no mining: its draw is the default's (19 of the 80 training lines). `scope: every_row` is
   the paper's form: a pool drawn evenly over the line's rows, the top rows by loss, no class ratio. Four configs: the
   soft target with `beta` 1 and with the top rows, the 0/1 target with `beta` 1, and the paper's form. Each epoch of
   the history reports what the mined rows are (near misses, their pairs' SL fraction in the study's other training

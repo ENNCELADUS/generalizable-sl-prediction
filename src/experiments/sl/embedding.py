@@ -1477,8 +1477,10 @@ def mined_rows(
     ``rows_per_line`` is called rows drawn as in ``step_rows``, and the other half
     is mined from ``pool`` times as many not-called rows drawn at the benchmark's
     rates. ``scope: every_row`` has no class ratio: ``rows_per_line`` rows mined
-    from ``pool`` times as many rows of the line drawn evenly. A pool that is not
-    larger than the rows to keep is taken whole."""
+    from ``pool`` times as many rows of the line drawn evenly. A line with too few
+    rows for a pool has no mining: with ``not_called``, its not-called half is the
+    draw of ``step_rows`` (the class balance stays); with ``every_row``, each of
+    its rows once."""
     train, mining = config["stage_two"], config["stage_two"]["mining"]
     rows = int(train["rows_per_line"])
     called, called_rates, other, other_rates = pairs.mining.sides[line]
@@ -1494,6 +1496,9 @@ def mined_rows(
                 called_rates, rows - keep, replacement=True, generator=generator
             )
         ]
+        if len(other) <= keep:
+            at = torch.multinomial(other_rates, keep, True, generator=generator)
+            return torch.cat([fixed, other[at]]), other[at]
         pool = other[
             torch.multinomial(
                 other_rates, min(len(other), int(mining["pool"]) * keep),
