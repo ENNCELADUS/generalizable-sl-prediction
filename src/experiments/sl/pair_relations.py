@@ -468,7 +468,7 @@ def build(config: Mapping[str, Any]) -> None:
     out = Path(paths["out"]) / "pair_relations"
     payload = base_payload(config, None)
     sources = Path(paths["out"]) / "gi_sources"
-    read_manifest(sources, split_sha=payload["split_sha256"], seed=None)
+    read_manifest(sources, payload)
 
     with np.load(paths["reporters"], allow_pickle=False) as stored:
         genes = stored["genes"].astype(str).tolist()

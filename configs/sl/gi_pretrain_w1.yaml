@@ -16,14 +16,18 @@ paths:
   out: data/sl_second_order/v1
   raw: data/sl_second_order/raw
   model: data/sl_dependency_v0/raw/depmap/Model.csv
-  hgnc: data/sl_studies/raw/hgnc_complete_set.txt
+  hgnc: data/sl_screens/raw/hgnc/hgnc_complete_set.txt
   gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
   rules: configs/benchmarks/sl_label_rules.csv
   studies: configs/benchmarks/sl_studies.csv
   # paralogs.tsv.gz, complexes.tsv
   reference: configs/linear_model/reference
   string_edges: data/sl_baselines/string/9606.protein.links.v11.5.txt.gz
+  string_info: data/sl_baselines/string/9606.protein.info.v11.5.txt.gz
   reporters: data/sl_gene_in_line/v2/second_order/reporters_v2/sets.npz
+  # the key order of the reporter sets
+  reporter_keys: data/sl_gene_in_line/v2/second_order/reporter_v2_stack/pairs.parquet
+  wide_expression: data/sl_gene_in_line/v2/wide_expression
   stack_residuals: data/sl_gene_in_line/v2/second_order/residuals/stack.parquet
   # raw GI sources (Tasks 1-4 set the file names after they inspect the archives)
   billmann: data/sl_second_order/raw/billmann2026

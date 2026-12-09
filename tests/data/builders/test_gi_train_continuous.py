@@ -77,7 +77,7 @@ def test_c1_keeps_train_side_only(world):
     lines = ["ACH-1", "ACH-2", "ACH-3", "ACH-4", "ACH-6"]
     labels = pd.concat([_screen("X", line, seed=i) for i, line in enumerate(lines)])
     c1, s1, report = world()(labels, _rules("X"))
-    assert list(c1.columns) == [*GI_COLUMNS, "list_id"]
+    assert list(c1.columns) == [*GI_COLUMNS, "list_id", "combinatorial"]
     assert list(s1.columns) == GI_COLUMNS
     assert set(c1["model_id"]) == {"ACH-1", "ACH-2", "ACH-6"}
     assert report["training_lines"] == ["ACH-1", "ACH-2", "ACH-6"]

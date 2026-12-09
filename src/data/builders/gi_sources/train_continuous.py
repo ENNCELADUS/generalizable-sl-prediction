@@ -62,7 +62,8 @@ def train_continuous(
     identities_path: Path,
     rules: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
-    """The C1 table (``GI_COLUMNS`` and ``list_id``), the Head S1 table
+    """The C1 table (``GI_COLUMNS``, ``list_id`` and ``combinatorial``, the key flag of
+    ``pair_relations``), the Head S1 table
     (``GI_COLUMNS``) and a report: the training lines with a two-class genetic screen,
     each study's rows and score side against ``sl_direction`` of ``rules``, the
     excluded studies and the flat screens (MAD <= ``MIN_SCALE``)."""
@@ -116,7 +117,9 @@ def train_continuous(
         rows.groupby(["study_id", "gene_a", "gene_b"])["model_id"].transform("nunique")
         >= 2
     )
-    c1 = rows[multi].assign(source="C1")[[*GI_COLUMNS, "list_id"]]
+    c1 = rows[multi]
+    c1 = c1.assign(source="C1", combinatorial=c1["design"] == "combinatorial")
+    c1 = c1[[*GI_COLUMNS, "list_id", "combinatorial"]]
     c1 = c1.sort_values(["study", "list_id", "gene_a", "gene_b"]).reset_index(drop=True)
     s1 = (
         rows[~multi].assign(source="S1").groupby(_KEY, sort=True)[["y", "weight"]]
