@@ -36,8 +36,8 @@ paths:
   sga_pombe: data/sl_second_order/raw/ryan2012
   orthologs_cerevisiae: data/sl_second_order/raw/orthologs/cerevisiae.tsv
   orthologs_pombe: data/sl_second_order/raw/orthologs/pombe.tsv
-  biogrid: data/sl_second_order/raw/biogrid
-  synlethdb: data/sl_second_order/raw/synlethdb
+  biogrid: data/sl_second_order/raw/biogrid/BIOGRID-ORGANISM-Homo_sapiens-5.0.264.tab3.txt
+  synlethdb: data/sl_second_order/raw/synlethdb/Human.SL.detailed.tsv
   norman: data/sl_second_order/raw/norman2019
 # the static pair encoder's heads per variant
 static_variants:
