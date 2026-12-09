@@ -39,6 +39,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  pair_lookup: null
   # second-order GI pretraining, Wave 1 (hpc/run.sh sl-gi-pretrain): the static pair table and the context
   # encoder of the run's seed; the context encoder trains in the whole-model phase with the GI loss (gi_weight)
   second_order:
@@ -79,6 +80,10 @@ stage_two:
   clip_norm: null
   ema_decay: null
   cross_line: null
+  soft_target: null
+  mining: null
+  line_draw: line
+  focal_gamma: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

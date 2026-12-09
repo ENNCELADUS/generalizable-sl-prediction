@@ -392,6 +392,41 @@ NAMES |= {
         ("_other_lines", ", mean score on four other lines' inputs (control)"),
     )
 }  # fmt: skip
+# the arms of the root-cause plan (configs/sl/rootcause_*.yaml), each run of the three
+# seeds
+NAMES |= {
+    f"{run}_s{seed}": f"Gene-knowledge model, {model}, seed {seed}"
+    for run, model in (
+        ("rootcause_soft_target", "soft target from the continuous score"),
+        ("rootcause_soft_target_mining",
+         "soft target, bounded mining of the hard not-called rows"),
+        ("rootcause_soft_target_ohem", "soft target, top not-called rows by loss"),
+        ("rootcause_mining_hard_labels",
+         "0/1 target, bounded mining of the hard not-called rows"),
+        ("rootcause_ohem_plain", "0/1 target, OHEM without a class ratio"),
+        ("rootcause_pair_lookup_pooled", "pair lookup over every study"),
+        ("rootcause_pair_lookup_study",
+         "pair lookup over every study and the row's study"),
+        ("rootcause_geneeffect_weights",
+         "GeneEffect weight chosen among 1.0, 0.1 and 0.0"),
+        ("rootcause_study_balanced", "study-balanced line draw"),
+        ("rootcause_combined",
+         "pair lookup by study, soft target and bounded mining"),
+        ("objective_soft_target_calibrated",
+         "soft target, ramp from the 80th percentile to 0.2"),
+        ("objective_soft_target_focal", "soft target, focal loss"),
+        ("objective_soft_target_calibrated_focal",
+         "soft target with the calibrated ramp, focal loss"),
+        ("objective_focal_hard_labels", "0/1 target, focal loss"),
+        ("pair_embedding_static",
+         "calibrated soft target, static pair embedding"),
+        ("pair_embedding_context",
+         "calibrated soft target, context encoder of the pair in the line"),
+        ("pair_embedding_full",
+         "calibrated soft target, static pair embedding and context encoder"),
+    )
+    for seed in (0, 1, 2)
+}  # fmt: skip
 # the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"

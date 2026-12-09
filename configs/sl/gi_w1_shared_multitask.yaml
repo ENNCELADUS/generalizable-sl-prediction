@@ -40,6 +40,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  pair_lookup: null
   # shared: stage one trains the GeneEffect, Head S1 and context losses on one width-64 gene encoder and the cell
   # token map (gi_shared.fit_shared); the static and context roots give only the pair keys, relations, local networks
   # and node tables, their z_pair and weights are replaced. gi_weight 0.2, as Arm D: the GI loss of the whole-model
@@ -82,6 +83,10 @@ stage_two:
   clip_norm: null
   ema_decay: null
   cross_line: null
+  soft_target: null
+  mining: null
+  line_draw: line
+  focal_gamma: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

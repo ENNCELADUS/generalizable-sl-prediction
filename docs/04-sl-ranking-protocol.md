@@ -1859,3 +1859,205 @@ What the two Oracles and the contrastive holdout establish independently of cove
 3. **Gate status:** `idgap_combined_r2` is skipped (< 2 deployable arms passed validation), Wave 3 (dual-inhibitor drug
    supervision) is not started, and the default remains Stack-Large alone with the two-part head (§18.2). Next direction
    is the user's decision.
+
+## 20. Root-cause improvement plan: the objective, a pair lookup and the line draw (2026-12-09)
+
+The plan (`docs/specs/2026-12-09-sl-root-cause-improvement-design.md`, local; approved by the user on 2026-12-09)
+replaces the second-order pretraining design. Its diagnostic on the validation and training lines (the default's
+scores, one weight added, harness metrics): the same study's training rows add +0.029 as the training SL fraction,
++0.037 as the mean continuous score and +0.043 as both; 65% to 75% of the validation SL rows of the studies with
+training labels are on pairs that most training lines do not call SL, and no lookup moves them. Nine arms on the
+default and their combination (`configs/sl/rootcause_*.yaml`, each the default with one change; three seeds, `--tag rootcause`; code
+`src/experiments/sl/row_values.py` and `embedding.py`):
+
+- **Soft target** (`stage_two.soft_target: {ramp_start: 0.9, cap: 0.5}`). The pair loss of a not-called training row has
+  the target `cap` times the ramp of its oriented continuous score (robust z in the screen, with the sign that puts
+  the screen's called rows high) among the not-called rows of its screen, from the 90th percentile to the top. A called row
+  keeps 1. The draws, the benchmark labels and the metrics do not change.
+- **Mining of hard rows** (`stage_two.mining: {pool, beta, warmup_epochs, scope}`; online hard example mining,
+  Shrivastava 2016). `scope: not_called` keeps the class balance: half of a line's rows are called rows drawn as before;
+  the other half are the rows with the largest `beta × loss + Gumbel noise` of a pool of `pool` times as many
+  not-called rows, drawn without repeats at the benchmark's rates and scored by the current model without gradients.
+  `beta: .inf` takes the top rows. `beta` rises from 0 over the warm-up epochs of each phase. A line with no more
+  not-called rows than that half has no mining: its draw is the default's (19 of the 80 training lines). `scope: every_row` is
+  the paper's form: a pool drawn evenly over the line's rows, the top rows by loss, no class ratio. Four configs: the
+  soft target with `beta` 1 and with the top rows, the 0/1 target with `beta` 1, and the paper's form. Each epoch of
+  the history reports what the mined rows are (near misses, their pairs' SL fraction in the study's other training
+  lines, the share of each study).
+- **Pair lookup** (`model.pair_lookup: {by_study, weight_decay}`). A zero-start linear term on what the other training
+  lines say of the row's pair: its SL fraction, its mean oriented score and a flag, over every study; with `by_study`,
+  also over the row's own study, with weights of their own for combinatorial paralog pairs, other combinatorial pairs
+  and anchor pairs. A training row never reads its own line; a held-out row reads the training lines only. With
+  `by_study` the model reads the study of a row's screen (the user's decision of 2026-12-09).
+- **GeneEffect weight** (`stage_two.geneeffect_weights: [1.0, 0.1, 0.0]`): one whole-model phase for each weight;
+  validation chooses.
+- **Combination** (`rootcause_combined`): the pair lookup by study with the soft target and the mining at `beta` 1,
+  the lookup and the objective with the highest validation mean at seed 0.
+- **Study-balanced line draw** (`stage_two.line_draw: study`): a step draws a study evenly and then one of its
+  training lines; the rows of the drawn line are those of all its studies.
+
+Reports: `configs/sl/late_fusion_rootcause.yaml` (the mean of three seeds against the default's `idgap_w1` runs) and
+`configs/sl/benchmark_rootcause.yaml` (each arm minus the default at the same seed); `configs/sl/late_fusion_rootcause_lookup.yaml`
+gives the contrasts between the lookup arms.
+
+### 20.1 Results (2026-12-09)
+
+Thirty runs (ten arms at seeds 0, 1 and 2; H20 ports 30838 and 30757; code `7be77b8` to `f680c27`), no run failed. A Codex
+review of the first commit found two defects, fixed before the runs of the tables (`129ee55`): the score orientation is
+fitted in each screen, not in each study (no value changes on this benchmark), and a line with too few not-called rows
+keeps the class balance of the mining arms. Record: `results/sl_rootcause_w1/` (local).
+
+**Table 20.1.** Mean of the four ranking metrics, mean over lines, mean of three seeds; the paired difference to the
+default with a 95% bootstrap interval over lines. Higher is better. The 5 test lines without measured GeneEffect decide nothing.
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the default, validation | Minus the default, test (16) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.540 | 0.536 | 0.493 | — | — |
+| Soft target | 0.549 | 0.537 | 0.500 | +0.009 [+0.005, +0.015] | +0.001 [−0.006, +0.006] |
+| Soft target, bounded mining of not-called rows | 0.552 | 0.536 | 0.488 | +0.012 [+0.006, +0.017] | −0.000 [−0.011, +0.009] |
+| Soft target, top not-called rows by loss | 0.547 | 0.527 | 0.492 | +0.007 [−0.002, +0.016] | −0.009 [−0.024, +0.002] |
+| 0/1 target, bounded mining of not-called rows | 0.546 | 0.535 | 0.491 | +0.006 [−0.002, +0.015] | −0.001 [−0.011, +0.006] |
+| 0/1 target, OHEM without a class ratio | 0.524 | 0.514 | 0.477 | −0.016 [−0.035, +0.001] | −0.022 [−0.039, −0.007] |
+| Pair lookup over every study | 0.568 | 0.555 | 0.516 | +0.028 [+0.009, +0.047] | +0.018 [+0.004, +0.034] |
+| Pair lookup over every study and the row's study | **0.580** | **0.568** | **0.528** | +0.040 [+0.021, +0.058] | +0.031 [+0.019, +0.045] |
+| GeneEffect weight chosen among 1.0, 0.1 and 0.0 | 0.541 | 0.533 | 0.492 | +0.001 [−0.004, +0.007] | −0.004 [−0.008, +0.001] |
+| Study-balanced line draw | 0.527 | 0.523 | 0.473 | −0.013 [−0.026, −0.001] | −0.013 [−0.022, −0.004] |
+| Pair lookup by study, soft target and bounded mining | 0.579 | 0.567 | 0.528 | +0.039 [+0.021, +0.058] | +0.031 [+0.020, +0.044] |
+
+**Table 20.2.** Every metric on the 16 test lines, then on the 5 test lines without measured GeneEffect (normalized AUPRC,
+AUROC, recall and NDCG in the top 10%); mean over lines, mean of three seeds.
+
+| Model | nAUPRC (16) | AUROC (16) | Recall (16) | NDCG (16) | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+| Soft target | 0.330 | 0.796 | 0.531 | 0.491 | 0.306 | 0.782 | 0.467 | 0.445 |
+| Soft target, bounded mining of not-called rows | 0.331 | 0.796 | 0.527 | 0.490 | 0.291 | 0.780 | 0.450 | 0.429 |
+| Soft target, top not-called rows by loss | 0.332 | 0.780 | 0.511 | 0.486 | 0.296 | 0.778 | 0.459 | 0.438 |
+| 0/1 target, bounded mining of not-called rows | 0.329 | 0.794 | 0.527 | 0.489 | 0.289 | 0.778 | 0.461 | 0.434 |
+| 0/1 target, OHEM without a class ratio | 0.315 | 0.770 | 0.500 | 0.471 | 0.285 | 0.761 | 0.441 | 0.419 |
+| Pair lookup over every study | 0.341 | 0.810 | 0.554 | 0.513 | 0.300 | **0.816** | 0.494 | 0.455 |
+| Pair lookup over every study and the row's study | **0.364** | 0.816 | 0.564 | **0.527** | **0.326** | 0.815 | 0.499 | 0.471 |
+| GeneEffect weight chosen among 1.0, 0.1 and 0.0 | 0.326 | 0.794 | 0.527 | 0.483 | 0.302 | 0.780 | 0.453 | 0.433 |
+| Study-balanced line draw | 0.309 | 0.784 | 0.522 | 0.478 | 0.271 | 0.760 | 0.445 | 0.415 |
+| Pair lookup by study, soft target and bounded mining | 0.361 | **0.818** | **0.565** | 0.525 | 0.326 | 0.813 | **0.501** | **0.471** |
+
+Reading:
+
+- **The pair lookup by study is above the default on validation and on the 16 test lines**, +0.040 [+0.021, +0.058] and
+  +0.031 [+0.019, +0.045], at each of the three seeds. The plan's diagnostic gave +0.043 on validation for the same two values
+  added to the default's scores. Validation chooses the frozen phase in each lookup run; the score on the training lines
+  falls from about 0.76 to 0.64.
+- **The study of the row carries a part of it**: the lookup over every study minus the lookup by study is −0.011 [−0.021, −0.004]
+  on validation and −0.013 [−0.026, −0.001] on test. The weights of the anchor stratum stay at zero: no anchor pair of a training
+  line is in a second training line of its study.
+- **The soft target and the mining move validation only**: the soft target +0.009 [+0.005, +0.015] and +0.001 [−0.006, +0.006]; with the
+  bounded mining +0.012 [+0.006, +0.017] and −0.000 [−0.011, +0.009]. The mined rows are what the design said (near misses 0.10 to 0.14 of
+  the mined rows at hardness 1, 0.34 with the top rows; the SL fraction of their pairs in other lines 0.03 to 0.04 and
+  0.08). The combination with the lookup is equal to the lookup alone (−0.001 [−0.004, +0.002], −0.001 [−0.006, +0.004]).
+- **OHEM without a class ratio is the lowest arm; the GeneEffect weight and the study-balanced line draw do not help.**
+- **What the lookup leaves** (validation, local): the SL rows on pairs that most training lines of the study call SL reach
+  the top 10% more often (0.17 to 0.31 in the studies ranked near chance, 0.97 to 1.00 in the studies ranked well); the SL
+  rows on pairs that most training lines do not call SL, 65% and 74% of the SL rows of these studies, do not move (0.11 to
+  0.09, 0.42 to 0.43); the pairs without a training label do not move (0.10).
+- **Probe of the line part of the labels** (labels of the training and validation lines): for the 10,598 pairs with
+  labels in two studies of one line, the Jaccard index of the two SL calls is 0.159 in one line and 0.136 for the same
+  pairs and studies in two lines, +0.023 [+0.001, +0.049]. The part of a label that belongs to the line and repeats is
+  small.
+
+**Table 20.3.** Where the gain of each arm is: the mean of the four metrics inside a subset of the held-out pairs, validation /
+test, mean over lines, mean of three seeds (harness `benchmark_rootcause_seeds012`). New pair: no training line has a
+label of the pair (7 / 9 lines). Label differs: the pair's label in the held-out line is not that of most training lines
+(15 / 13 lines). Label agrees: it is (15 / 13 lines). On the pairs whose label differs the default's AUROC is 0.21 / 0.23:
+it ranks them the wrong way round, and each arm with more of the pair's training labels ranks them lower.
+
+| Model | New pair | Seen pair, label differs | Seen pair, label agrees | Every pair |
+| --- | ---: | ---: | ---: | ---: |
+| The default | 0.386 / 0.398 | 0.057 / 0.126 | 0.687 / 0.769 | 0.540 / 0.536 |
+| Soft target | 0.397 / 0.394 | 0.054 / 0.118 | 0.689 / 0.773 | 0.549 / 0.537 |
+| Soft target, bounded mining of not-called rows | 0.390 / 0.395 | 0.041 / 0.100 | 0.720 / 0.793 | 0.552 / 0.536 |
+| Pair lookup by study (control: reads the training labels of the pair) | 0.393 / 0.319 | -0.109 / -0.088 | 0.931 / 0.978 | 0.580 / 0.568 |
+
+**The user's decision (2026-12-09): the pair lookup is not a model of this work.** It is target encoding of the pair's
+training labels: its whole gain is on the pairs whose label agrees with the training lines; on the test lines it is below
+the default on new pairs and on the pairs whose label differs. It stays in the code as a control (`model.pair_lookup`)
+and is not a row of ours in `model-status.html`. The aim is a model that holds in unseen lines, on unseen pairs and on
+the pairs whose label differs between lines. The soft target is the arm that the user prefers; the next arms start from
+it. No arm of this wave moves the new pairs or the pairs whose label differs (soft target minus the default on test:
+about −0.004 and −0.008); the default of §18.2 stays.
+
+### 20.2 The objective after the first wave: a calibrated soft target and the focal loss (2026-12-09)
+
+The user's direction: a soft target with OHEM or the focal loss in place of the 0/1 label, against false negatives. The
+soft target with OHEM ran in §20.1 (two strengths). Measured on the 1,512,208 training rows (80 lines, 39 studies):
+
+- 98.9% of the rows have a continuous score (841,284 of 847,152 pairs); 45.7% have an FDR.
+- The label is close to a threshold of the score: inside a screen the score separates the called rows at an AUROC of
+  0.98 to 1.00 in most studies.
+- Between two training lines of one study the score of a pair repeats at a mean Spearman of 0.36 (the label: phi 0.38).
+- A not-called row with a high score is more often a pair that another training line of the study calls SL: 6.9% in the
+  lower half of the screen's not-called rows, 11.5% at 80% to 90%, 16.2% at 95% to 98%, 19.1% in the top 1%; a called
+  row: 66.8%. As the SL fraction in the other lines, over that of a called row and above the lower half: 0.05 at 80% to
+  90%, 0.07 at 90% to 95%, 0.16 in the top 1%.
+
+So the target of §20 (from the 90th percentile to 0.5) is too high and too narrow. Four arms on the default
+(`configs/sl/objective_*.yaml`, `--tag objective`, three seeds):
+
+- **Calibrated soft target** (`objective_soft_target_calibrated`): `stage_two.soft_target: {ramp_start: 0.8, cap: 0.2}`.
+- **Focal loss** (`stage_two.focal_gamma: 2.0`; Lin 2017, and for a target between 0 and 1 the quality focal loss of
+  Li 2020): a row has the weight `|target − sigmoid(score)|^gamma`, divided by the mean weight of its line, so the loss
+  keeps the scale of the cross-entropy. Three arms: with the soft target of §20, with the calibrated soft target, and on
+  the 0/1 target.
+
+Reports: `configs/sl/late_fusion_objective.yaml` and `configs/sl/benchmark_objective.yaml` (each arm also on the new pairs
+and on the pairs whose label differs from the training lines).
+
+**Results (2026-12-09; twelve runs, code `be53178`, no failure; record `results/sl_rootcause_w1/objective_*`).**
+
+**Table 20.4.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the default with a 95%
+bootstrap interval over lines; then the same mean inside three subsets of the held-out pairs, validation / test (Table 20.3's
+subsets, no interval; 7 / 9 lines have new pairs).
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the default, validation | Minus the default, test (16) | New pair | Label differs | Label agrees |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.540 | 0.536 | 0.493 | — | — | 0.386 / 0.398 | 0.057 / 0.126 | 0.687 / 0.769 |
+| Soft target of §20 (from the 90th percentile to 0.5) | 0.549 | 0.537 | 0.500 | +0.009 [+0.005, +0.015] | +0.001 [−0.006, +0.006] | 0.397 / 0.394 | 0.054 / 0.118 | 0.689 / 0.773 |
+| Soft target, calibrated ramp | 0.551 | 0.539 | 0.497 | +0.010 [+0.006, +0.016] | +0.003 [−0.001, +0.006] | 0.400 / 0.406 | 0.056 / 0.119 | 0.688 / 0.772 |
+| Soft target, focal loss | 0.544 | 0.535 | 0.500 | +0.004 [−0.005, +0.014] | −0.001 [−0.008, +0.007] | 0.397 / 0.408 | 0.064 / 0.138 | 0.679 / 0.756 |
+| Soft target, calibrated ramp, focal loss | 0.541 | 0.533 | 0.496 | +0.001 [−0.007, +0.010] | −0.003 [−0.011, +0.005] | 0.387 / 0.422 | 0.069 / 0.147 | 0.675 / 0.752 |
+| 0/1 target, focal loss | 0.537 | 0.529 | 0.491 | −0.003 [−0.011, +0.004] | −0.007 [−0.014, +0.000] | 0.376 / 0.419 | 0.075 / 0.144 | 0.676 / 0.752 |
+
+- **The calibrated soft target is the best objective arm**: +0.010 [+0.006, +0.016] on validation and +0.003 [−0.001, +0.006] on the 16 test
+  lines, with the new pairs a little higher on both sides. It replaces the soft target of §20 as the base of the next arms
+  (`configs/sl/objective_soft_target_calibrated.yaml`).
+- **The focal loss lowers the score over every pair** (+0.004 [−0.005, +0.014] and −0.001 [−0.008, +0.007] with the soft target; lower on the
+  0/1 target). It moves weight from the pairs whose label agrees with the training lines to the other pairs: the new pairs and
+  the pairs whose label differs rise by 0.01 to 0.02 on test, and the pairs whose label agrees fall by 0.02. The pairs whose
+  label differs stay the wrong way round (AUROC 0.24 against 0.23). No objective gives the model a way to tell them apart.
+
+### 20.3 Pair-embedding arms on the calibrated soft target (2026-12-09)
+
+The user's direction: review the pair-embedding code of the GI pretraining design (the second session's branch
+`feat/gi-pretrain-w1`) against §19.5 and the root-cause plan, then run its arms: can a second-order SL signal be learned?
+
+**Review (code read at `d80289b`).**
+
+- **Data.** No row of a validation or test line, or of a patient sibling of one, reaches a pretraining table
+  (`guard_lines`). The static table (Head S1) holds the HAP1 scores of Billmann 2026 (222 query genes), the RPE-1 scores
+  of Diehl 2021 and the continuous scores of the benchmark studies with one training line. The context table holds the
+  studies with two or more training lines: the score of a pair in a line minus its mean over the study's training lines.
+- **Static pair embedding** (`StaticPairEncoder`): a function of the two genes' frozen gene sources and 13 pair
+  relations (paralogs, CORUM, STRING). It has no parameter for a gene or a pair, so it gives a value to a new pair. It
+  is the same in every line: it cannot help a pair whose label differs between lines. Its table includes training
+  scores of benchmark pairs, which the default's pair head learns from too; where its gain lands is read from the
+  subsets.
+- **Context encoder** (`LocalNetworkContextEncoder`): the only path by which the term changes with the line. The pair
+  reads 16 partner genes' values in the line (expression, the silenced flag, the predicted GeneEffect). These are the
+  inputs of the closed routes of §16 and §19.5; what is new is the direct fit to the line's deviation of the score.
+- **Not run:** the arms on yeast, BioGRID, SynLethDB and K-562 activation rows (the plan dropped these sources), the
+  shared stage one and the term without stage one (they aim at neither limit).
+
+**Arms** (`configs/sl/pair_embedding_{static,context,full}.yaml`, `--tag pair_embedding`, three seeds): the calibrated
+soft target of §20.2 plus `model.second_order` (zero-start weights for each stratum). Reports:
+`configs/sl/late_fusion_pair_embedding.yaml` and `configs/sl/benchmark_pair_embedding.yaml`, each arm against the
+calibrated soft target, with the new pairs and the pairs whose label differs.
+

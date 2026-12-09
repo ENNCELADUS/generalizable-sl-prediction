@@ -1036,6 +1036,28 @@ for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag id
 hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2r.yaml --run-id benchmark_idgap_w2r_seeds012
 ```
 
+### Root-cause improvement plan (SL protocol §20)
+
+Nine arms on the default and their combination (`configs/sl/rootcause_*.yaml`: the soft target, four mining configs,
+two pair lookups, the GeneEffect weights, the study-balanced line draw, and `rootcause_combined`). No cache step: every value comes from the training rows at load
+time. Each arm runs at three seeds against the default's runs with the tag `idgap_w1`; then the two reports (CPU).
+
+```bash
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag rootcause configs/sl/rootcause_*.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_rootcause.yaml --run-id late_fusion_rootcause_seeds012
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_rootcause_lookup.yaml --run-id late_fusion_rootcause_lookup_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_rootcause.yaml --run-id benchmark_rootcause_seeds012
+```
+
+The objective after the first wave (SL protocol §20.2): the calibrated soft target and the focal loss
+(`stage_two.focal_gamma`), four arms against the default and the soft target of the first wave.
+
+```bash
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag objective configs/sl/objective_*.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_objective.yaml --run-id late_fusion_objective_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_seeds012
+```
+
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
 for each arm, the metrics of the own score minus those of the mean of the `N` other-line scores (SL protocol §18.1), over three seeds, that difference minus the reference arm's, and the
 cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).
@@ -1057,6 +1079,15 @@ for V in s1 max; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --s
 for V in s1 max; do for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed $N --device cuda; done; done
 for V in stage1b_only no_static s1 max; do for N in 0 1 2; do
   hpc/run.sh sl-gi-pretrain $C --steps context --variant $V --seed $N --device cuda; done; done
+```
+
+The pair-embedding arms on the calibrated soft target (SL protocol §20.3) need the `node_tables` step, the `static`
+step of variant `s1` and the `context` steps of variants `no_static` and `s1` only:
+
+```bash
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag pair_embedding configs/sl/pair_embedding_*.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_pair_embedding.yaml --run-id late_fusion_pair_embedding_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_pair_embedding.yaml --run-id benchmark_pair_embedding_seeds012
 ```
 
 Then the seven Wave-1 arms (`configs/sl/gi_w1_*.yaml`: the default plus `model.second_order`, which reads the outputs

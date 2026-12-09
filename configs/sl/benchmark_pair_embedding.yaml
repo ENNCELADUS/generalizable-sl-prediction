@@ -1,0 +1,44 @@
+# Pair-embedding arms on the calibrated soft target (SL protocol §20.3): the default, the calibrated soft target and the three arms
+# at seeds 0 to 2, with each arm minus the calibrated soft target at the same seed. Its summary gives each arm on the new pairs
+# and on the pairs whose label differs from the training lines.
+#   hpc/run.sh sl-baselines configs/sl/benchmark_pair_embedding.yaml --run-id benchmark_pair_embedding_seeds012  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  encoder_stack_decoupled_s0: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s1: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s2: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding.parquet
+  objective_soft_target_calibrated_s0: outputs/sl/embedding/objective_soft_target_calibrated_seed0_objective/scores/embedding.parquet
+  objective_soft_target_calibrated_s1: outputs/sl/embedding/objective_soft_target_calibrated_seed1_objective/scores/embedding.parquet
+  objective_soft_target_calibrated_s2: outputs/sl/embedding/objective_soft_target_calibrated_seed2_objective/scores/embedding.parquet
+  pair_embedding_static_s0: outputs/sl/embedding/pair_embedding_static_seed0_pair_embedding/scores/embedding.parquet
+  pair_embedding_static_s1: outputs/sl/embedding/pair_embedding_static_seed1_pair_embedding/scores/embedding.parquet
+  pair_embedding_static_s2: outputs/sl/embedding/pair_embedding_static_seed2_pair_embedding/scores/embedding.parquet
+  pair_embedding_context_s0: outputs/sl/embedding/pair_embedding_context_seed0_pair_embedding/scores/embedding.parquet
+  pair_embedding_context_s1: outputs/sl/embedding/pair_embedding_context_seed1_pair_embedding/scores/embedding.parquet
+  pair_embedding_context_s2: outputs/sl/embedding/pair_embedding_context_seed2_pair_embedding/scores/embedding.parquet
+  pair_embedding_full_s0: outputs/sl/embedding/pair_embedding_full_seed0_pair_embedding/scores/embedding.parquet
+  pair_embedding_full_s1: outputs/sl/embedding/pair_embedding_full_seed1_pair_embedding/scores/embedding.parquet
+  pair_embedding_full_s2: outputs/sl/embedding/pair_embedding_full_seed2_pair_embedding/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  - [pair_embedding_static_s0, objective_soft_target_calibrated_s0]
+  - [pair_embedding_static_s1, objective_soft_target_calibrated_s1]
+  - [pair_embedding_static_s2, objective_soft_target_calibrated_s2]
+  - [pair_embedding_context_s0, objective_soft_target_calibrated_s0]
+  - [pair_embedding_context_s1, objective_soft_target_calibrated_s1]
+  - [pair_embedding_context_s2, objective_soft_target_calibrated_s2]
+  - [pair_embedding_full_s0, objective_soft_target_calibrated_s0]
+  - [pair_embedding_full_s1, objective_soft_target_calibrated_s1]
+  - [pair_embedding_full_s2, objective_soft_target_calibrated_s2]
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true
