@@ -92,7 +92,7 @@ td b { color: var(--accent); }
 <div><dt>Recall @ top 10%, all test lines (16)</dt><dd class="v">0.535</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
 <div><dt>Recall @ top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.458</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
 </dl>
-<p class="muted">Status of <time datetime="2026-12-06">2026-12-06</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. Our models also train on the 36 bulk-RNA lines with SL labels. Each number of the contextual gene-embedding model is the mean of three seeds (0, 1, 2); each baseline has one run. The validation normalized AUPRC chooses the epoch and the phase of our models.</p>
+<p class="muted">Status of <time datetime="2026-12-09">2026-12-09</time>. The key figures are those of the default; the model with the pair lookup by study (first row of Table 1, 2026-12-09) is above it on every metric and is not the default yet. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. Our models also train on the 36 bulk-RNA lines with SL labels. Each number of the contextual gene-embedding model is the mean of three seeds (0, 1, 2); each baseline has one run. The validation normalized AUPRC chooses the epoch and the phase of our models.</p>
 </header>
 
 <section>
@@ -113,8 +113,9 @@ td b { color: var(--accent); }
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large, two-part head (default)</td><td class="what">Gene knowledge; Stack-Large mean cells; adapter; two-part head</td><td class="n"><b>0.325</b></td><td class="n">0.795</td><td class="n"><b>0.535</b></td><td class="n"><b>0.490</b></td><td class="n">0.299</td><td class="n">0.779</td><td class="n">0.458</td><td class="n">0.438</td></tr>
-<tr class="ours"><td class="name">Tx1-3B cell tokens, linear head</td><td class="what">Gene knowledge; basal mean token; Tx1-3B cell tokens; linear head</td><td class="n">0.317</td><td class="n"><b>0.802</b></td><td class="n">0.529</td><td class="n">0.482</td><td class="n"><b>0.307</b></td><td class="n"><b>0.803</b></td><td class="n"><b>0.479</b></td><td class="n"><b>0.453</b></td></tr>
+<tr class="ours"><td class="name">Stack-Large, two-part head, pair lookup by study</td><td class="what">As the default; SL fraction and mean score of the pair in the other training lines; the study of the screen</td><td class="n"><b>0.364</b></td><td class="n"><b>0.816</b></td><td class="n"><b>0.564</b></td><td class="n"><b>0.527</b></td><td class="n"><b>0.326</b></td><td class="n"><b>0.815</b></td><td class="n"><b>0.499</b></td><td class="n"><b>0.471</b></td></tr>
+<tr class="ours"><td class="name">Stack-Large, two-part head (default)</td><td class="what">Gene knowledge; Stack-Large mean cells; adapter; two-part head</td><td class="n">0.325</td><td class="n">0.795</td><td class="n">0.535</td><td class="n">0.490</td><td class="n">0.299</td><td class="n">0.779</td><td class="n">0.458</td><td class="n">0.438</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens, linear head</td><td class="what">Gene knowledge; basal mean token; Tx1-3B cell tokens; linear head</td><td class="n">0.317</td><td class="n">0.802</td><td class="n">0.529</td><td class="n">0.482</td><td class="n">0.307</td><td class="n">0.803</td><td class="n">0.479</td><td class="n">0.453</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
