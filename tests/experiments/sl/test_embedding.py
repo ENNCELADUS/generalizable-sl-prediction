@@ -3112,3 +3112,132 @@ def test_head_none_scores_term_only(tmp_path: Path):
     with pytest.raises(ValueError, match="second_order"):
         load(base | {"model": base["model"]
                      | {"head": "linear", "second_order": SECOND_ORDER}})  # fmt: skip
+
+
+def _gi_run(tmp_path: Path, gi_weight: float = 0.2):
+    """A model with a trainable context encoder, its data and a config whose
+    context root holds a pretrained readout (``readout.pt``); stage two is short."""
+    _, data = _second_order_world()
+    config = _write_second_order(tmp_path, data)
+    spec = config["model"]["second_order"]
+    config = config | {
+        "model": config["model"] | {"second_order": spec | {
+            "context_trainable": True, "gi_weight": gi_weight}},
+        "stage_two": config["stage_two"] | {"max_epochs": 1, "steps_per_epoch": 3},
+    }  # fmt: skip
+    readout = torch.randn(3, 32, generator=torch.Generator().manual_seed(4))
+    torch.save({"weight": readout}, tmp_path / "context/s1/seed0/readout.pt")
+    torch.manual_seed(0)
+    return embedding.build_model(config, data), data, config, readout
+
+
+def _fake_gi(monkeypatch, model, data, calls: list, zero: bool = False) -> None:
+    """``gi_reg_batch`` with a loss of the encoder and readout given at call time on
+    a few of the model's keys in one line (``zero``: 0 times the encoder's weights)."""
+    from src.experiments.sl import gi_context
+
+    term = model.second_order
+
+    def build(root, seed, device):
+        calls.append(("built", Path(root), seed))
+
+        def loss_of(encoder, readout):
+            calls.append((encoder, readout))
+            if zero:  # no forward pass: its dropout would draw random numbers
+                return 0.0 * sum(p.sum() for p in encoder.parameters())
+            at = torch.arange(8)
+            nodes = term.nodes[at]
+            dz = encoder.centred(
+                term.u_pca[nodes], data.gi_nodes[0][nodes].float(), term.roles[at],
+                term.mask[at], term.z_pair[at], term.rel[at], term.strata[at],
+            )  # fmt: skip
+            return (readout(dz, term.strata[at]) - 1.0).square().mean()
+
+        return loss_of
+
+    monkeypatch.setattr(gi_context, "gi_reg_batch", build)
+
+
+def _refuse_gi(monkeypatch) -> None:
+    from src.experiments.sl import gi_context
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the GI loss was built")
+
+    monkeypatch.setattr(gi_context, "gi_reg_batch", refuse)
+    monkeypatch.setattr(gi_context, "load_readout", refuse)
+
+
+def test_frozen_phase_leaves_context_encoder_unchanged(tmp_path: Path, monkeypatch):
+    model, data, config, _ = _gi_run(tmp_path)
+    _refuse_gi(monkeypatch)
+    before = copy.deepcopy(model.second_order.context.state_dict())
+    z_pair = model.second_order.z_pair.clone()
+    state, _, _ = embedding.fit_pairs(
+        model, data, embedding.pair_rows(data, config), config,
+        torch.Generator().manual_seed(1), None,
+    )  # fmt: skip
+    assert state["second_order.w_context"].abs().sum() > 0
+    for name, value in before.items():
+        assert torch.equal(value, state[f"second_order.context.{name}"]), name
+    assert torch.equal(model.second_order.z_pair, z_pair)
+
+
+def test_whole_model_phase_trains_context_encoder_and_keeps_z_pair(
+    tmp_path: Path, monkeypatch
+):
+    model, data, config, readout = _gi_run(tmp_path)
+    calls: list = []
+    _fake_gi(monkeypatch, model, data, calls)
+    term = model.second_order
+    before = copy.deepcopy(term.context.state_dict())
+    z_pair = term.z_pair.clone()
+    state, _, _ = embedding.fit_pairs(
+        model, data, embedding.pair_rows(data, config), config,
+        torch.Generator().manual_seed(1), 1.0,
+    )  # fmt: skip
+    # built once, from the run's context root and seed; one GI batch per step
+    assert calls[0] == ("built", tmp_path / "context/s1/seed0", 0)
+    steps = calls[1:]
+    assert len(steps) == 3 and all(encoder is term.context for encoder, _ in steps)
+    # the pretrained readout, frozen
+    used = steps[0][1]
+    assert torch.equal(used.weight, readout) and not used.weight.requires_grad
+    assert any(
+        not torch.equal(value, state[f"second_order.context.{name}"])
+        for name, value in before.items()
+    )
+    assert torch.equal(term.z_pair, z_pair)
+    assert "z_pair" not in dict(model.named_parameters())
+    assert not any(name.endswith("z_pair") for name in state)
+    # the stage-two split must be the GI pretraining's
+    Path(config["split"]).write_text(
+        json.dumps({"train": [], "val": ["val1"], "test": ["test0"]})
+    )
+    with pytest.raises(ValueError, match="another split_sha256"):
+        embedding.fit_pairs(
+            model, data, embedding.pair_rows(data, config), config,
+            torch.Generator().manual_seed(1), 1.0,
+        )  # fmt: skip
+
+
+def test_gi_weight_zero_equals_no_gi_loss(tmp_path: Path, monkeypatch):
+    # gi_weight 0: the GI loss is never built; the run equals one whose GI loss
+    # adds nothing (a zero loss that draws no random number)
+    states = []
+    for weight in (0.2, 0.0):  # the refusal stays patched: last
+        model, data, config, _ = _gi_run(tmp_path / str(weight), gi_weight=weight)
+        calls: list = []
+        if weight:
+            _fake_gi(monkeypatch, model, data, calls, zero=True)
+        else:
+            _refuse_gi(monkeypatch)
+        torch.manual_seed(2)
+        state, _, _ = embedding.fit_pairs(
+            model, data, embedding.pair_rows(data, config), config,
+            torch.Generator().manual_seed(1), 1.0,
+        )  # fmt: skip
+        assert len(calls) == (4 if weight else 0)
+        states.append(state)
+    for name, value in states[0].items():
+        assert torch.equal(value, states[1][name]), name

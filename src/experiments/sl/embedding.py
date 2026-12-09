@@ -177,7 +177,9 @@ context encoder trains with the backbone in the whole-model phase only with
 ``context_trainable``; ``z_pair`` never trains. ``reference_line`` reads a zero node
 table, where the context part is exactly 0, so ``mean_input`` keeps the static part
 alone and ``other_line`` reads the other line's node table. ``gi_weight`` is the
-weight of the GI loss of the whole-model phase. Needs ``model.head: decoupled`` or
+weight of the GI loss of the whole-model phase with ``context_trainable``
+(``gi_regularisation``: through the live context encoder and the frozen pretrained
+readout; 0: no GI loss). Needs ``model.head: decoupled`` or
 ``none`` and ``line_term: null``. ``model.head: none`` (the stage-one-free control):
 the score is the second-order term alone, with one bias per stratum; no stage one
 and no whole-model phase (``stage_two.geneeffect_weights: []``).
@@ -1659,6 +1661,27 @@ def pair_groups(
     return groups
 
 
+def gi_regularisation(
+    config: Mapping[str, Any], device: torch.device
+) -> Callable[[LocalNetworkContextEncoder], Tensor]:
+    """The GI loss of the whole-model phase (design §5.5): ``gi_context.gi_reg_batch``
+    of the context root, on every SL training line, read through the live context
+    encoder given at call time and the root's pretrained readout. The readout stays
+    frozen: the design trains the backbone and the context encoder only."""
+    from src.experiments.sl import gi_context
+    from src.experiments.sl.gi_pretrain import base_payload, read_manifest
+
+    seed = int(config["seed"])
+    root = Path(str(config["model"]["second_order"]["context"]).format(seed=seed))
+    # gi_reg_batch checks the root against the GI pretraining config; this checks it
+    # against stage two's split, so the two splits are one
+    read_manifest(root, base_payload(config, seed))
+    with torch.random.fork_rng(devices=[]):  # building draws no number of the run
+        readout = gi_context.load_readout(root, device).requires_grad_(False)
+        loss_of = gi_context.gi_reg_batch(root, seed, device)
+    return lambda encoder: loss_of(encoder, readout)
+
+
 def fit_pairs(
     model: GeneLineModel,
     data: Data,
@@ -1671,7 +1694,9 @@ def fit_pairs(
     """Stage two from the model's present weights. ``geneeffect_weight`` None: the
     stage-one model is frozen and the head alone trains (for a centred head, ``r``
     does not train in the frozen phase); a number: the whole model
-    trains, with the GeneEffect loss at that weight. With ``with_line_term``, the
+    trains, with the GeneEffect loss at that weight and, with a context encoder that
+    trains, the GI loss at ``model.second_order.gi_weight`` (built once per call;
+    none at 0). With ``with_line_term``, the
     line term trains with the pair head: the loss is ``line_term_loss`` with the
     gradient into ``f``, and validation reads ``line_term_scores``. Returns the
     weights, validation ``SELECT`` metric and history of the best epoch; the
@@ -1690,6 +1715,12 @@ def fit_pairs(
         pair_groups(model, config, joint, with_line_term),
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
     )  # fmt: skip
+    gi_weight = (
+        0.0 if term is None else float(config["model"]["second_order"]["gi_weight"])
+    )
+    gi_loss = None
+    if joint and term is not None and term.context_trainable and gi_weight:
+        gi_loss = gi_regularisation(config, data.device)
 
     def step() -> Tensor:
         if with_line_term:
@@ -1704,6 +1735,8 @@ def fit_pairs(
                 data.fit[lines[: one["lines_per_step"]].to(data.device)], config,
                 generator,
             )  # fmt: skip
+        if gi_loss is not None:
+            loss = loss + gi_weight * gi_loss(term.context)
         return loss
 
     scores = line_term_scores if with_line_term else pair_scores
