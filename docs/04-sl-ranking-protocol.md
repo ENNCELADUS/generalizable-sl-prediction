@@ -1964,4 +1964,23 @@ Reading:
   pairs and studies in two lines, +0.023 [+0.001, +0.049]. The part of a label that belongs to the line and repeats is
   small.
 
-The default of §18.2 stays until the user decides; the lookup by study is the best model on validation.
+**Table 20.3.** Where the gain of each arm is: the mean of the four metrics inside a subset of the held-out pairs, validation /
+test, mean over lines, mean of three seeds (harness `benchmark_rootcause_seeds012`). New pair: no training line has a
+label of the pair (7 / 9 lines). Label differs: the pair's label in the held-out line is not that of most training lines
+(15 / 13 lines). Label agrees: it is (15 / 13 lines). On the pairs whose label differs the default's AUROC is 0.21 / 0.23:
+it ranks them the wrong way round, and each arm with more of the pair's training labels ranks them lower.
+
+| Model | New pair | Seen pair, label differs | Seen pair, label agrees | Every pair |
+| --- | ---: | ---: | ---: | ---: |
+| The default | 0.386 / 0.398 | 0.057 / 0.126 | 0.687 / 0.769 | 0.540 / 0.536 |
+| Soft target | 0.397 / 0.394 | 0.054 / 0.118 | 0.689 / 0.773 | 0.549 / 0.537 |
+| Soft target, bounded mining of not-called rows | 0.390 / 0.395 | 0.041 / 0.100 | 0.720 / 0.793 | 0.552 / 0.536 |
+| Pair lookup by study (control: reads the training labels of the pair) | 0.393 / 0.319 | -0.109 / -0.088 | 0.931 / 0.978 | 0.580 / 0.568 |
+
+**The user's decision (2026-12-09): the pair lookup is not a model of this work.** It is target encoding of the pair's
+training labels: its whole gain is on the pairs whose label agrees with the training lines; on the test lines it is below
+the default on new pairs and on the pairs whose label differs. It stays in the code as a control (`model.pair_lookup`)
+and is not a row of ours in `model-status.html`. The aim is a model that holds in unseen lines, on unseen pairs and on
+the pairs whose label differs between lines. The soft target is the arm that the user prefers; the next arms start from
+it. No arm of this wave moves the new pairs or the pairs whose label differs (soft target minus the default on test:
+about −0.004 and −0.008); the default of §18.2 stays.
