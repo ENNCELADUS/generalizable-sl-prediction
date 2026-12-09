@@ -29,9 +29,10 @@ paths:
   reporter_keys: data/sl_gene_in_line/v2/second_order/reporter_v2_stack/pairs.parquet
   wide_expression: data/sl_gene_in_line/v2/wide_expression
   stack_residuals: data/sl_gene_in_line/v2/second_order/residuals/stack.parquet
-  # raw GI sources (Tasks 1-4 set the file names after they inspect the archives)
+  # raw GI sources
   billmann: data/sl_second_order/raw/billmann2026
-  diehl: data/sl_studies/raw/Diehl2021
+  # the SLKB SQL dump (Diehl2021 for Head S1)
+  slkb: data/sl_studies/raw/SLKB_deposited/SQL_Dumps.zip
   sga_cerevisiae: data/sl_second_order/raw/costanzo2016
   sga_pombe: data/sl_second_order/raw/ryan2012
   orthologs_cerevisiae: data/sl_second_order/raw/orthologs/cerevisiae.tsv

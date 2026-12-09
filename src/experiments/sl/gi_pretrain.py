@@ -46,7 +46,7 @@ PATH_KEYS = {
     "reporters",
     "stack_residuals",
     "billmann",
-    "diehl",
+    "slkb",
     "sga_cerevisiae",
     "sga_pombe",
     "orthologs_cerevisiae",
