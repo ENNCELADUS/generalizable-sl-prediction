@@ -39,6 +39,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  second_order: null
   pair_channels:
     reporter_v2_measured: {cache: data/sl_gene_in_line/v2/second_order/reporter_v2_measured, weight_decay: 0.05}
   gene_context_inputs: {}

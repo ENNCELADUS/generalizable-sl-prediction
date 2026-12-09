@@ -53,7 +53,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `model/`
 
 - `losses`: GeneEffect training objectives on residual-unit predictions.
-- `sl_second_order`: The second-order modules of GI pretraining: the static pair encoder (`z_pair`, symmetric, no per-gene parameter), the local-network context encoder (`Δz_ctx`, exactly 0 at the reference input, also with dropout) and the tail-weighted Huber and cross-line ranking losses.
+- `sl_second_order`: The second-order modules of GI pretraining: the static pair encoder (`z_pair`, symmetric, no per-gene parameter), the local-network context encoder (`Δz_ctx`, exactly 0 at the reference input, also with dropout) the tail-weighted Huber and cross-line ranking losses, and `SecondOrderTerm`, the zero-start term per stratum that `model.second_order` of `embedding` adds to the SL score (`model.head: none`: that term alone).
 - `sl_embedding`: The gene-knowledge, cell-set model (SL protocol §5): a gene vector from frozen gene sources plus a free deviation, a line as its basal mean token plus a set of basal cell tokens, a reading in which each gene weights the line's cells in its own way, and a pair head on the gene-in-line embeddings; a knowledge context (SL protocol §11) changes the gene vector by the line's text and the gene's knowledge tokens.
 - `stage_one`: Stage-one architecture arms (PIE stage-one design §3.3; GeneEffect protocol §8) and the per-gene reader (GeneEffect protocol §8).
 - `tx1`: Tx1-3B (Tahoe-x1) loaded from its released safetensors without flash-attn, its basal-cell ``EncoderFn``, and its encoder of each gene's mean contextual embedding.

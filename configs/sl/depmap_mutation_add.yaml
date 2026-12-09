@@ -39,6 +39,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  second_order: null
   pair_channels: {}
   gene_context_inputs: {depmap_mutation: {cache: data/sl_gene_in_line/v2/depmap_mutation, merge: add}}
   context_inputs: {}

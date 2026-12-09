@@ -1,7 +1,8 @@
 """The second-order modules of GI pretraining (design
 ``docs/specs/2026-12-08-sl-second-order-pretraining-design.md`` §5.3–§5.4): the static
 pair encoder (``z_pair``, symmetric in the two genes), the local-network context
-encoder (``Delta z_ctx``, zero at the reference input) and their two losses.
+encoder (``Delta z_ctx``, zero at the reference input), their two losses, and the
+term that stage two adds to the SL score (§5.5, ``SecondOrderTerm``).
 
 A positive target is SL (a negative GI). Strata: ``0 = comb_paralog``,
 ``1 = comb_other``, ``2 = anchor``. Node roles: ``0 = pair_member/anchor``,
@@ -23,6 +24,9 @@ ROLES = 5
 STRATA = 3
 #: the width of the role and stratum embeddings
 EMBED = 16
+#: The gene-level table of a line (``Line.genes``) that the context encoder's node
+#: tokens read: (genes + 1, 35), the last row "no gene".
+GI_NODES = "gi_nodes"
 
 
 def _mlp(inputs: int, width: int, out: int) -> nn.Sequential:
@@ -155,6 +159,93 @@ class LocalNetworkContextEncoder(nn.Module):
             line = self(u_pca, line_values, roles, mask, z_pair, rel, stratum)
         zero = torch.zeros_like(line_values)
         return line - self(u_pca, zero, roles, mask, z_pair, rel, stratum)
+
+
+class SecondOrderTerm(nn.Module):
+    """The second-order term of the SL score of rows of the benchmark's pair keys:
+
+        sum_k 1[stratum = k] (w_{k,s} . z_pair + w_{k,c} . Delta z_ctx(c)) (+ b_k)
+
+    ``z_pair`` (keys, 64), a fixed table (None: no static term); ``context``, the
+    local-network context encoder (None: no context term), with each key's relations
+    ``rel`` (keys, 13), its local network ``nodes`` (keys, 16; positions on the gene
+    axis of the node tables, padding = genes), ``roles`` and ``mask``; ``strata``
+    (keys,), the stratum codes; ``u_pca`` (genes + 1, 64), the frozen gene vectors,
+    a zero last row. The weights start at zero, so the untrained term is 0; ``bias``:
+    one bias per stratum (the score of a model without a pair head). Without
+    ``stage1a_inputs`` the node tokens do not read columns 2-34 of the node table
+    (``D_hat_stack`` and ``V_1A``), as in the pretraining of such an encoder.
+    ``context_trainable``: the context encoder trains with the backbone. The tables
+    are buffers outside the checkpoint."""
+
+    def __init__(
+        self,
+        z_pair: Tensor | None,
+        context: LocalNetworkContextEncoder | None,
+        rel: Tensor | None,
+        nodes: Tensor | None,
+        roles: Tensor | None,
+        mask: Tensor | None,
+        strata: Tensor,
+        u_pca: Tensor | None,
+        *,
+        bias: bool = False,
+        stage1a_inputs: bool = True,
+        context_trainable: bool = False,
+    ) -> None:
+        super().__init__()
+        if z_pair is None and context is None:
+            raise ValueError("second-order term: z_pair, a context encoder or both")
+        if context is not None and context.static and z_pair is None:
+            raise ValueError("the context encoder's query reads z_pair")
+        self.context = context
+        self.stage1a_inputs = stage1a_inputs
+        self.context_trainable = context_trainable
+        tables = {"z_pair": z_pair, "strata": strata}
+        if context is not None:
+            tables |= {"rel": rel, "nodes": nodes, "roles": roles, "mask": mask,
+                       "u_pca": u_pca}  # fmt: skip
+        for name, table in tables.items():
+            self.register_buffer(name, table, persistent=False)
+
+        def zero(*shape: int) -> nn.Parameter:
+            return nn.Parameter(torch.zeros(*shape))
+
+        self.w_static = None if z_pair is None else zero(STRATA, PAIR_WIDTH)
+        self.w_context = None if context is None else zero(STRATA, CONTEXT_WIDTH)
+        self.bias = zero(STRATA) if bias else None
+
+    def weights(self) -> list[nn.Parameter]:
+        """The fusion weights (what stage two trains on the frozen encoders)."""
+        return [w for w in (self.w_static, self.w_context, self.bias) if w is not None]
+
+    def forward(self, pair_at: Tensor, line_nodes: Tensor | None) -> Tensor:
+        """The term (rows,) of the keys at ``pair_at`` (rows,) in the line whose node
+        table is ``line_nodes`` (genes + 1, 35; zeros: the reference input, where
+        ``Delta z_ctx`` is exactly 0)."""
+        k = self.strata[pair_at]
+        out = torch.zeros(len(pair_at), device=k.device)
+        z = None if self.z_pair is None else self.z_pair[pair_at].float()
+        if z is not None:
+            out = out + (self.w_static[k] * z).sum(-1)
+        if self.context is not None:
+            if line_nodes is None:
+                raise ValueError(f"the context term reads the line's {GI_NODES} table")
+            nodes = self.nodes[pair_at]
+            values = line_nodes[nodes].float()
+            if not self.stage1a_inputs:
+                values = torch.cat(
+                    [values[..., :2], torch.zeros_like(values[..., 2:])], dim=-1
+                )
+            dz = self.context.centred(
+                self.u_pca[nodes].float(), values, self.roles[pair_at],
+                self.mask[pair_at], z if self.context.static else None,
+                self.rel[pair_at].float(), k,
+            )  # fmt: skip
+            out = out + (self.w_context[k] * dz).sum(-1)
+        if self.bias is not None:
+            out = out + self.bias[k]
+        return out
 
 
 def tail_huber(

@@ -61,6 +61,13 @@ channel ``m``, where ``x_m`` is the per-pair-centred channel value of the line t
 without a bias, so the untrained model is the model without channels, and the
 reference input reads zeros.
 
+With ``second_order`` (``src.model.sl_second_order.SecondOrderTerm``) the score adds
+the second-order term of the rows' pair keys (``pair_at``) in the line, whose node
+table is ``Line.genes[GI_NODES]``. Its weights start at zero, so the untrained model
+is the model without it, and on the reference input (a zero node table) its context
+part is exactly 0. With the head ``none`` (``NO_HEAD``) the score is that term alone,
+with one bias per stratum.
+
 The ``centered`` head adds a centred line-deviation term to the ``linear`` head (SL
 protocol §17). ``centre(A, B)`` is the mean over the training lines ``R``
 (``Line.reference``, a block of lines) of ``phi2(V_A(r), V_B(r))``, each ``V`` read
@@ -200,6 +207,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from src.model.sl_second_order import GI_NODES, SecondOrderTerm
 from src.model.stage_one import VIABILITY_WIDTH, GeneEncoder
 
 WIDTH = VIABILITY_WIDTH
@@ -212,6 +220,8 @@ HEADS = ("full", "linear", "factorization", "mlp", "set", "decoupled",
          "centered", "centered_detached")  # fmt: skip
 #: The centred forms of the pair head.
 CENTERED = ("centered", "centered_detached")
+#: No pair head: the score is the second-order term alone (``second_order``).
+NO_HEAD = "none"
 #: How a context input and a gene-level context input enter (the module docstring).
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
@@ -491,6 +501,8 @@ def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
             nn.Linear(WIDTH, hidden), nn.GELU(),
             nn.Linear(hidden + 1, hidden), nn.GELU(), nn.Linear(hidden, 1),
         )  # fmt: skip
+    if form == NO_HEAD:
+        return nn.Sequential()
     raise ValueError(f"head: one of {HEADS}, not {form!r}")
 
 
@@ -517,7 +529,8 @@ class GeneLineModel(nn.Module):
     score adds a linear term on the pair features that ``pair`` is given.
     ``pair_channels``: None or a mapping from each named pair channel to its width;
     the score adds a zero-initialised bias-free linear term on each channel that
-    ``pair`` is given."""
+    ``pair`` is given. ``second_order``: None or the second-order term the score adds
+    (needed by the head ``none``)."""
 
     def __init__(
         self,
@@ -541,14 +554,17 @@ class GeneLineModel(nn.Module):
         cell_token_zero_start: bool = True,
         pair_features: bool = False,
         pair_channels: Mapping[str, int] | None = None,
+        second_order: SecondOrderTerm | None = None,
     ) -> None:
         super().__init__()
+        if head == NO_HEAD and second_order is None:
+            raise ValueError("head none: the score is the second-order term alone")
         self.fusion_form = fusion
         self.fusion = _fusion(fusion)
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
-            head not in ("linear", "decoupled", *CENTERED)
+            head not in ("linear", "decoupled", *CENTERED, NO_HEAD)
             or WIDTH % self.cell_heads
             or any(merge == "attention" for _, merge in context_inputs.values())
         ):
@@ -686,6 +702,7 @@ class GeneLineModel(nn.Module):
         self.pair_channel_terms = nn.ModuleDict(
             {name: _zero_term(width) for name, width in (pair_channels or {}).items()}
         )
+        self.second_order = second_order
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -698,6 +715,7 @@ class GeneLineModel(nn.Module):
               if self.knowledge_form == "pair_attention" else []),
             *([] if self.pair_term is None else self.pair_term.parameters()),
             *self.pair_channel_terms.parameters(),
+            *([] if self.second_order is None else self.second_order.weights()),
         ]  # fmt: skip
 
     def knowledge_parameters(self) -> list[nn.Parameter]:
@@ -707,9 +725,13 @@ class GeneLineModel(nn.Module):
 
     def backbone(self) -> list[nn.Parameter]:
         """Every parameter but those of the pair head (``head_parameters``), the line
-        head and the gene-in-line maps: what stage one trains."""
+        head, the gene-in-line maps and a context encoder that does not train
+        (``SecondOrderTerm.context_trainable``): what stage one trains."""
         heads = {id(p) for p in self.head_parameters()}
         heads |= {id(p) for p in self.line_parameters()}
+        term = self.second_order
+        if term is not None and term.context is not None and not term.context_trainable:
+            heads |= {id(p) for p in term.context.parameters()}
         return [p for p in self.parameters() if id(p) not in heads]
 
     def basal_parameters(self) -> list[nn.Parameter]:
@@ -1051,13 +1073,16 @@ class GeneLineModel(nn.Module):
         xr_a: Mapping[str, Tensor] | None = None,
         xr_b: Mapping[str, Tensor] | None = None,
         channels: Mapping[str, Tensor] | None = None,
+        pair_at: Tensor | None = None,
     ) -> Tensor:
         """SL logits (rows,) of rows (A, B) of one line: ``head_score``; with
         ``pair_features``, plus the linear term on ``features`` (rows,
         ``PAIR_WIDTH``), which a model without that term refuses; with
         ``pair_channels``, plus one linear term per named channel in ``channels``
-        (each (rows, width)), refused on any presence or name mismatch; and, with the
-        pair-level knowledge form, its pair term. The same for (A, B) and (B, A).
+        (each (rows, width)), refused on any presence or name mismatch; with
+        ``second_order``, plus its term of the pair keys ``pair_at`` (rows,) in the
+        line (``Line.genes[GI_NODES]``), which a model without it refuses; and, with
+        the pair-level knowledge form, its pair term. The same for (A, B) and (B, A).
         ``xr_a``, ``xr_b``: ``head_score``."""
         score = self.head_score(u_a, u_b, combinatorial, line, x_a, x_b, xr_a, xr_b)
         if (features is None) != (self.pair_term is None):
@@ -1079,6 +1104,13 @@ class GeneLineModel(nn.Module):
                 )
             for name, term in self.pair_channel_terms.items():
                 score = score + term(channels[name]).squeeze(-1)
+        if (pair_at is None) != (self.second_order is None):
+            raise ValueError(
+                "second order: a model with second_order reads pair_at, no other does"
+            )
+        if pair_at is not None:
+            nodes = None if line.genes is None else line.genes.get(GI_NODES)
+            score = score + self.second_order(pair_at, nodes)
         if self.knowledge_form != "pair_attention" or line.context is None:
             return score
         tokens = torch.cat([u_a[..., WIDTH:], u_b[..., WIDTH:]], dim=-1)
@@ -1119,6 +1151,8 @@ class GeneLineModel(nn.Module):
         on one line it reads ``xr_a``, ``xr_b``, the two genes' gene-level context
         inputs in the lines of ``line.reference`` (``pair_centre``)."""
         f, form = self.head, self.head_form
+        if form == NO_HEAD:
+            return u_a.new_zeros(len(u_a))
         if form in CENTERED and line.mean.dim() == 2:
             centre = self.pair_centre(u_a, u_b, line, x_a, x_b)
             flag = combinatorial.unsqueeze(-1).to(centre.dtype)

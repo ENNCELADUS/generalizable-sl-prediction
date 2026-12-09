@@ -11,6 +11,7 @@ from scipy.stats import pearsonr, spearmanr
 
 from src.model.sl_second_order import (
     LocalNetworkContextEncoder,
+    SecondOrderTerm,
     StaticPairEncoder,
     cross_line_rank,
     tail_huber,
@@ -203,3 +204,56 @@ def test_planted_context_flip_recovered() -> None:
 def test_cross_line_rank_refuses_empty():
     with pytest.raises(ValueError, match="no line pair"):
         cross_line_rank(torch.zeros(0), torch.zeros(0))
+
+
+def _term(keys: int = 9, genes: int = 20, bias: bool = False, stage1a: bool = True):
+    g = torch.Generator().manual_seed(3)
+    torch.manual_seed(0)
+    nodes = torch.randint(genes + 1, (keys, K), generator=g)
+    mask = nodes < genes
+    mask[:, :2] = True
+    u_pca = torch.randn(genes + 1, PCA, generator=g)
+    u_pca[-1] = 0
+    return SecondOrderTerm(
+        torch.randn(keys, 64, generator=g), LocalNetworkContextEncoder().eval(),
+        torch.randn(keys, REL, generator=g), nodes,
+        torch.randint(5, (keys, K), generator=g), mask,
+        torch.arange(keys) % 3, u_pca, bias=bias, stage1a_inputs=stage1a,
+    ).eval()  # fmt: skip
+
+
+def test_second_order_term_starts_at_zero_and_reads_its_stratum():
+    term, genes = _term(bias=True), 20
+    g = torch.Generator().manual_seed(4)
+    line = torch.randn(genes + 1, NODE, generator=g)
+    line[-1] = 0
+    at = torch.tensor([0, 1, 2, 5, 5, 8])
+    assert torch.equal(term(at, line), torch.zeros(len(at)))
+    with torch.no_grad():
+        for weight in (term.w_static, term.w_context, term.bias):
+            weight.normal_(generator=g)
+        out = term(at, line)
+        k = term.strata[at]
+        nodes = term.nodes[at]
+        dz = term.context.centred(
+            term.u_pca[nodes], line[nodes], term.roles[at], term.mask[at],
+            term.z_pair[at], term.rel[at], k,
+        )  # fmt: skip
+        hand = (
+            (term.w_static[k] * term.z_pair[at]).sum(-1)
+            + (term.w_context[k] * dz).sum(-1)
+            + term.bias[k]
+        )
+        torch.testing.assert_close(out, hand, atol=1e-6, rtol=0)
+        # the reference input (zero line values): the context part is exactly 0
+        zero = term(at, torch.zeros_like(line))
+        assert torch.equal(
+            zero, (term.w_static[k] * term.z_pair[at]).sum(-1) + term.bias[k]
+        )
+        # without the stage-one inputs, columns 2-34 of the node table are not read
+        blind = _term(bias=True, stage1a=False)
+        blind.load_state_dict(term.state_dict())
+        changed = line.clone()
+        changed[:, 2:] = torch.randn(genes + 1, NODE - 2, generator=g)
+        assert torch.equal(blind(at, line), blind(at, changed))
+        assert not torch.allclose(term(at, line), term(at, changed))
