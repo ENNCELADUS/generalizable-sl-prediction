@@ -232,7 +232,8 @@ def read_curated(
     sl = _read(Path(synlethdb_path), SYNLETHDB_COLUMNS)
     if set(sl["relation"]) - {"SL"}:
         raise ValueError(
-            f"{synlethdb_path}: relations other than SL: {sorted(set(sl['relation']) - {'SL'})[:5]}"
+            f"{synlethdb_path}: relations other than SL: "
+            f"{sorted(set(sl['relation']) - {'SL'})[:5]}"
         )
     experimental = (
         sl["rel_source"]

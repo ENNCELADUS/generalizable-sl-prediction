@@ -4,7 +4,7 @@
 the manifest that every cache and checkpoint writes, and the command line.
 
 Steps, in order (``hpc/run.sh sl-gi-pretrain CONFIG --steps STEP``):
-  sources     the GI tables of every source (``src.data.builders.gi_sources.build``)
+  sources     the GI tables of every source (``gi_sources``)
   relations   the pair relations and local neighbourhoods (``pair_relations``)
   node_tables the gene-level line inputs of one seed's stage one (``gi_node_tables``)
   static      the static pair encoder; ``--holdout`` (seed 0) finds the epoch count,
@@ -49,6 +49,7 @@ PATH_KEYS = {
     "slkb",
     "sga_cerevisiae",
     "sga_pombe",
+    "orthologs_human",
     "orthologs_cerevisiae",
     "orthologs_pombe",
     "biogrid",
@@ -193,7 +194,7 @@ def run_step(
     if holdout and step != "static":
         raise ValueError("--holdout is for the static step only")
     if step == "sources":
-        from src.data.builders.gi_sources.build import build
+        from src.experiments.sl.gi_sources import build
 
         build(config)
     elif step == "relations":

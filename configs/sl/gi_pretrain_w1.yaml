@@ -33,10 +33,12 @@ paths:
   billmann: data/sl_second_order/raw/billmann2026
   # the SLKB SQL dump (Diehl2021 for Head S1)
   slkb: data/sl_studies/raw/SLKB_deposited/SQL_Dumps.zip
-  sga_cerevisiae: data/sl_second_order/raw/costanzo2016
-  sga_pombe: data/sl_second_order/raw/ryan2012
-  orthologs_cerevisiae: data/sl_second_order/raw/orthologs/cerevisiae.tsv
-  orthologs_pombe: data/sl_second_order/raw/orthologs/pombe.tsv
+  sga_cerevisiae: data/sl_second_order/raw/costanzo2016/Data_File_S1_pairwise.zip
+  sga_pombe: data/sl_second_order/raw/ryan2012/Dataset_S2_averaged_emap.txt.zip
+  # Ensembl Compara 116 homologies: a pair of species can sit in either species' dump
+  orthologs_human: data/sl_second_order/raw/orthologs/homo_sapiens.Compara.116.protein_default.homologies.tsv.gz
+  orthologs_cerevisiae: data/sl_second_order/raw/orthologs/saccharomyces_cerevisiae.Compara.116.protein_default.homologies.tsv.gz
+  orthologs_pombe: data/sl_second_order/raw/orthologs/schizosaccharomyces_pombe.Compara.116.protein_default.homologies.tsv.gz
   biogrid: data/sl_second_order/raw/biogrid/BIOGRID-ORGANISM-Homo_sapiens-5.0.264.tab3.txt
   synlethdb: data/sl_second_order/raw/synlethdb/Human.SL.detailed.tsv
   norman: data/sl_second_order/raw/norman2019
