@@ -18,8 +18,6 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-conditional CONFIG --run-id ID   (the SL backbone: held-out reader, conditional score, head, CPU)
        hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda] [--seed N]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU)
        hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--seed N] CONFIG...   (sl-embedding runs, one per listed GPU, run id <config stem>_seed<N>)
-       hpc/run.sh sl-line-specificity CONFIG --run-id ID [--workers N]   (line-specific signal in the SL labels, CPU, one process per study pair)
-       hpc/run.sh sl-target-options CONFIG --run-id ID [--workers N]   (options for a less noisy SL target, by the repeat of the line-specific part, CPU)
        hpc/run.sh sl-pie-pass CONFIG --steps tables|pass [--shard I/N] [--device cuda]   (PIE's profile changes for the pie_change cache, GPU, .venv-pie)
        hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_cellosaurus_text|line_lineage|line_dna_signatures|line_rppa|line_metabolites|line_mirna|line_histone|protein_abundance|promoter_methylation|bulk_tx1 [--shard I/N]   (the gene-in-line caches and the context-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
        hpc/run.sh sl-second-order CONFIG --steps residuals|reporters|coverage|hallmark|dna_partner_loss|natloss [--device cuda]   (the second-order pair-channel caches of the SL model: natloss on a GPU, the other steps on CPU)
@@ -58,7 +56,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-line-specificity|sl-target-options|sl-pie-pass|sl-gene-in-line|sl-second-order) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-pie-pass|sl-gene-in-line|sl-second-order) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -98,8 +96,6 @@ case "$command" in
   sl-conditional) exec "$python_bin" -m src.experiments.sl.conditional "$@" ;;
   sl-embedding) exec "$python_bin" -m src.experiments.sl.embedding "$@" ;;
   sl-embedding-queue) exec "$python_bin" -m src.experiments.sl.embedding_queue "$@" ;;
-  sl-line-specificity) exec "$python_bin" -m src.experiments.sl.line_specificity "$@" ;;
-  sl-target-options) exec "$python_bin" -m src.experiments.sl.target_options "$@" ;;
   sl-pie-pass)
     pie_environment
     exec "$repo_root/.venv-pie/bin/python" -m src.experiments.sl.pie_pass "$@" ;;

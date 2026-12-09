@@ -89,8 +89,8 @@ Follows the [GeneEffect protocol rules](03-geneeffect-protocol.md#5-rules) plus 
 
 ## 4. Label ceilings
 
-Measured with `hpc/run.sh sl-line-specificity` (`src/experiments/sl/line_specificity.py`, `configs/sl/line_specificity.yaml`)
-and `hpc/run.sh sl-target-options` (`src/experiments/sl/target_options.py`, `configs/sl/target_options.yaml`) on the 77
+Measured with `src/experiments/sl/line_specificity.py` and `src/experiments/sl/target_options.py` (removed 2026-12-09;
+read them and their configs with `git show ddc21b4:<path>`) on the 77
 SL split lines (47 studies, 1.74M values):
 
 | Setting | Rank | Top 10% ramp | SL call |

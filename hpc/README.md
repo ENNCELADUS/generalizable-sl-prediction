@@ -15,8 +15,6 @@ prints every command's arguments.
 | `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
 | `sl-paris` | PARIS, ported to Python, scores for `sl-baselines` (`sl.paris`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-baselines` | baselines on the multi-study SL benchmark (`sl.benchmark_baselines`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-line-specificity` | line-specific signal in the SL labels, no model (`sl.line_specificity`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-target-options` | four options for a less noisy SL target, by the repeat of the line-specific part (`sl.target_options`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-conditional` | the modular SL backbone: round zero, the buffer-aware reader (`sl.conditional`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-embedding` | the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head on gene-in-line embeddings, then the line term (`sl.embedding`) | one GPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
@@ -786,32 +784,6 @@ OMP_NUM_THREADS=16 .venv-promptcasl/bin/python hpc/promptcasl/train.py --data da
 
 # KG4SL on the fit lines
 PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out outputs/sl/kg4sl/fit_lines_seed0_fidelity
-```
-
-### Line-specific signal in the labels
-
-`sl-line-specificity` (`src.experiments.sl.line_specificity`) reads only the labels and the SL split. It reports the
-share of a study's score variance between pairs, and, for each two studies that share a line, the agreement of a
-pair's score in the same line against another line and the repeat of the line-specific part, with a bootstrap over
-pairs. Outputs: `outputs/sl/line_specificity/<run id>/results.md` and `metrics.json`. Each study pair is one
-process, so keep one thread per process:
-
-```bash
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 hpc/run.sh sl-line-specificity \
-    configs/sl/line_specificity.yaml --run-id line_specificity_seed0 --workers "$(nproc)"
-```
-
-`sl-target-options` (`src.experiments.sl.target_options`) uses the same statistics to compare four ways to make the
-training target less noisy: the continuous score against the SL call, the mean of several measurements, a weight
-from each pair's measurement error, and one score definition for all studies. It also reads the raw tables of Ito
-2021, Klingbeil 2024 and Harle 2025 (`raw` in the config); Harle's replicates give the repeat inside one study,
-and the cross-line ordering that one replicate's score reaches against another replicate's calls (Table 2: the top
-of that harness measure in this study).
-Outputs: `outputs/sl/target_options/<run id>/results.md` and `metrics.json`.
-
-```bash
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 hpc/run.sh sl-target-options \
-    configs/sl/target_options.yaml --run-id target_options_seed0 --workers "$(nproc)"
 ```
 
 `src.experiments.sl.late_fusion` (no `hpc/run.sh` command) fuses finished SL runs without training: the mean of two
