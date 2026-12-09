@@ -130,6 +130,8 @@ def load_config(path: Path) -> dict[str, Any]:
             raise ValueError(f"context_variants.{name}.static: s1, max or null")
         if not isinstance(variant["stage1a_inputs"], bool):
             raise ValueError(f"context_variants.{name}.stage1a_inputs: a boolean")
+    # the context manifest records it: Task 12 reloads this config from the manifest
+    config["path"] = str(path)
     return config
 
 

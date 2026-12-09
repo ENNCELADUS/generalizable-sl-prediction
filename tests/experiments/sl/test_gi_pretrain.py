@@ -11,6 +11,7 @@ CONFIG = "configs/sl/gi_pretrain_w1.yaml"
 def test_load_config_refuses_missing_key(tmp_path):
     config = gi_pretrain.load_config(CONFIG)
     assert config["static_variants"]["max"] == ["S1", "S2a", "S2b", "S3", "S4"]
+    assert config["path"] == CONFIG
     raw = yaml.safe_load(open(CONFIG))
     del raw["loss"]["tau_static"]
     (tmp_path / "c.yaml").write_text(yaml.safe_dump(raw))
