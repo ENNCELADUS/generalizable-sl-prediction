@@ -2056,7 +2056,7 @@ The user's direction: review the pair-embedding code of the GI pretraining desig
 - **Not run:** the arms on yeast, BioGRID, SynLethDB and K-562 activation rows (the plan dropped these sources), the
   shared stage one and the term without stage one (they aim at neither limit).
 
-**Arms** (`configs/sl/pair_embedding_{static,context,full}.yaml`, `--tag pair_embedding`, three seeds): the calibrated
+**Arms** (on the branch `feat/pair-embedding`: `configs/sl/pair_embedding_{static,context,full}.yaml`, `--tag pair_embedding`, three seeds): the calibrated
 soft target of §20.2 plus `model.second_order` (zero-start weights for each stratum). Reports:
 `configs/sl/late_fusion_pair_embedding.yaml` and `configs/sl/benchmark_pair_embedding.yaml`, each arm against the
 calibrated soft target, with the new pairs and the pairs whose label differs.
@@ -2092,4 +2092,4 @@ validation / test (no interval).
   pair between two held-out training lines at chance.
 - **Answer to the question:** these sources and inputs give no second-order signal that the default lacks. The route is not
   closed by one run: the next change on it is the epoch choice of the static encoder (a holdout of pairs, not of genes:
-  the new pairs of the benchmark are mostly pairs of genes with labels) and a table without the HAP1 rows (the plan's arm 4).
+  96% to 99% of the held-out rows of new pairs have both genes in a training row) and a table without the HAP1 rows (the plan's arm 4).
