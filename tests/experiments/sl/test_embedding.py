@@ -2751,7 +2751,8 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
 
 
 SECOND_ORDER = {"static": "-", "context": "-", "weight_decay": 0.05,
-                "gi_weight": 0.2, "context_trainable": False}  # fmt: skip
+                "gi_weight": 0.2, "context_trainable": False,
+                "shared": False}  # fmt: skip
 SECOND_ORDER_CONFIG = TWO_PART_CONFIG | {
     "model": TWO_PART_CONFIG["model"] | {"second_order": SECOND_ORDER}
 }

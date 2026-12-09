@@ -77,7 +77,11 @@ class StaticPairEncoder(nn.Module):
         src_b: Mapping[str, tuple[Tensor, Tensor]],
         rel: Tensor,
     ) -> Tensor:
-        u_a, u_b = self.gene(src_a), self.gene(src_b)
+        return self.pair(self.gene(src_a), self.gene(src_b), rel)
+
+    def pair(self, u_a: Tensor, u_b: Tensor, rel: Tensor) -> Tensor:
+        """``z_pair`` (rows, 64) of the gene vectors ``u_a``, ``u_b`` (rows, 64) and
+        the relations ``rel`` (rows, relations)."""
         x = torch.cat(
             [u_a + u_b, (u_a - u_b).abs(), u_a * u_b, self.relation_norm(rel)], dim=-1
         )

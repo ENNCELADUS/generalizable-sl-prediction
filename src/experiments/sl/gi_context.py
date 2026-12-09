@@ -507,15 +507,10 @@ def _holdout_loss(pred: np.ndarray, inputs: Inputs, high, low, loss) -> float:
     return float(value)
 
 
-def run(config: Mapping[str, Any], seed: int, variant: str, device: str) -> None:
-    """Train the context encoder and its readout of ``variant`` at ``seed``, stop on
-    the held-out lines, and write ``context/<variant>/seed{seed}/``."""
-    if variant not in config["context_variants"]:
-        raise ValueError(f"context variants: {sorted(config['context_variants'])}")
-    spec = config["context_variants"][variant]
-    paths, train, loss = config["paths"], config["train"], config["loss"]
-    out = Path(paths["out"])
-    payload = base_payload(config, seed)
+def held_out_lines(config: Mapping[str, Any]) -> list[str]:
+    """The held-out lines of the context rows (``holdout_lines``), after the guard
+    against a validation or test line or a patient sibling of one."""
+    paths = config["paths"]
     lines = context_lines(config)
     guard_lines(
         lines, Path(config["split"]), Path(paths["model"]), Path(config["identities"])
@@ -523,9 +518,24 @@ def run(config: Mapping[str, Any], seed: int, variant: str, device: str) -> None
     patients = read_models(Path(paths["model"]), Path(config["identities"]))[
         "patient_id"
     ]
-    held = holdout_lines(
-        lines, patients, float(train["line_holdout_share"]), payload["excluded_lines"]
+    return holdout_lines(
+        lines,
+        patients,
+        float(config["train"]["line_holdout_share"]),
+        base_payload(config, None)["excluded_lines"],
     )
+
+
+def run(config: Mapping[str, Any], seed: int, variant: str, device: str) -> None:
+    """Train the context encoder and its readout of ``variant`` at ``seed``, stop on
+    the held-out lines, and write ``context/<variant>/seed{seed}/``."""
+    if variant not in config["context_variants"]:
+        raise ValueError(f"context variants: {sorted(config['context_variants'])}")
+    spec = config["context_variants"][variant]
+    train, loss = config["train"], config["loss"]
+    out = Path(config["paths"]["out"])
+    payload = base_payload(config, seed)
+    held = held_out_lines(config)
     dev = torch.device(device)
     inputs = load_inputs(config, seed, variant, held, dev)
     if not inputs.holdout.any():

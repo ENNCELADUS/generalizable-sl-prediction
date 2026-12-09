@@ -164,7 +164,7 @@ zero-initialised bias-free linear term in its own optimizer group with its
 ``counts``. Needs ``model.head: decoupled`` and ``line_term: null``.
 
 ``model.second_order`` (``null`` for none; ``{static, context, weight_decay,
-gi_weight, context_trainable}``; design
+gi_weight, context_trainable, shared}``; ``shared``: see ``gi_shared``; design
 docs/specs/2026-12-08-sl-second-order-pretraining-design.md §5.5): the score adds the
 second-order term (``src.model.sl_second_order.SecondOrderTerm``) of the row's pair key.
 ``static`` is the root of a static pretraining run (``z_pair``), ``context`` that of a
@@ -551,15 +551,18 @@ def load_config(path: Path) -> dict[str, Any]:
 
 def validate_second_order(config: Mapping[str, Any]) -> None:
     """``model.second_order`` (null, or the second-order term) and the head ``none``,
-    whose score is that term alone: no stage one, no whole-model phase."""
+    whose score is that term alone: no stage one, no whole-model phase. ``shared``:
+    stage one is ``gi_shared.fit_shared`` (GeneEffect, static and context GI on one
+    model); the two roots then give only the pair tables and node tables."""
     model = config["model"]
     spec = model["second_order"]
     if spec is not None:
         require_keys(
             spec,
-            {"static", "context", "weight_decay", "gi_weight", "context_trainable"},
+            {"static", "context", "weight_decay", "gi_weight", "context_trainable",
+             "shared"},
             "model.second_order",
-        )
+        )  # fmt: skip
         if spec["static"] is None and spec["context"] is None:
             raise ValueError(
                 "model.second_order: a static root, a context root or both"
@@ -584,6 +587,26 @@ def validate_second_order(config: Mapping[str, Any]) -> None:
             raise ValueError(
                 "model.second_order needs model.head: decoupled or none and "
                 "line_term: null"
+            )
+        shared = spec["shared"]
+        if not isinstance(shared, bool) or (
+            shared
+            and (
+                spec["static"] is None
+                or spec["context"] is None
+                or model["head"] != "decoupled"
+                or model["fusion"] == "loading"
+                or model["knowledge_context"] is not None
+                or config["stage_one"]["basal_part"] is not None
+                or config["stage_one"]["warmup_steps"]
+            )
+        ):
+            raise ValueError(
+                "model.second_order.shared: true or false; true (the shared "
+                "multi-task stage one, gi_shared) needs a static and a context root, "
+                "model.head: decoupled, no free per-gene vector besides the offset "
+                "it drops (model.fusion not loading, no knowledge context), no "
+                "stage_one.basal_part and stage_one.warmup_steps: 0"
             )
     if model["head"] == NO_HEAD and (
         spec is None
@@ -2015,11 +2038,18 @@ def train(
         if id(p) not in {id(q) for q in model.head_parameters()}
     ]  # fmt: skip
     later = {id(p) for p in second}
-    # the head none: the second-order term alone, so no stage one
-    stage_one = [] if model.head_form == NO_HEAD else fit_dependency(
-        model, data, config, generator(0),
-        [p for p in model.backbone() if id(p) not in later],
-    )  # fmt: skip
+    order = config["model"]["second_order"]
+    if order is not None and order["shared"]:
+        from src.experiments.sl import gi_shared
+
+        stage_one = gi_shared.fit_shared(
+            model, data, config, generator(0), gi_shared.gi_config(config)
+        )
+    else:  # the head none: the second-order term alone, so no stage one
+        stage_one = [] if model.head_form == NO_HEAD else fit_dependency(
+            model, data, config, generator(0),
+            [p for p in model.backbone() if id(p) not in later],
+        )  # fmt: skip
     # the basal read alone, on the gene vectors that the backbone's part left
     basal_history, part = None, config["stage_one"]["basal_part"]
     if part is not None:
