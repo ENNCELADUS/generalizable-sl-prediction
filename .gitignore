@@ -148,6 +148,7 @@ docs/superpowers
 docs/literature/
 docs/notes/
 docs/specs/
+docs/repo-scan/
 graphify-out/
 # MVGCN-iSL (hpc/mvgcn_isl): vendored and tracked, its data link, official outputs and environment ignored
 !/third_party/mvgcn_isl/
