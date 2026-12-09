@@ -44,11 +44,14 @@ def test_target_is_cross_line_deviation():
     )
     out = gi_context.deviation(frame, holdout={"L3"})
     fit = out[~out["holdout"]]
-    assert np.allclose(fit.groupby(gi_context.GROUP)["dy"].mean(), 0.0)
+    # zero mean over the fit lines, each line the mean of its screens
+    per_line = fit.groupby([*gi_context.GROUP, "model_id"])["dy"].mean()
+    assert np.allclose(per_line.groupby(level=gi_context.GROUP).mean(), 0.0)
     # (S, C, D) has one fit line: no deviation to learn, dropped with its holdout row
     assert not ((out["gene_a"] == "C") & (out["study"] == "S")).any()
     held = out[out["holdout"]]
-    assert held["dy"].tolist() == [5.0 - 1.0]  # the fit mean of (S, A, B) is 1
+    # L1 counts once (its screens 3 and 1 average to 2): the fit mean is (2 - 1) / 2
+    assert held["dy"].tolist() == [5.0 - 0.5]
     assert out.loc[out["study"] == "T", "dy"].tolist() == [3.0, -3.0]
 
 
@@ -88,15 +91,13 @@ def test_readout_per_stratum():
     readout = gi_context.Readout()
     with torch.no_grad():
         readout.weight.copy_(torch.randn(3, 32))
-        readout.bias.copy_(torch.tensor([0.1, 0.2, 0.3]))
     dz = torch.randn(6, 32)
     stratum = torch.tensor([0, 1, 2, 2, 1, 0])
     out = readout(dz, stratum)
-    expected = (dz * readout.weight[stratum]).sum(-1) + readout.bias[stratum]
+    expected = (dz * readout.weight[stratum]).sum(-1)
     assert torch.allclose(out, expected)
     with torch.no_grad():
         readout.weight[1] += 5.0
-        readout.bias[1] += 5.0
     changed = readout(dz, stratum) != out
     assert changed.tolist() == (stratum == 1).tolist()
 
@@ -199,7 +200,11 @@ def world(tmp_path: Path, *, static_seed: int = 0, drop_static_key: bool = False
     write_parquet(static / "keys.parquet", shown)
     write_npy(static / "z_pair.npy",
               rng.normal(size=(len(shown), 64)).astype(np.float32))  # fmt: skip
-    gi_pretrain.write_manifest(static, gi_pretrain.base_payload(config, static_seed))
+    gi_pretrain.write_manifest(
+        static,
+        gi_pretrain.base_payload(config, static_seed)
+        | {"relations_sha256": gi_pretrain.file_sha256(relations / "relations.npy")},
+    )
     return config
 
 
@@ -228,7 +233,7 @@ def test_run_writes_the_contract_artifacts_and_the_regularisation_batch(tmp_path
     encoder = LocalNetworkContextEncoder(**saved["kwargs"])
     encoder.load_state_dict(saved["weights"])
     readout = torch.load(root / "readout.pt")
-    assert readout["weight"].shape == (3, 32) and readout["bias"].shape == (3,)
+    assert set(readout) == {"weight"} and readout["weight"].shape == (3, 32)
 
     loss_of = gi_context.gi_reg_batch(root, 0, "cpu")
     loss = loss_of(encoder, gi_context.load_readout(root, "cpu"))

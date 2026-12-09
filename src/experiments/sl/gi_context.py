@@ -48,6 +48,7 @@ from src.data.depmap import read_models
 from src.data.io import read_json
 from src.experiments.sl.gi_pretrain import (
     base_payload,
+    file_sha256,
     load_config,
     read_manifest,
     write_manifest,
@@ -73,8 +74,9 @@ log = logging.getLogger(__name__)
 
 
 class Readout(nn.Module):
-    """One linear readout of ``Delta z_ctx`` per stratum: ``(weight[stratum] *
-    dz).sum(-1) + bias[stratum]``."""
+    """One linear readout of ``Delta z_ctx`` per stratum, without a bias (spec §5.3,
+    ``v_k^T Delta z_ctx``: zero at the reference line): ``(weight[stratum] *
+    dz).sum(-1)``."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -82,10 +84,9 @@ class Readout(nn.Module):
         self.weight = nn.Parameter(
             torch.empty(STRATA, CONTEXT_WIDTH).uniform_(-bound, bound)
         )
-        self.bias = nn.Parameter(torch.zeros(STRATA))
 
     def forward(self, dz: Tensor, stratum: Tensor) -> Tensor:
-        return (self.weight[stratum] * dz).sum(-1) + self.bias[stratum]
+        return (self.weight[stratum] * dz).sum(-1)
 
 
 def load_readout(root: Path, device: torch.device | str) -> Readout:
@@ -97,13 +98,15 @@ def load_readout(root: Path, device: torch.device | str) -> Readout:
 
 def deviation(table: pd.DataFrame, holdout: Collection[str]) -> pd.DataFrame:
     """``table`` with ``holdout`` (the row's line is held out) and ``dy = y -`` the
-    mean ``y`` of the fit-line rows of its (study, pair); a (study, pair) with fewer
+    mean over the fit lines of its (study, pair) of each line's mean ``y`` over its
+    screens; a (study, pair) with fewer
     than two fit lines is dropped, its held-out rows too."""
     held = table["model_id"].isin(set(holdout))
-    fit = table[~held].groupby(GROUP)
-    stats = pd.DataFrame(
-        {"mean": fit["y"].mean(), "fit_lines": fit["model_id"].nunique()}
-    ).reset_index()
+    # each fit line counts once: its screens are averaged first
+    per_line = table[~held].groupby([*GROUP, "model_id"])["y"].mean()
+    stats = (
+        per_line.groupby(level=GROUP).agg(mean="mean", fit_lines="size").reset_index()
+    )
     out = table.assign(holdout=held).merge(stats, on=GROUP, how="left")
     out = out[out["fit_lines"] >= 2]
     out = out.assign(dy=out["y"] - out["mean"]).drop(columns=["mean", "fit_lines"])
@@ -167,9 +170,15 @@ def balanced_weights(table: pd.DataFrame) -> np.ndarray:
     return p / p.sum()
 
 
-def _study_weights(studies: np.ndarray) -> np.ndarray:
-    count = pd.Series(studies).map(pd.Series(studies).value_counts()).to_numpy()
-    p = 1.0 / count.astype(np.float64)
+def pair_weights(table: pd.DataFrame, high: np.ndarray, low: np.ndarray) -> np.ndarray:
+    """Draw probabilities of the rank pairs: each study alike, and inside a study a
+    pair weighs ``1 / (screens of its high line x screens of its low line)``, so a
+    line with many screens does not count more."""
+    screens = table.groupby(["study", "model_id"])["list_id"].transform("nunique")
+    screens = screens.to_numpy(dtype=np.float64)
+    w = 1.0 / (screens[high] * screens[low])
+    study = table["study"].to_numpy()[high]
+    p = w / pd.Series(w).groupby(study).transform("sum").to_numpy()
     return p / p.sum()
 
 
@@ -335,7 +344,9 @@ def load_inputs(
     z_pair = None
     if spec["static"] is not None:
         static = out / "static" / spec["static"] / f"seed{seed}"
-        read_manifest(static, payload)
+        built = read_manifest(static, payload)["relations_sha256"]
+        if built != file_sha256(relations / "relations.npy"):
+            raise ValueError(f"{static} was built on other pair relations")
         at = _lookup(
             pd.read_parquet(static / "keys.parquet"),
             keys.iloc[used],
@@ -415,8 +426,9 @@ class _Sampler:
         high, low = inputs.pairs
         both = ~inputs.holdout[high] & ~inputs.holdout[low]
         self.high, self.low = high[both], low[both]
-        studies = inputs.table["study"].to_numpy()[self.high]
-        self.pair_p = _study_weights(studies) if len(self.high) else None
+        self.pair_p = (
+            pair_weights(inputs.table, self.high, self.low) if len(self.high) else None
+        )
         self.batch, self.rng = batch, np.random.default_rng(seed)
 
     def draw(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -605,7 +617,7 @@ def run(config: Mapping[str, Any], seed: int, variant: str, device: str) -> None
         root / "encoder.pt",
     )
     torch.save(
-        {"weight": readout.weight.detach().cpu(), "bias": readout.bias.detach().cpu()},
+        {"weight": readout.weight.detach().cpu()},
         root / "readout.pt",
     )
     write_manifest(

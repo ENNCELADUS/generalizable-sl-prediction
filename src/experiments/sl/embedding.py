@@ -1680,6 +1680,10 @@ def fit_pairs(
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
         parameter.requires_grad_(joint)
+    term = model.second_order
+    if term is not None and term.context is not None and not term.context_trainable:
+        # out of backbone() and of the optimizer: no graph, no gradient
+        term.context.requires_grad_(False)
     if model.head_form in CENTERED:
         model.head[1].weight.requires_grad_(joint)
     optimizer = torch.optim.AdamW(

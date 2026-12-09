@@ -219,3 +219,15 @@ def test_planted_static_signal(tmp_path):
     assert record["spearman"] > 0.5
     assert record["shuffled_pair_control"] < record["spearman"]
     assert set(record) >= {"pearson", "tail_auprc", "holdout_rows", "history"}
+
+
+def test_gene_in_no_source_is_refused(tmp_path):
+    config = world(tmp_path, heads=["S1"])
+    for name in ("gene_text", "esmc_600m", "string_space"):
+        stored = dict(np.load(tmp_path / f"{name}.npz"))
+        stored["present"][4] = False
+        np.savez(tmp_path / f"{name}.npz", **stored)
+    with pytest.raises(
+        ValueError, match="1 genes of the GI keys are in no gene source"
+    ):
+        gi_static.run(config, 0, "s1", "cpu", holdout=True)

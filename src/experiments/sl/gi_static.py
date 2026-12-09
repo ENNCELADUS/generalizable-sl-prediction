@@ -212,6 +212,18 @@ def gene_sources(
     }
 
 
+def check_covered(sources: Sources, genes: Sequence[str], *at: np.ndarray) -> None:
+    """Raise on a gene at the positions ``at`` (the absent row ``len(genes)`` aside)
+    that no gene source has: its ``u`` would be 0, a silent zero gene."""
+    covered = torch.stack([p for _, p in sources.values()]).any(0).cpu().numpy()
+    used = np.unique(np.concatenate(at))
+    bad = [genes[i] for i in used if i < len(genes) and not covered[i]]
+    if bad:
+        raise ValueError(
+            f"{len(bad)} genes of the GI keys are in no gene source: {bad[:10]}"
+        )
+
+
 def encode(
     model: StaticPairEncoder,
     sources: Sources,
@@ -400,6 +412,15 @@ def run(
     holdout_genes = frozenset(sources_manifest["holdout_genes"]) if holdout else None
     tables, held = read_heads(src, heads, genes, lookup, holdout_genes)
     sources = gene_sources(config, genes, device)
+    check_covered(
+        sources,
+        genes,
+        *(
+            x
+            for rows in [*tables.values(), *([held] if held is not None else [])]
+            for x in (rows.a, rows.b)
+        ),
+    )
     widths = {
         h: 3 if h == "S3" else tables[h].y.shape[1] if h == "S4" else 1 for h in heads
     }
@@ -497,6 +518,7 @@ def run(
     without_a = a < 0  # an anchor gene off the gene axis: the absent row
     a[without_a] = len(genes)
     b = pd.Index(genes).get_indexer(export["gene_b"]).astype(np.int64)
+    check_covered(sources, genes, a, b)
     z = apply(
         model, sources, relations, a, b, lookup(export, "export keys"), batch, None
     )
