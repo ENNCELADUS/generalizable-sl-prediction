@@ -20,7 +20,7 @@ prints every command's arguments.
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the reporter channels and the coverage log (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
+| `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the FDR-controlled reporter, contrastive natural-loss and gated DNA partner-loss channels (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
 | `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
@@ -1008,43 +1008,27 @@ CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decouple
 `sl-second-order` (`src.experiments.sl.second_order`, `configs/sl/second_order.yaml`) writes the channel caches that
 `model.pair_channels` reads ([card](../docs/data/gene-in-line-features.md)) under
 `data/sl_gene_in_line/v2/second_order/`. Each step reads the default's data (`configs/sl/encoder_stack_decoupled.yaml`)
-on CPU and adds its record to `manifest.json`. Run the steps in this sequence: `reporters` and `natloss` read the tables
-of `residuals`. `natloss` fits a model (GPU with `--device cuda`) and records its cache check in the manifest.
+on CPU and adds its record to `manifest.json`. Run `residuals` first: the other steps read its tables. `dna_gated_v2`
+reads `reporters_v2/sets.npz`. `natloss_v2` fits a model (GPU with `--device cuda`) and records its cache check in the
+manifest. Each arm runs at three seeds against the default's runs with the tag `idgap_w1`; then the two reports (CPU).
+The first forms of the channels and their arms are removed (SL protocol §19; `git show ddc21b4:<path>`).
 
 ```bash
-for STEP in residuals reporters coverage; do
-  OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps $STEP
-done
-
-# the default and the four reporter arms at three seeds (run ids `<config>_seed{0,1,2}_idgap_w1`), then the two reports (CPU)
-for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag idgap_w1 configs/sl/encoder_stack_decoupled.yaml \
-  configs/sl/idgap_reporter_oracle.yaml configs/sl/idgap_reporter_linear.yaml configs/sl/idgap_reporter_stack.yaml \
-  configs/sl/idgap_reporter_linear_gated.yaml; done
-.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1.yaml --run-id late_fusion_idgap_w1_seeds012_meanscore
-hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1.yaml --run-id benchmark_idgap_w1_seeds012_meanscore
-
-# Wave 2 (SL protocol §19.2): the Hallmark and DNA partner-loss caches (CPU), the natural-loss cache (GPU), the three
-# arms at three seeds (run ids `<config>_seed{0,1,2}_idgap_w2`; the base is the Wave 1 runs), then the two reports (CPU)
-for STEP in hallmark dna_partner_loss; do
-  OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps $STEP
-done
-CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss --device cuda
-for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag idgap_w2 configs/sl/idgap_natloss_lowrank_stack.yaml \
-  configs/sl/idgap_pathway_hallmark1.yaml configs/sl/idgap_dna_partner_loss.yaml; done
-.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w2.yaml --run-id late_fusion_idgap_w2_seeds012
-hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w2.yaml --run-id benchmark_idgap_w2_seeds012
-
-# Revision 2 — Wave 1R (clean FDR-controlled stratified reporters) & Wave 2R (true contrastive natural-loss +
-# Wave-1-coupled DNA partner loss): `reporters_v2` and `dna_gated_v2` on CPU (`dna_gated_v2` reads `reporters_v2/sets.npz`),
-# `natloss_v2` on GPU; each arm at three seeds against the Wave 1 base, then the Wave 1R and Wave 2R reports (CPU)
+OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps residuals
 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps reporters_v2
+CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
+OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_gated_v2
+
+# the default at three seeds (run ids `encoder_stack_decoupled_seed{0,1,2}_idgap_w1`): the base of both reports
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0 --seed $s --tag idgap_w1 configs/sl/encoder_stack_decoupled.yaml; done
+
+# the FDR-controlled reporter arms (SL protocol §19.3)
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag idgap_w1r \
   configs/sl/idgap_w1r_reporter_oracle.yaml configs/sl/idgap_w1r_reporter_stack.yaml configs/sl/idgap_w1r_reporter_linear.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w1r.yaml --run-id late_fusion_idgap_w1r_seeds012
 hpc/run.sh sl-baselines configs/sl/benchmark_idgap_w1r.yaml --run-id benchmark_idgap_w1r_seeds012
 
-CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
-OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_gated_v2
+# the contrastive natural-loss and the gated DNA partner-loss arms (SL protocol §19.4)
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag idgap_w2r \
   configs/sl/idgap_w2r_natloss_contrast.yaml configs/sl/idgap_w2r_dna_gated_stack.yaml configs/sl/idgap_w2r_dna_gated_oracle.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_idgap_w2r.yaml --run-id late_fusion_idgap_w2r_seeds012

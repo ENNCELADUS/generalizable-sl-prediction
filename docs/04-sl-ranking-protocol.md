@@ -1506,7 +1506,9 @@ optimiser group (`weight_decay` of the config). The reference input reads 0 in e
 reads the other line's table, and a config with `pair_channels: {}` gives the scores of before (checked: every
 score table of the re-trained default equals the run of §18.2 at each seed). The caches are written by
 `sl-second-order` (`src/experiments/sl/second_order.py`, `configs/sl/second_order.yaml`;
-[card](data/gene-in-line-features.md)). Codex review of the first wave's code against the design (`ee84f34..a53760f`): no finding; of the second wave: §19.2.
+[card](data/gene-in-line-features.md)). On 2026-12-09 the first forms of the channels (§19.1–§19.2: the reporter, coverage,
+Hallmark, DNA partner-loss and low-rank natural-loss steps) and their arm and report configs were removed, and the
+Revision 2 code was merged into `second_order.py`; read the removed code with `git show ddc21b4:<path>`. Codex review of the first wave's code against the design (`ee84f34..a53760f`): no finding; of the second wave: §19.2.
 
 **Admission of an arm** (design §2): on validation, arm minus the default has a 95% interval above 0 in the mean of
 the four metrics, or in the use of the own line (the metrics of the own score minus those of the mean score on four other lines' inputs) with a point
@@ -1689,7 +1691,7 @@ Revision 2 of the design (`docs/specs/2026-12-06-sl-second-order-identification-
 defects found in §19.1–§19.2: uncontrolled false positives in reporter discovery, pooling opposite SL mechanisms under
 one scalar, non-contrastive natural-loss regression that confounded main effects with interactions, collinear DNA
 scalars without Wave-1 coupling, and the 1.3%-coverage Hallmark scalar. Implementation in `src/experiments/sl/second_order_r2.py`
-(re-exported from `second_order.py`, code `e659e56`; Codex reviews of Tasks 1–2, 3, and 4 passed with no actionable findings).
+(re-exported from `second_order.py`, code `e659e56`, merged into `second_order.py` on 2026-12-09; Codex reviews of Tasks 1–2, 3, and 4 passed with no actionable findings).
 
 - **Channels (`--steps reporters_v2`).** Exact Benjamini–Hochberg FDR at 0.05 over all selective genes (removing the
   single-gene co-complex fallback and raw `r >= 0.20` cutoff), combining co-complex genes shared with both pair members,

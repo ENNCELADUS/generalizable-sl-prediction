@@ -20,7 +20,7 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--seed N] CONFIG...   (sl-embedding runs, one per listed GPU, run id <config stem>_seed<N>)
        hpc/run.sh sl-pie-pass CONFIG --steps tables|pass [--shard I/N] [--device cuda]   (PIE's profile changes for the pie_change cache, GPU, .venv-pie)
        hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_cellosaurus_text|line_lineage|line_dna_signatures|line_rppa|line_metabolites|line_mirna|line_histone|protein_abundance|promoter_methylation|bulk_tx1 [--shard I/N]   (the gene-in-line caches and the context-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
-       hpc/run.sh sl-second-order CONFIG --steps residuals|reporters|coverage|hallmark|dna_partner_loss|natloss [--device cuda]   (the second-order pair-channel caches of the SL model: natloss on a GPU, the other steps on CPU)
+       hpc/run.sh sl-second-order CONFIG --steps residuals|reporters_v2|dna_gated_v2|natloss_v2 [--device cuda]   (the second-order pair-channel caches of the SL model: natloss_v2 on a GPU, the other steps on CPU)
 PYTHON_BIN overrides the H20 .venv-tx1/bin/python environment; pie-reproduce,
 pie-precompute and the stage-one commands except stage-one-linear-model always run in
 .venv-pie.

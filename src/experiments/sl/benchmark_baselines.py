@@ -348,27 +348,12 @@ NAMES |= {
     if f"{run}{suffix}" not in NAMES
 }  # fmt: skip
 # the second-order pair channels (SL protocol §19): each run of the three seeds of
-# the default, of the reporter arms (Wave 1) and of the Wave 2 arms, with its
-# other-line controls
+# the default and of the second-order arms, with its other-line controls
 NAMES |= {
     f"{run}_s{seed}{suffix}": f"Gene-knowledge model, {model}, seed {seed}{control}"
     for run, model in (
         ("encoder_stack_decoupled",
          "Stack-Large alone, pair head in two parts (the default)"),
-        ("idgap_reporter_oracle",
-         "reporter channel on the measured GeneEffect residuals (diagnostic)"),
-        ("idgap_reporter_linear",
-         "reporter channel on the bridged linear residuals"),
-        ("idgap_reporter_stack",
-         "reporter channel on the Stack-Large ridge residuals"),
-        ("idgap_reporter_linear_gated",
-         "reporter channel on the bridged linear residuals, with the paralog gate"),
-        ("idgap_natloss_lowrank_stack",
-         "natural-loss low-rank channel on the Stack-Large line state"),
-        ("idgap_pathway_hallmark1",
-         "one Hallmark activity channel of the sets of both genes"),
-        ("idgap_dna_partner_loss",
-         "partner-loss channel of the other paralogs, DNA and silencing"),
         ("idgap_w1r_reporter_oracle",
          "clean stratified reporter channel on the measured GeneEffect residuals "
          "(diagnostic)"),
@@ -410,8 +395,7 @@ NOT_MODELS = {
                         "_no_context", "_mean_input", "_other_lines"))
       or "_other_line" in name
       # the oracle arm reads measured GeneEffect: a diagnostic, never a candidate
-      or name.startswith(("idgap_reporter_oracle", "idgap_w1r_reporter_oracle",
-                          "idgap_w2r_dna_gated_oracle"))),
+      or name.startswith(("idgap_w1r_reporter_oracle", "idgap_w2r_dna_gated_oracle"))),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")

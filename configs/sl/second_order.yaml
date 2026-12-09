@@ -2,16 +2,9 @@
 # docs/specs/2026-12-06-sl-second-order-identification-design.md).
 # Every fit reads only stage one's fit lines of the base embedding config; each channel
 # is per-pair centred and scaled under one fail-closed manifest at <out>/manifest.json.
-# Wave 1 (CPU):
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps residuals
-#   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps reporters
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps reporters_v2
-#   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps coverage
-# Wave 2 (CPU, then GPU for natloss):
-#   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps hallmark
-#   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_partner_loss
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_gated_v2
-#   CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss --device cuda
 #   CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
 kind: sl_second_order
 seed: 0
@@ -23,7 +16,6 @@ depmap:
   damaging: data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixDamaging.csv
   copy_number: data/sl_dependency_v0/raw/depmap/PortalOmicsCNGeneLog2.csv
 folds: 5
-reporters: {top_k: 10, min_rho: 0.2, min_loss_lines: 15}
 reporters_v2:
   top_k: 10
   fdr: 0.05
@@ -32,18 +24,8 @@ reporters_v2:
   silenced_min_rho: 0.30
   silenced_min_lines: 40
   null_check_sample: 200
-natural_loss: {bottom_share: 0.15, floor: 1.0, coverage_lines: [10, 20], coverage_lineages: 3}
+natural_loss: {bottom_share: 0.15, floor: 1.0}
 ridge: {alphas: [1, 10, 100, 1000, 10000, 100000]}
-natloss:
-  width: 64
-  rank: 8
-  min_loss_lines: 10
-  holdout_folds: 10
-  batch: 4096
-  learning_rate: 1.0e-3
-  weight_decay: 0.01
-  max_epochs: 30
-  patience: 3
 natloss_v2:
   width: 64
   hidden: 128

@@ -2701,53 +2701,10 @@ def test_the_pair_channels_need_the_head_in_two_parts_and_a_weight_decay(
 
 
 def test_each_idgap_arm_is_the_default_with_its_channels():
-    """Second-order Wave 1 and Wave 2 arm configs match
+    """The second-order arm configs match
     ``encoder_stack_decoupled.yaml`` except for ``model.pair_channels``."""
     root = "data/sl_gene_in_line/v2/second_order"
     arms = {
-        "idgap_reporter_oracle": {
-            "reporter_measured": {
-                "cache": f"{root}/reporter_measured",
-                "weight_decay": 0.05,
-            }
-        },
-        "idgap_reporter_linear": {
-            "reporter_linear": {
-                "cache": f"{root}/reporter_linear",
-                "weight_decay": 0.05,
-            }
-        },
-        "idgap_reporter_stack": {
-            "reporter_stack": {
-                "cache": f"{root}/reporter_stack",
-                "weight_decay": 0.05,
-            }
-        },
-        "idgap_reporter_linear_gated": {
-            "reporter_linear": {
-                "cache": f"{root}/reporter_linear",
-                "weight_decay": 0.05,
-            },
-            "reporter_gate_linear": {
-                "cache": f"{root}/reporter_gate_linear",
-                "weight_decay": 0.05,
-            },
-        },
-        "idgap_natloss_lowrank_stack": {
-            "natloss_lowrank_stack": {
-                "cache": f"{root}/natloss_lowrank_stack",
-                "weight_decay": 0.05,
-            }
-        },
-        "idgap_pathway_hallmark1": {
-            "hallmark_both": {"cache": f"{root}/hallmark_both", "weight_decay": 0.05}
-        },
-        "idgap_dna_partner_loss": {
-            "dna_partner_loss": {
-                "cache": f"{root}/dna_partner_loss",
-                "weight_decay": 0.05,
-            }
-        },
         "idgap_w1r_reporter_oracle": {
             "reporter_v2_measured": {
                 "cache": f"{root}/reporter_v2_measured",

@@ -29,6 +29,9 @@ Format: `genes.json` (sorted `gene_a`/`gene_b` of `benchmark_v2/labels.parquet`,
 
 Written by `sl-second-order` (`src.experiments.sl.second_order`), read by `model.pair_channels`. The root holds
 `manifest.json` (the SHA-256 of the split file, the fit lines, the record of each step), `residuals/` and `coverage.json`.
+The first forms (`reporter_*` without `v2`, `reporter_gate_linear`, `natloss_lowrank_stack`, `hallmark_both`,
+`dna_partner_loss`, `coverage.json`) stay on disk; the code that writes them is removed (2026-12-09, `git show
+ddc21b4:src/experiments/sl/second_order.py`).
 
 Format of a channel `<name>/`: `values.npy` (benchmark lines × pair keys × width, float16), `pairs.parquet`
 (`gene_a`, `gene_b`, `combinatorial`; a combinatorial pair has one key for the two gene orders), `lines.json`,
@@ -44,15 +47,15 @@ Format of a channel `<name>/`: `values.npy` (benchmark lines × pair keys × wid
 | `natloss_lowrank_stack/` | `⟨β(A, B), h_c⟩`: `h_c`, 8 components of the line's mean Stack-Large cell embedding (fitted on the fit lines); `β = W · [u_A ; u_B ; u_A ⊙ u_B]` with `u` from the frozen gene sources, fitted on the residual of B (measured − linear, centred in the lines that lose A) in the fit lines that lose A, early stop on 10% of the fit patients. Mean of the two orders on a combinatorial pair; anchor first on an anchor pair | 1 | fit lines |
 | `hallmark_both/` | mean over the Hallmark sets that hold both genes of the line's set activity (mean scaled expression of the set's genes, then mean 0 and SD 1 on the fit lines); 0 when no set holds both genes | 1 | fit lines |
 | `dna_partner_loss/` | share of the other paralogs of the pair (held in `wide_expression`) that the line loses by a damaging mutation, a deep copy-number loss or silencing, and 1 if it loses all of them; a line without DNA reads silencing alone | 2 | 80 SL training lines |
-| `reporter_v2_{measured,linear,stack}/` | Revision 2 (`--steps reporters_v2`): weighted mean residual over clean FDR-controlled reporters (`cocomplex_both`, `joint_928`, `silenced_fdr`; sets saved at `reporters_v2/sets.npz`), stratified across `[comb_paralog, comb_other, anchor]` with independent per-stratum SD scaling; `reporter_v2_measured` is a diagnostic zeroed after centring on lines without measured GeneEffect | 3 | fit lines |
-| `natloss_contrast_v2/` | Revision 2 (`--steps natloss_v2`): contrastive natural-loss second-order interaction `⟨β(A, B), h_c⟩` over 32 Stack-Large PCs trained on both lost-A and intact-A fit lines (target `measured − stack`), stratified across `[comb_paralog, comb_other, anchor]` | 3 | fit lines |
-| `dna_gated_v2_{stack,oracle}/` | Revision 2 (`--steps dna_gated_v2`): `comb_paralog`-only `[frac_other_lost, rep_mean × frac_other_lost]` coupling Wave 2 DNA/RNA partner loss (collinear `all_other_lost` dropped) with Wave 1R clean reporter essentiality from `stack` or `measured` residuals; `dna_gated_v2_oracle` is a diagnostic zeroed after centring on lines without measured GeneEffect | 2 | 80 SL training lines |
+| `reporter_v2_{measured,linear,stack}/` | `--steps reporters_v2`: weighted mean residual over clean FDR-controlled reporters (`cocomplex_both`, `joint_928`, `silenced_fdr`; sets saved at `reporters_v2/sets.npz`), stratified across `[comb_paralog, comb_other, anchor]` with independent per-stratum SD scaling; `reporter_v2_measured` is a diagnostic zeroed after centring on lines without measured GeneEffect | 3 | fit lines |
+| `natloss_contrast_v2/` | `--steps natloss_v2`: contrastive natural-loss second-order interaction `⟨β(A, B), h_c⟩` over 32 Stack-Large PCs trained on both lost-A and intact-A fit lines (target `measured − stack`), stratified across `[comb_paralog, comb_other, anchor]` | 3 | fit lines |
+| `dna_gated_v2_{stack,oracle}/` | `--steps dna_gated_v2`: `comb_paralog`-only `[frac_other_lost, rep_mean × frac_other_lost]` coupling the DNA/RNA partner loss (collinear `all_other_lost` dropped) with the FDR-controlled reporter essentiality from `stack` or `measured` residuals; `dna_gated_v2_oracle` is a diagnostic zeroed after centring on lines without measured GeneEffect | 2 | 80 SL training lines |
 
 Rules: every fit (linear model, ridge, natural loss, reporter sets) reads the fit lines only; a fit line's residual is
 out of fold (5 patient folds). Each pair is centred on its mean over the centring lines and each column is divided by
 one SD, so a channel holds only the difference between lines. `reporter_measured` is 0 on a benchmark line without
 measured GeneEffect, and `report.json` lists those lines. A drug anchor and a pair without a reporter read 0. The step
-record of `natloss` in `manifest.json` holds the cache check on the holdout lines: the squared error as a ratio to a
+record of `natloss_v2` (and of the removed `natloss`) in `manifest.json` holds the cache check on the holdout lines: the squared error as a ratio to a
 zero predictor, and the Pearson and Spearman correlations of the model and of a model fitted on shuffled pairs.
 
 ## Fit Rules & Known Limits

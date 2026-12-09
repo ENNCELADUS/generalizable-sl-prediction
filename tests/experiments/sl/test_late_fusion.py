@@ -338,26 +338,6 @@ def test_without_other_lines_the_report_is_as_before(tmp_path):
     assert late_fusion.load_config(cfg_path)["other_lines"] == 4
 
 
-def test_late_fusion_idgap_w1_config_loads():
-    from pathlib import Path
-
-    config = late_fusion.load_config(Path("configs/sl/late_fusion_idgap_w1.yaml"))
-    assert len(config["runs"]) == 5
-    assert all(len(paths) == 3 for paths in config["runs"].values())
-    assert config["other_lines"] == 4
-
-
-def test_late_fusion_idgap_w2_config_loads():
-    from pathlib import Path
-
-    config = late_fusion.load_config(Path("configs/sl/late_fusion_idgap_w2.yaml"))
-    assert len(config["runs"]) == 4
-    assert all(len(paths) == 3 for paths in config["runs"].values())
-    assert config["other_lines"] == 4
-    base = config["runs"][config["reference"]]
-    assert all("_idgap_w1/" in path for path in base)
-
-
 def test_late_fusion_idgap_w1r_config_loads():
     from pathlib import Path
 
