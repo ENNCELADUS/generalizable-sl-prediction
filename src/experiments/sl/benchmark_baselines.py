@@ -370,6 +370,19 @@ NAMES |= {
         ("idgap_w2r_dna_gated_oracle",
          "paralog partner-loss channel coupled with clean measured GeneEffect "
          "reporter residuals (diagnostic)"),
+        # second-order GI pretraining, Wave 1 (design 2026-12-08 §6)
+        ("gi_w1_stage1b_only",
+         "second-order GI term alone, no stage one (stage-one-free control)"),
+        ("gi_w1_shared_multitask",
+         "second-order GI term, shared multi-task stage one"),
+        ("gi_w1_decoupled_static", "static GI pair table of HAP1 and human GI"),
+        ("gi_w1_decoupled_static_max",
+         "static GI pair table of HAP1, yeast, curated and Perturb-seq GI"),
+        ("gi_w1_decoupled_context", "local-network context encoder of GI alone"),
+        ("gi_w1_decoupled_full",
+         "static GI pair table of HAP1 and human GI and the context encoder"),
+        ("gi_w1_decoupled_full_max",
+         "static GI pair table of every GI source and the context encoder"),
     )
     for seed in (0, 1, 2)
     for suffix, control in (
