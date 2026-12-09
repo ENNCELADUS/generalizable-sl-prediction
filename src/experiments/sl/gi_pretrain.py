@@ -154,20 +154,21 @@ def write_manifest(root: Path, payload: Mapping[str, Any]) -> None:
     write_json(Path(root) / "manifest.json", dict(payload))
 
 
-def read_manifest(root: Path, *, split_sha: str, seed: int | None) -> dict[str, Any]:
-    """``root/manifest.json``; raises unless it was written under ``split_sha`` and
-    ``seed``."""
+def read_manifest(root: Path, expected: Mapping[str, Any]) -> dict[str, Any]:
+    """``root/manifest.json``; raises unless its split SHA-256, excluded lines and
+    seed equal those of ``expected`` (``base_payload(config, seed)``)."""
     path = Path(root) / "manifest.json"
     if not path.is_file():
         raise ValueError(f"{root}: no manifest.json")
     manifest = read_json(path)
-    for key in ("split_sha256", "seed"):
+    for key in ("split_sha256", "excluded_lines", "seed"):
         if key not in manifest:
             raise ValueError(f"{path}: no {key}")
-    if manifest["split_sha256"] != split_sha:
-        raise ValueError(f"{root} was written under another split")
-    if manifest["seed"] != seed:
-        raise ValueError(f"{root} was written for seed {manifest['seed']}, not {seed}")
+        if manifest[key] != expected[key]:
+            raise ValueError(
+                f"{root} was written under another {key}: {str(manifest[key])[:80]}, "
+                f"not {str(expected[key])[:80]}"
+            )
     return manifest
 
 

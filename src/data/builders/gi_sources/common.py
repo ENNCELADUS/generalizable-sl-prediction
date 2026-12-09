@@ -28,8 +28,9 @@ def canonical_pairs(
 ) -> pd.DataFrame:
     """Unordered pairs of ``frame`` (``GI_COLUMNS``, published symbols): each symbol
     mapped by ``mapper``; rows with a mapped symbol outside ``genes`` and self-pairs
-    dropped; the pair genes sorted; ``y`` and ``weight`` the mean over duplicate keys
-    (both orientations, aliases). ``attrs`` records ``orientation_pearson`` (the
+    dropped, and rows with a non-finite ``y``; the pair genes sorted; ``y`` and
+    ``weight`` the mean within each orientation (aliases, replicates), then the mean of
+    the two orientations. ``attrs`` records ``orientation_pearson`` (the
     Pearson of ``y`` between the two orientations of the pairs measured in both; NaN
     below 3 such pairs) and the dropped row counts."""
     if list(frame.columns) != GI_COLUMNS:
@@ -42,26 +43,27 @@ def canonical_pairs(
     )
     inside = out["gene_a"].isin(known) & out["gene_b"].isin(known)
     distinct = out["gene_a"] != out["gene_b"]
-    out = out[inside & distinct]
+    finite = np.isfinite(out["y"].to_numpy(dtype=np.float64))
+    out = out[inside & distinct & finite]
     swap = out["gene_a"] > out["gene_b"]
     out = out.assign(
         gene_a=out["gene_a"].where(~swap, out["gene_b"]),
         gene_b=out["gene_b"].where(~swap, out["gene_a"]),
         swap=swap,
     )
-    sides = out.groupby([*_KEY, "swap"])["y"].mean().unstack("swap")
-    both = sides.dropna() if sides.shape[1] == 2 else sides.iloc[:0]
+    sides = out.groupby([*_KEY, "swap"])[["y", "weight"]].mean()
+    by_side = sides["y"].unstack("swap")
+    both = by_side.dropna() if by_side.shape[1] == 2 else by_side.iloc[:0]
     pearson = (
         float(np.corrcoef(both[False], both[True])[0, 1]) if len(both) >= 3 else np.nan
     )
-    result = (
-        out.groupby(_KEY, sort=True)[["y", "weight"]].mean().reset_index()[GI_COLUMNS]
-    )
+    result = sides.groupby(_KEY, sort=True).mean().reset_index()[GI_COLUMNS]
     result.attrs = {
         **frame.attrs,
         "orientation_pearson": pearson,
         "dropped_unmapped": int((~inside).sum()),
         "dropped_self_pairs": int((inside & ~distinct).sum()),
+        "dropped_non_finite": int((inside & distinct & ~finite).sum()),
     }
     return result
 

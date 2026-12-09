@@ -29,12 +29,13 @@ def test_read_manifest_refuses_seed_or_split_mismatch(tmp_path):
     split = json.load(open(config["split"]))
     assert payload["excluded_lines"] == sorted(split["val"] + split["test"])
     gi_pretrain.write_manifest(tmp_path, {**payload, "telemetry": {"pearson": 0.3}})
-    sha = payload["split_sha256"]
-    assert gi_pretrain.read_manifest(tmp_path, split_sha=sha, seed=1)["telemetry"]
-    with pytest.raises(ValueError, match="seed 1, not 2"):
-        gi_pretrain.read_manifest(tmp_path, split_sha=sha, seed=2)
-    with pytest.raises(ValueError, match="another split"):
-        gi_pretrain.read_manifest(tmp_path, split_sha="0" * 64, seed=1)
+    assert gi_pretrain.read_manifest(tmp_path, payload)["telemetry"]
+    with pytest.raises(ValueError, match="another seed"):
+        gi_pretrain.read_manifest(tmp_path, {**payload, "seed": 2})
+    with pytest.raises(ValueError, match="another split_sha256"):
+        gi_pretrain.read_manifest(tmp_path, {**payload, "split_sha256": "0" * 64})
+    with pytest.raises(ValueError, match="another excluded_lines"):
+        gi_pretrain.read_manifest(tmp_path, {**payload, "excluded_lines": ["ACH-1"]})
     with pytest.raises(ValueError, match="missing"):
         gi_pretrain.write_manifest(tmp_path, {"seed": 1})
 

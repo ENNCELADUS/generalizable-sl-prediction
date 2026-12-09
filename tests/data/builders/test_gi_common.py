@@ -31,6 +31,8 @@ def test_canonical_pairs_sorts_and_averages_reciprocals():
         ("G6", "G5", 2.1),
         ("G1", "OLD1", 9.0),  # a self-pair after the mapping
         ("G1", "NOPE", 9.0),  # unmapped
+        ("G3", "G5", float("nan")),  # non-finite
+        ("G2", "G1", 2.0),  # a replicate of one orientation counts once
     )
     out = canonical_pairs(
         frame, lambda s: alias.get(s, s), [f"G{i}" for i in range(1, 7)]
@@ -38,9 +40,11 @@ def test_canonical_pairs_sorts_and_averages_reciprocals():
     assert list(out.columns) == GI_COLUMNS
     assert (out["gene_a"] < out["gene_b"]).all()
     assert len(out) == 3
-    assert out.set_index(["gene_a", "gene_b"]).loc[("G1", "G2"), "y"] == 2.0
+    # orientation means 1.5 (G2-G1) and 3.0 (OLD1-G2), then their mean
+    assert out.set_index(["gene_a", "gene_b"]).loc[("G1", "G2"), "y"] == 2.25
     assert np.isfinite(out.attrs["orientation_pearson"])
     assert out.attrs["dropped_self_pairs"] == 1 and out.attrs["dropped_unmapped"] == 1
+    assert out.attrs["dropped_non_finite"] == 1
 
 
 def test_robust_z_uses_fit_rows_only_and_clips():
