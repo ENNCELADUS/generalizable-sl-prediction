@@ -34,6 +34,7 @@ Running the pipeline needs the raw single-cell data, DepMap labels and model wei
 - [`src/README.md`](src/README.md): one line per module. [`hpc/README.md`](hpc/README.md): every command, run on the H20 host.
 - [`results/`](results/) (local only, not tracked): one record per finished run (`summary.html`; older runs have a `README.md`).
 - [`CLAUDE.md`](CLAUDE.md): rules and the current state, for coding agents.
+- `docs/repo-scan/` (local only, not tracked): repository audits, one folder per date.
 
 ## Data roles
 
