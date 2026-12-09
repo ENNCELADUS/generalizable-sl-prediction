@@ -1058,3 +1058,11 @@ for V in s1 max; do for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --steps stat
 for V in stage1b_only no_static s1 max; do for N in 0 1 2; do
   hpc/run.sh sl-gi-pretrain $C --steps context --variant $V --seed $N --device cuda; done; done
 ```
+
+Then the seven Wave-1 arms (`configs/sl/gi_w1_*.yaml`: the default plus `model.second_order`, which reads the outputs
+above of the run's seed) at three seeds, and their harness tables beside the default (`--tag idgap_w1` runs):
+
+```bash
+for N in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $N --tag gi_pretrain_w1 configs/sl/gi_w1_*.yaml; done
+hpc/run.sh sl-baselines configs/sl/benchmark_gi_w1.yaml --run-id benchmark_gi_w1_seeds012
+```
