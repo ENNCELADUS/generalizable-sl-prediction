@@ -21,6 +21,7 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-pie-pass CONFIG --steps tables|pass [--shard I/N] [--device cuda]   (PIE's profile changes for the pie_change cache, GPU, .venv-pie)
        hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_cellosaurus_text|line_lineage|line_dna_signatures|line_rppa|line_metabolites|line_mirna|line_histone|protein_abundance|promoter_methylation|bulk_tx1 [--shard I/N]   (the gene-in-line caches and the context-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
        hpc/run.sh sl-second-order CONFIG --steps residuals|reporters_v2|dna_gated_v2|natloss_v2 [--device cuda]   (the second-order pair-channel caches of the SL model: natloss_v2 on a GPU, the other steps on CPU)
+       hpc/run.sh sl-gi-pretrain CONFIG --steps sources|relations|node_tables|static|context [--seed N] [--variant NAME] [--holdout] [--device cuda]   (second-order GI pretraining: GI tables, pair relations, node tables, the static pair and context encoders)
 PYTHON_BIN overrides the H20 .venv-tx1/bin/python environment; pie-reproduce,
 pie-precompute and the stage-one commands except stage-one-linear-model always run in
 .venv-pie.
@@ -56,7 +57,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-pie-pass|sl-gene-in-line|sl-second-order) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-pie-pass|sl-gene-in-line|sl-second-order|sl-gi-pretrain) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -101,6 +102,7 @@ case "$command" in
     exec "$repo_root/.venv-pie/bin/python" -m src.experiments.sl.pie_pass "$@" ;;
   sl-gene-in-line) exec "$python_bin" -m src.experiments.sl.gene_in_line "$@" ;;
   sl-second-order) exec "$python_bin" -m src.experiments.sl.second_order "$@" ;;
+  sl-gi-pretrain) exec "$python_bin" -m src.experiments.sl.gi_pretrain "$@" ;;
   gene-sources)
     step=$1; shift
     case "$step" in
