@@ -1,0 +1,190 @@
+"""The second-order modules of GI pretraining (design
+``docs/specs/2026-12-08-sl-second-order-pretraining-design.md`` §5.3–§5.4): the static
+pair encoder (``z_pair``, symmetric in the two genes), the local-network context
+encoder (``Delta z_ctx``, zero at the reference input) and their two losses.
+
+A positive target is SL (a negative GI). Strata: ``0 = comb_paralog``,
+``1 = comb_other``, ``2 = anchor``. Node roles: ``0 = pair_member/anchor``,
+``1 = target``, ``2 = paralog``, ``3 = complex``, ``4 = reporter``."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor, nn
+
+from src.model.stage_one import GeneEncoder
+
+PAIR_WIDTH = 64
+CONTEXT_WIDTH = 32
+ROLES = 5
+STRATA = 3
+#: the width of the role and stratum embeddings
+EMBED = 16
+
+
+def _mlp(inputs: int, width: int, out: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(inputs, width), nn.GELU(), nn.Linear(width, out))
+
+
+class StaticPairEncoder(nn.Module):
+    """``z_pair(A, B) = z_pair(B, A)``: a ``GeneEncoder`` of width 64 over the frozen
+    gene sources (no per-gene parameter, so an unseen gene encodes), the symmetric pair
+    features ``[u_A + u_B ; |u_A - u_B| ; u_A * u_B ; LayerNorm(e_AB)]`` and a residual
+    MLP; one linear head per GI source on the shared ``z_pair``."""
+
+    def __init__(
+        self, sources: Mapping[str, int], relations: int, heads: Mapping[str, int]
+    ) -> None:
+        super().__init__()
+        self.genes = GeneEncoder(sources, PAIR_WIDTH)
+        self.relation_norm = nn.LayerNorm(relations)
+        self.inp = nn.Linear(3 * PAIR_WIDTH + relations, PAIR_WIDTH)
+        self.block = nn.Sequential(
+            nn.LayerNorm(PAIR_WIDTH),
+            nn.GELU(),
+            nn.Dropout(0.1),
+            nn.Linear(PAIR_WIDTH, PAIR_WIDTH),
+        )
+        self.out_norm = nn.LayerNorm(PAIR_WIDTH)
+        # S4 regresses 64 response PCs from 64 features: dropout against fitting noise
+        self.heads = nn.ModuleDict(
+            {
+                name: nn.Sequential(nn.Dropout(0.3), nn.Linear(PAIR_WIDTH, width))
+                if name == "S4"
+                else nn.Linear(PAIR_WIDTH, width)
+                for name, width in heads.items()
+            }
+        )
+
+    def gene(self, sources: Mapping[str, tuple[Tensor, Tensor]]) -> Tensor:
+        """``u`` (rows, 64) of the genes whose source rows are ``{name: (vectors,
+        present)}``, as ``ladder_reader.gene_sources`` gives them."""
+        return self.genes(
+            {name: vectors for name, (vectors, _) in sources.items()},
+            {name: present for name, (_, present) in sources.items()},
+        )
+
+    def forward(
+        self,
+        src_a: Mapping[str, tuple[Tensor, Tensor]],
+        src_b: Mapping[str, tuple[Tensor, Tensor]],
+        rel: Tensor,
+    ) -> Tensor:
+        u_a, u_b = self.gene(src_a), self.gene(src_b)
+        x = torch.cat(
+            [u_a + u_b, (u_a - u_b).abs(), u_a * u_b, self.relation_norm(rel)], dim=-1
+        )
+        h = self.inp(x)
+        return self.out_norm(h + self.block(h))
+
+    def head(self, name: str, z: Tensor) -> Tensor:
+        """The head's output: (rows,) for a scalar head, else (rows, width)."""
+        out = self.heads[name](z)
+        return out.squeeze(-1) if out.shape[-1] == 1 else out
+
+
+class LocalNetworkContextEncoder(nn.Module):
+    """``Delta z(A, B, c)``: the pair's query attends the node tokens of its local
+    network ``G_AB`` (up to 16 slots, padded slots masked). A node token reads the
+    gene's frozen PCA vector, its line values and its role; the query reads
+    ``sg(z_pair)`` (only when ``static``), ``e_AB`` and the stratum. No positional
+    encoding: the slot order does not matter, so a combinatorial pair (both members
+    of role 0) gives the same output in either order."""
+
+    def __init__(
+        self, node_inputs: int = 35, relations: int = 11, static: bool = True
+    ) -> None:
+        super().__init__()
+        self.static = static
+        self.role = nn.Embedding(ROLES, EMBED)
+        self.stratum = nn.Embedding(STRATA, EMBED)
+        self.node = _mlp(PAIR_WIDTH + node_inputs + EMBED, PAIR_WIDTH, PAIR_WIDTH)
+        self.relation_norm = nn.LayerNorm(relations)
+        query = (PAIR_WIDTH if static else 0) + relations + EMBED
+        self.query = _mlp(query, PAIR_WIDTH, PAIR_WIDTH)
+        self.attention = nn.MultiheadAttention(
+            PAIR_WIDTH, 4, dropout=0.1, batch_first=True
+        )
+        self.ffn = _mlp(PAIR_WIDTH, PAIR_WIDTH, CONTEXT_WIDTH)
+
+    def forward(
+        self,
+        u_pca: Tensor,
+        line_values: Tensor,
+        roles: Tensor,
+        mask: Tensor,
+        z_pair: Tensor | None,
+        rel: Tensor,
+        stratum: Tensor,
+    ) -> Tensor:
+        """(rows, 16, 64), (rows, 16, node_inputs), (rows, 16) int, (rows, 16) bool
+        (True: a node), (rows, 64) or None, (rows, relations), (rows,) int ->
+        (rows, 32)."""
+        if (z_pair is None) == self.static:
+            raise ValueError(f"static={self.static}: z_pair must be given iff static")
+        tokens = self.node(torch.cat([u_pca, line_values, self.role(roles)], dim=-1))
+        parts = [self.relation_norm(rel), self.stratum(stratum)]
+        if self.static:
+            parts.insert(0, z_pair.detach())
+        q = self.query(torch.cat(parts, dim=-1)).unsqueeze(1)
+        read, _ = self.attention(
+            q, tokens, tokens, key_padding_mask=~mask, need_weights=False
+        )
+        return self.ffn((q + read).squeeze(1))
+
+    def centred(
+        self,
+        u_pca: Tensor,
+        line_values: Tensor,
+        roles: Tensor,
+        mask: Tensor,
+        z_pair: Tensor | None,
+        rel: Tensor,
+        stratum: Tensor,
+    ) -> Tensor:
+        """``Delta z_ctx(c) = Delta z(c) - Delta z(c_ref)``, where the reference input
+        has all line values 0: exactly 0 there. The two passes draw the same dropout
+        masks (the RNG state is replayed, as ``torch.utils.checkpoint`` does), so the
+        identity holds in train mode too."""
+        device = u_pca.device
+        devices = [] if device.type == "cpu" else [device]
+        with torch.random.fork_rng(devices=devices, device_type=device.type):
+            line = self(u_pca, line_values, roles, mask, z_pair, rel, stratum)
+        zero = torch.zeros_like(line_values)
+        return line - self(u_pca, zero, roles, mask, z_pair, rel, stratum)
+
+
+def tail_huber(
+    pred: Tensor,
+    target: Tensor,
+    *,
+    tau: float,
+    delta: float = 1.0,
+    sigma: float = 1.0,
+    alpha_neg: float = 4.0,
+    alpha_pos: float = 2.0,
+    w_max: float = 5.0,
+    weight: Tensor | None = None,
+) -> Tensor:
+    """Huber loss weighted by ``w(t) = 1 + alpha_neg * clip((t - tau) / sigma, 0,
+    w_max) + alpha_pos * clip((-t - tau) / sigma, 0, w_max)`` (times ``weight`` per
+    row), normalised by the sum of the weights: the SL tail (positive ``t``, a
+    negative GI) and the positive-GI tail count more than the neutral bulk."""
+    w = (
+        1.0
+        + alpha_neg * ((target - tau) / sigma).clamp(0.0, w_max)
+        + alpha_pos * ((-target - tau) / sigma).clamp(0.0, w_max)
+    )
+    if weight is not None:
+        w = w * weight
+    huber = F.huber_loss(pred, target, reduction="none", delta=delta)
+    return (w * huber).sum() / w.sum()
+
+
+def cross_line_rank(high: Tensor, low: Tensor) -> Tensor:
+    """The mean of ``softplus(-(high - low))`` over line pairs of one gene pair where
+    the ``high`` line has the larger GI score: a static pair term cancels."""
+    return F.softplus(low - high).mean()
