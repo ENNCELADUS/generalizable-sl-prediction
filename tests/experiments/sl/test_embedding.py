@@ -26,7 +26,8 @@ CONFIG = {
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "mean_token_fusion": None, "state_norm": False,
               "cell_token_zero_start": True, "pair_features": None,
-              "pair_channels": {}, "input_norm": False, "gene_context_inputs": {},
+              "pair_channels": {}, "pair_lookup": None, "input_norm": False,
+              "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
@@ -37,6 +38,7 @@ CONFIG = {
                   "lines_per_step": 4, "rows_per_line": 64, "learning_rate": 1.0e-2,
                   "backbone_learning_rate": 1.0e-3, "weight_decay": 0.0,
                   "clip_norm": None, "ema_decay": None, "cross_line": None,
+                  "soft_target": None, "mining": None, "line_draw": "line",
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
@@ -2747,3 +2749,163 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
         assert embedding.load_config(Path(f"configs/sl/{name}.yaml")) == base | {
             "model": base["model"] | {"pair_channels": channels}
         }
+
+
+# The root-cause plan (docs/specs/2026-12-09-sl-root-cause-improvement-design.md)
+
+
+def scored_world() -> embedding.Data:
+    """``world`` with a continuous score in which a low value is SL."""
+    data, *_ = world()
+    noise = np.random.default_rng(1).normal(size=len(data.rows))
+    data.rows = data.rows.assign(score=noise - 3 * data.rows["label"])
+    return data
+
+
+def stage_two(**changes) -> dict:
+    return TWO_PART_CONFIG | {"stage_two": TWO_PART_CONFIG["stage_two"] | changes}
+
+
+MINING = {"pool": 4, "beta": float("inf"), "warmup_epochs": 0, "scope": "not_called"}
+
+
+def test_the_pair_lookup_is_a_zero_start_term_with_a_group_of_its_own():
+    data = scored_world()
+    data.rows = data.rows.assign(stratum=1)
+    config = TWO_PART_CONFIG | {
+        "model": TWO_PART_CONFIG["model"]
+        | {"pair_lookup": {"by_study": True, "weight_decay": 0.5}}
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    term = model.pair_channel_terms[embedding.LOOKUP]
+    assert term.weight.shape == (1, 12) and not term.weight.any()
+    held = torch.tensor((data.rows["split"] != "train").to_numpy())
+    assert pairs.lookup[held][:, 2].any()  # a held-out row reads the training lines
+    every = np.arange(len(data.rows))
+    assert np.isfinite(embedding.pair_scores(model, data, pairs, every, config)).all()
+    embedding.pair_loss(
+        model, data, pairs, config, torch.Generator().manual_seed(0)
+    ).backward()
+    assert term.weight.grad[0, :3].abs().sum() > 0
+    assert term.weight.grad[0, 6:9].abs().sum() > 0  # the rows' stratum
+    assert not term.weight.grad[0, 3:6].any() and not term.weight.grad[0, 9:].any()
+    groups = embedding.pair_groups(model, config, False, False)
+    assert [g["weight_decay"] for g in groups[1:]] == [0.5]
+    assert groups[1]["params"][0] is term.weight
+
+
+def test_the_study_draw_gives_every_study_the_same_share_of_the_lines():
+    data = scored_world()
+    few = data.rows["model_id"].isin(["train0", "train1"])
+    data.rows = data.rows.assign(study_id=np.where(few, "A", "B"))
+    pairs = embedding.pair_rows(data, stage_two(line_draw="study"))
+    rates = dict(zip(sorted(pairs.draws), pairs.line_rates.tolist()))
+    at = {name: data.lines.index(name) for name in ("train0", "train2")}
+    assert rates[at["train0"]] == pytest.approx(1 / 4)
+    assert rates[at["train2"]] == pytest.approx(1 / 12)
+    assert embedding.pair_rows(data, TWO_PART_CONFIG).line_rates is None
+    picked = embedding.step_lines(
+        pairs, stage_two(line_draw="study", lines_per_step=400),
+        torch.Generator().manual_seed(0),
+    )  # fmt: skip
+    share = np.isin(picked, [data.lines.index(f"train{i}") for i in (0, 1)]).mean()
+    assert 0.4 < share < 0.6
+
+
+def test_mining_takes_the_hard_not_called_rows_inside_the_class_balance():
+    data = scored_world()
+    config = stage_two(mining=MINING)
+    pairs = embedding.pair_rows(data, config)
+    line = sorted(pairs.draws)[0]
+    called, _, other, _ = pairs.mining.sides[line]
+    assert (pairs.label[called] == 1).all() and (pairs.label[other] == 0).all()
+    loss = torch.arange(len(data.rows), dtype=torch.float32)  # of a row: its position
+    generator = torch.Generator().manual_seed(0)
+    at, mined = embedding.mined_rows(
+        pairs, line, config, generator, float("inf"), lambda rows: loss[rows]
+    )
+    assert len(at) == 64 and (pairs.label[at[:32]] == 1).all()
+    assert sorted(mined.tolist()) == other.sort().values[-32:].tolist()
+
+    def unread(rows):
+        raise AssertionError("a hardness of 0 does not read the model")
+
+    _, even = embedding.mined_rows(pairs, line, config, generator, 0.0, unread)
+    assert len(set(even.tolist())) == 32 and set(even.tolist()) <= set(other.tolist())
+    # every row of the line, no class ratio: OHEM as in the paper
+    plain = stage_two(mining=MINING | {"scope": "every_row"})
+    at, mined = embedding.mined_rows(
+        pairs, line, plain, generator, float("inf"), lambda rows: loss[rows]
+    )
+    every = torch.cat([called, other]).sort().values
+    assert sorted(at.tolist()) == sorted(mined.tolist()) == every[-64:].tolist()
+    # a pool that is not larger than the rows to keep is taken whole
+    small = stage_two(mining=MINING, rows_per_line=2 * len(other))
+    _, whole = embedding.mined_rows(pairs, line, small, generator, 1.0, unread)
+    assert sorted(whole.tolist()) == other.sort().values.tolist()
+
+
+def test_the_hardness_rises_over_the_warm_up():
+    finite = {"beta": 2.0, "warmup_epochs": 4}
+    assert [embedding.mining_beta(finite, e) for e in (0, 1, 4, 9)] == [0, 0.5, 2, 2]
+    top = {"beta": float("inf"), "warmup_epochs": 2}
+    assert [embedding.mining_beta(top, e) for e in (0, 1, 2)] == [0, 0, float("inf")]
+
+
+def test_stage_two_with_the_soft_target_and_mining_trains_and_reports_the_mined_rows():
+    data = scored_world()
+    config = stage_two(
+        max_epochs=2, steps_per_epoch=3,
+        soft_target={"ramp_start": 0.9, "cap": 0.5},
+        mining=MINING | {"beta": 1.0, "warmup_epochs": 1},
+    )  # fmt: skip
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    train = torch.tensor(training_rows(data.rows))
+    soft = (pairs.target > 0) & (pairs.target < 1)
+    assert soft.any() and not soft[~train].any() and pairs.target[soft].max() <= 0.5
+    assert (pairs.target[pairs.label == 1] == 1).all()
+    assert embedding.pair_rows(data, TWO_PART_CONFIG).target is None
+    plain = embedding.pair_loss(
+        model, data, embedding.pair_rows(data, TWO_PART_CONFIG), TWO_PART_CONFIG,
+        torch.Generator().manual_seed(0),
+    )  # fmt: skip
+    records = []
+    mined = embedding.pair_loss(
+        model, data, pairs, config, torch.Generator().manual_seed(0), 3, records
+    )
+    assert torch.isfinite(mined) and mined != plain
+    assert len(records) == 4 and all(r["not_called"] == 32 for r in records)
+    _, _, history = embedding.fit_pairs(
+        model, data, pairs, config, torch.Generator().manual_seed(0), None
+    )
+    assert len(history) == 2
+    for epoch in history:
+        assert epoch["mined_called"] == 0 and epoch["mined_studies"] == {"S": 1.0}
+        assert 0 <= epoch["mined_near_miss"] <= 1 and 0 <= epoch["mined_target"] <= 0.5
+
+
+def test_the_root_cause_keys_are_checked(tmp_path):
+    text = Path("configs/sl/encoder_stack_decoupled.yaml").read_text()
+    mining = "  mining: {pool: %s, beta: 1.0, warmup_epochs: 0, scope: %s}\n"
+    lookup = "  pair_lookup: {by_study: %s, weight_decay: 0.0}\n"
+    for old, new, match in [
+        ("  mining: null\n", mining % (1, "not_called"), "pool"),
+        ("  mining: null\n", mining % (8, "some"), "scope"),
+        ("  soft_target: null\n", "  soft_target: {ramp_start: 1.0, cap: 0.5}\n",
+         "ramp_start"),
+        ("  line_draw: line\n", "  line_draw: screen\n", "line_draw"),
+        ("  pair_lookup: null\n", lookup % 1, "by_study"),
+        ("  head: decoupled\n", "  head: linear\n", "decoupled"),
+    ]:  # fmt: skip
+        source = text
+        if match == "decoupled":  # the lookup on a head that is not in two parts
+            source = text.replace("  pair_lookup: null\n", lookup % "false")
+        assert old in source
+        path = tmp_path / "config.yaml"
+        path.write_text(source.replace(old, new))
+        with pytest.raises(ValueError, match=match):
+            embedding.load_config(path)

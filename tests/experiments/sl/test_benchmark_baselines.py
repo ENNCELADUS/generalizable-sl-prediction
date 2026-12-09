@@ -775,3 +775,26 @@ def test_the_idgap_w2r_config_names_only_scorers_the_harness_knows():
         assert (name, f"{name}_other_lines") in pairs
         if tag == "idgap_w2r":
             assert (name, f"encoder_stack_decoupled_s{seed}") in pairs
+
+
+def test_the_root_cause_configs_load_and_name_three_seeds_of_each_arm():
+    from pathlib import Path
+
+    from src.experiments.sl import late_fusion
+    from src.experiments.sl.embedding import load_config as load_arm
+
+    root = Path("configs/sl")
+    arms = sorted(p.stem for p in root.glob("rootcause_*.yaml"))
+    assert len(arms) == 9
+    base = load_arm(root / "encoder_stack_decoupled.yaml")
+    for arm in arms:  # each arm is the default with a change in the model or stage two
+        config = load_arm(root / f"{arm}.yaml")
+        same = [k for k in base if k not in ("model", "stage_two")]
+        assert {k: config[k] for k in same} == {k: base[k] for k in same}
+        assert config != base
+    harness = load_config(root / "benchmark_rootcause.yaml")
+    runs = {f"{arm}_s{seed}" for arm in arms for seed in range(3)}
+    assert runs < set(harness["extra_scores"])
+    assert all(f"_seed{name[-1]}_" in harness["extra_scores"][name] for name in runs)
+    report = late_fusion.load_config(root / "late_fusion_rootcause.yaml")["runs"]
+    assert len(report) == 10 and all(len(runs) == 3 for runs in report.values())

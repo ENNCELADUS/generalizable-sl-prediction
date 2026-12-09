@@ -40,6 +40,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  pair_lookup: null
   pair_channels: {}
   gene_context_inputs: {}
   context_inputs: {mirna: {components: 32, merge: gate, table: data/sl_gene_in_line/v2/line_inputs/mirna.parquet}}
@@ -71,6 +72,9 @@ stage_two:
   clip_norm: null
   ema_decay: null
   cross_line: null
+  soft_target: null
+  mining: null
+  line_draw: line
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

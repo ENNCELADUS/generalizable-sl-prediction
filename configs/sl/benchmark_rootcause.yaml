@@ -1,0 +1,77 @@
+# Root-cause improvement plan (docs/specs/2026-12-09-sl-root-cause-improvement-design.md), the arms of its §4 and §4.1:
+# the base (`--tag idgap_w1`) and each arm (`--tag rootcause`) at seeds 0 to 2, with the paired difference of each arm to the
+# base at the same seed and the scores on the training rows.
+#   hpc/run.sh sl-baselines configs/sl/benchmark_rootcause.yaml --run-id benchmark_rootcause_seeds012  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  encoder_stack_decoupled_s0: outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s1: outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding.parquet
+  encoder_stack_decoupled_s2: outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding.parquet
+  rootcause_soft_target_s0: outputs/sl/embedding/rootcause_soft_target_seed0_rootcause/scores/embedding.parquet
+  rootcause_soft_target_s1: outputs/sl/embedding/rootcause_soft_target_seed1_rootcause/scores/embedding.parquet
+  rootcause_soft_target_s2: outputs/sl/embedding/rootcause_soft_target_seed2_rootcause/scores/embedding.parquet
+  rootcause_soft_target_mining_s0: outputs/sl/embedding/rootcause_soft_target_mining_seed0_rootcause/scores/embedding.parquet
+  rootcause_soft_target_mining_s1: outputs/sl/embedding/rootcause_soft_target_mining_seed1_rootcause/scores/embedding.parquet
+  rootcause_soft_target_mining_s2: outputs/sl/embedding/rootcause_soft_target_mining_seed2_rootcause/scores/embedding.parquet
+  rootcause_soft_target_ohem_s0: outputs/sl/embedding/rootcause_soft_target_ohem_seed0_rootcause/scores/embedding.parquet
+  rootcause_soft_target_ohem_s1: outputs/sl/embedding/rootcause_soft_target_ohem_seed1_rootcause/scores/embedding.parquet
+  rootcause_soft_target_ohem_s2: outputs/sl/embedding/rootcause_soft_target_ohem_seed2_rootcause/scores/embedding.parquet
+  rootcause_mining_hard_labels_s0: outputs/sl/embedding/rootcause_mining_hard_labels_seed0_rootcause/scores/embedding.parquet
+  rootcause_mining_hard_labels_s1: outputs/sl/embedding/rootcause_mining_hard_labels_seed1_rootcause/scores/embedding.parquet
+  rootcause_mining_hard_labels_s2: outputs/sl/embedding/rootcause_mining_hard_labels_seed2_rootcause/scores/embedding.parquet
+  rootcause_ohem_plain_s0: outputs/sl/embedding/rootcause_ohem_plain_seed0_rootcause/scores/embedding.parquet
+  rootcause_ohem_plain_s1: outputs/sl/embedding/rootcause_ohem_plain_seed1_rootcause/scores/embedding.parquet
+  rootcause_ohem_plain_s2: outputs/sl/embedding/rootcause_ohem_plain_seed2_rootcause/scores/embedding.parquet
+  rootcause_pair_lookup_pooled_s0: outputs/sl/embedding/rootcause_pair_lookup_pooled_seed0_rootcause/scores/embedding.parquet
+  rootcause_pair_lookup_pooled_s1: outputs/sl/embedding/rootcause_pair_lookup_pooled_seed1_rootcause/scores/embedding.parquet
+  rootcause_pair_lookup_pooled_s2: outputs/sl/embedding/rootcause_pair_lookup_pooled_seed2_rootcause/scores/embedding.parquet
+  rootcause_pair_lookup_study_s0: outputs/sl/embedding/rootcause_pair_lookup_study_seed0_rootcause/scores/embedding.parquet
+  rootcause_pair_lookup_study_s1: outputs/sl/embedding/rootcause_pair_lookup_study_seed1_rootcause/scores/embedding.parquet
+  rootcause_pair_lookup_study_s2: outputs/sl/embedding/rootcause_pair_lookup_study_seed2_rootcause/scores/embedding.parquet
+  rootcause_geneeffect_weights_s0: outputs/sl/embedding/rootcause_geneeffect_weights_seed0_rootcause/scores/embedding.parquet
+  rootcause_geneeffect_weights_s1: outputs/sl/embedding/rootcause_geneeffect_weights_seed1_rootcause/scores/embedding.parquet
+  rootcause_geneeffect_weights_s2: outputs/sl/embedding/rootcause_geneeffect_weights_seed2_rootcause/scores/embedding.parquet
+  rootcause_study_balanced_s0: outputs/sl/embedding/rootcause_study_balanced_seed0_rootcause/scores/embedding.parquet
+  rootcause_study_balanced_s1: outputs/sl/embedding/rootcause_study_balanced_seed1_rootcause/scores/embedding.parquet
+  rootcause_study_balanced_s2: outputs/sl/embedding/rootcause_study_balanced_seed2_rootcause/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  - [rootcause_soft_target_s0, encoder_stack_decoupled_s0]
+  - [rootcause_soft_target_s1, encoder_stack_decoupled_s1]
+  - [rootcause_soft_target_s2, encoder_stack_decoupled_s2]
+  - [rootcause_soft_target_mining_s0, encoder_stack_decoupled_s0]
+  - [rootcause_soft_target_mining_s1, encoder_stack_decoupled_s1]
+  - [rootcause_soft_target_mining_s2, encoder_stack_decoupled_s2]
+  - [rootcause_soft_target_ohem_s0, encoder_stack_decoupled_s0]
+  - [rootcause_soft_target_ohem_s1, encoder_stack_decoupled_s1]
+  - [rootcause_soft_target_ohem_s2, encoder_stack_decoupled_s2]
+  - [rootcause_mining_hard_labels_s0, encoder_stack_decoupled_s0]
+  - [rootcause_mining_hard_labels_s1, encoder_stack_decoupled_s1]
+  - [rootcause_mining_hard_labels_s2, encoder_stack_decoupled_s2]
+  - [rootcause_ohem_plain_s0, encoder_stack_decoupled_s0]
+  - [rootcause_ohem_plain_s1, encoder_stack_decoupled_s1]
+  - [rootcause_ohem_plain_s2, encoder_stack_decoupled_s2]
+  - [rootcause_pair_lookup_pooled_s0, encoder_stack_decoupled_s0]
+  - [rootcause_pair_lookup_pooled_s1, encoder_stack_decoupled_s1]
+  - [rootcause_pair_lookup_pooled_s2, encoder_stack_decoupled_s2]
+  - [rootcause_pair_lookup_study_s0, encoder_stack_decoupled_s0]
+  - [rootcause_pair_lookup_study_s1, encoder_stack_decoupled_s1]
+  - [rootcause_pair_lookup_study_s2, encoder_stack_decoupled_s2]
+  - [rootcause_geneeffect_weights_s0, encoder_stack_decoupled_s0]
+  - [rootcause_geneeffect_weights_s1, encoder_stack_decoupled_s1]
+  - [rootcause_geneeffect_weights_s2, encoder_stack_decoupled_s2]
+  - [rootcause_study_balanced_s0, encoder_stack_decoupled_s0]
+  - [rootcause_study_balanced_s1, encoder_stack_decoupled_s1]
+  - [rootcause_study_balanced_s2, encoder_stack_decoupled_s2]
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true

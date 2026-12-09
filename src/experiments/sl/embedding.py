@@ -163,6 +163,28 @@ zero-initialised bias-free linear term in its own optimizer group with its
 ``weight_decay`` in both phases of stage two, recorded in ``head_parts`` and
 ``counts``. Needs ``model.head: decoupled`` and ``line_term: null``.
 
+The root-cause plan (``docs/specs/2026-12-09-sl-root-cause-improvement-design.md``
+§4 and §4.1; the row values are in ``src.experiments.sl.row_values``, each from the
+training rows alone). ``model.pair_lookup`` (``null`` for none; ``by_study``,
+``weight_decay``): the score adds a zero-start linear term, as a pair channel named
+``pair_lookup``, on what the other training lines say of the row's pair: its SL
+fraction, its mean oriented continuous score and a flag, over every study; with
+``by_study``, also over the row's own study, with weights of their own for each
+stratum (``second_order.key_strata``). A training row never reads its own line; the
+term is the same on every input of a line, so every control keeps it.
+``stage_two.soft_target`` (``null`` for none; ``ramp_start``, ``cap``): the target of
+the pair loss of a not-called training row is ``cap`` times the ramp of its oriented
+continuous score's percentile among the not-called rows of its screen, from
+``ramp_start`` to the top; the draws
+and the benchmark labels do not change. ``stage_two.mining`` (``null`` for none;
+``pool``, ``beta``, ``warmup_epochs``, ``scope``): online hard example mining
+(``mined_rows``), with its telemetry in each epoch of the history
+(``mining_telemetry``); the warm-up starts again in each phase of stage two.
+``stage_two.line_draw``: ``line``, a step draws its lines evenly; ``study``, it draws
+a study evenly and then one of the study's training lines (the rows of the drawn line
+are still those of all its studies). The soft target and the mining need
+``line_term: null``.
+
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
 is the mean of ``phi2`` over the SL training lines (``Data.training_lines``, every
@@ -205,8 +227,10 @@ from __future__ import annotations
 import argparse
 import copy
 import functools
+import itertools
 import json
 import logging
+import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -234,6 +258,12 @@ from src.experiments.sl.conditional import (
     training_rows,
     write_scores,
 )
+from src.experiments.sl.row_values import (
+    lookup_width,
+    other_line_values,
+    pair_lookup,
+    soft_target,
+)
 from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
     CENTERED,
@@ -258,7 +288,7 @@ SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
               "input_norm", "state_norm", "cell_token_zero_start",
               "gene_context_inputs", "context_inputs", "knowledge_context",
-              "pair_features", "pair_channels"},
+              "pair_features", "pair_channels", "pair_lookup"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups", "components"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "clip_norm", "warmup_steps", "basal_weight_decay", "basal_part",
@@ -266,9 +296,17 @@ SECTIONS = {
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "cross_line",
-                  "geneeffect_weights"},
+                  "soft_target", "mining", "line_draw", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
+#: The name of the pair lookup's term among the model's pair channel terms.
+LOOKUP = "pair_lookup"
+#: ``stage_two.mining.scope``: the not-called half of a line's rows, or every row
+#: of the line with no class ratio (OHEM as in Shrivastava 2016).
+MINING_SCOPES = ("not_called", "every_row")
+#: The mining telemetry counts a not-called row as a near miss above this percentile
+#: of the oriented score among the not-called rows of its screen.
+NEAR_MISS = 0.9
 #: The name of the wide expression among a line's gene-level tables (``Line.genes``).
 WIDE = "wide_expression"
 #: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
@@ -356,6 +394,58 @@ def load_config(path: Path) -> dict[str, Any]:
     if channels and (model["head"] != "decoupled" or term is not None):
         raise ValueError(
             "model.pair_channels needs model.head: decoupled and line_term: null"
+        )
+    if LOOKUP in channels:
+        raise ValueError(f"model.pair_channels: {LOOKUP} names model.pair_lookup")
+    lookup, two = model["pair_lookup"], config["stage_two"]
+    if lookup is not None:
+        require_keys(lookup, {"by_study", "weight_decay"}, "model.pair_lookup")
+        rate = lookup["weight_decay"]
+        if (
+            not isinstance(lookup["by_study"], bool)
+            or isinstance(rate, bool)
+            or not isinstance(rate, (int, float))
+            or not 0 <= rate < float("inf")
+        ):
+            raise ValueError(
+                "model.pair_lookup: by_study true or false, weight_decay a finite "
+                "number, 0 or above"
+            )
+        if model["head"] != "decoupled" or term is not None:
+            raise ValueError(
+                "model.pair_lookup needs model.head: decoupled and line_term: null"
+            )
+    soft, mining = two["soft_target"], two["mining"]
+    if soft is not None:
+        require_keys(soft, {"ramp_start", "cap"}, "stage_two.soft_target")
+        if not (0 <= soft["ramp_start"] < 1 and 0 <= soft["cap"] <= 1):
+            raise ValueError(
+                "stage_two.soft_target: ramp_start in [0, 1), cap in [0, 1]"
+            )
+    if mining is not None:
+        require_keys(
+            mining, {"pool", "beta", "warmup_epochs", "scope"}, "stage_two.mining"
+        )
+        if mining["scope"] not in MINING_SCOPES:
+            raise ValueError(f"stage_two.mining.scope: one of {MINING_SCOPES}")
+        if (
+            not isinstance(mining["pool"], int)
+            or mining["pool"] < 2
+            or not isinstance(mining["warmup_epochs"], int)
+            or mining["warmup_epochs"] < 0
+            or isinstance(mining["beta"], bool)
+            or not mining["beta"] > 0
+        ):
+            raise ValueError(
+                "stage_two.mining: pool a whole number of 2 or more, beta above 0 "
+                "(.inf: the top rows), warmup_epochs a whole number, 0 or above"
+            )
+    if two["line_draw"] not in ("line", "study"):
+        raise ValueError("stage_two.line_draw: line or study")
+    if term is not None and (soft is not None or mining is not None):
+        raise ValueError(
+            "stage_two.soft_target and stage_two.mining need line_term: null (the "
+            "line term has a loss of its own)"
         )
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
@@ -618,7 +708,14 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         line_input="model" if term is None else term["input"],
         pair_in_line=PAIR_WIDTH if term is not None and term["pair_in_line"] else 0,
         pair_features=data.pair_wide is not None,
-        pair_channels={n: t.shape[2] for n, t in data.pair_channels.items()},
+        pair_channels={
+            **{n: t.shape[2] for n, t in data.pair_channels.items()},
+            **(
+                {}
+                if config["model"]["pair_lookup"] is None
+                else {LOOKUP: lookup_width(config["model"]["pair_lookup"]["by_study"])}
+            ),
+        },
         fusion=config["model"]["fusion"],
         mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
@@ -901,7 +998,9 @@ def row_scores(
 ) -> Tensor:
     """The SL logit of the row positions ``at`` read on ``tokens``; ``features``:
     ``line_features`` of those tokens; with ``tokens.channels``, also each channel's
-    rows at ``pairs.pair[at]``. A centred head on one line also reads the two
+    rows at ``pairs.pair[at]``; with ``pairs.lookup``, also the pair lookup of the
+    rows (the same on every input of the line, so every control keeps it). A centred
+    head on one line also reads the two
     genes' gene-level inputs in the training lines of its reference block."""
     a, b, flag = pairs.a[at], pairs.b[at], pairs.combinatorial[at]
     reference = tokens.reference if model.head_form in CENTERED else None
@@ -910,6 +1009,8 @@ def row_scores(
         if tokens.channels is None
         else {n: t[pairs.pair[at]].float() for n, t in tokens.channels.items()}
     )
+    if pairs.lookup is not None:
+        channels = {**(channels or {}), LOOKUP: pairs.lookup[at]}
     return model.pair(
         u[a], u[b], flag, tokens, tokens.of(a), tokens.of(b),
         None if features is None else features(a, b, flag),
@@ -1190,10 +1291,32 @@ def cross_line_examples(rows: pd.DataFrame) -> list[tuple[np.ndarray, np.ndarray
 
 
 @dataclass
+class MiningRows:
+    """With ``stage_two.mining``: each training line's called rows and not-called
+    rows with their draw rates (CPU), and what the telemetry of the mined rows
+    reads, for each row on the device: ``near``, a not-called row above the
+    ``NEAR_MISS`` percentile of the oriented score among the not-called rows of its
+    screen; ``other``, the SL fraction of
+    its pair in its study's other training lines (0 without one); ``study``, its
+    study's position in ``studies``."""
+
+    sides: dict[int, tuple[Tensor, Tensor, Tensor, Tensor]]
+    near: Tensor
+    other: Tensor
+    study: Tensor
+    studies: list[str]
+
+
+@dataclass
 class PairRows:
     """Row-level tensors on the device, each training line's rows with the
     benchmark's weights as draw rates, and each study's cross-line examples
-    (``cross_line_examples``; empty without a cross-line loss)."""
+    (``cross_line_examples``; empty without a cross-line loss). ``target``: the
+    target of the pair loss with ``stage_two.soft_target`` (None: the label).
+    ``lookup``: the pair lookup of each row with ``model.pair_lookup``.
+    ``line_rates``: with ``stage_two.line_draw: study``, the draw rate of each line
+    of ``draws`` in sorted order (None: every line equal). ``mining``:
+    ``MiningRows``."""
 
     line: Tensor
     a: Tensor
@@ -1203,6 +1326,10 @@ class PairRows:
     draws: dict[int, tuple[Tensor, Tensor]]  # line -> (row positions, rates), CPU
     cross: list[tuple[Tensor, Tensor]]  # study -> (positions with the call, without)
     pair: Tensor | None = None
+    target: Tensor | None = None
+    lookup: Tensor | None = None
+    line_rates: Tensor | None = None
+    mining: MiningRows | None = None
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1229,6 +1356,47 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         int(line): (torch.tensor(at.index.to_numpy()), torch.tensor(at.to_numpy()))
         for line, at in weight.groupby(chosen["line"].to_numpy())
     }
+    two, spec = config["stage_two"], config["model"]["pair_lookup"]
+    target = lookup = line_rates = mining = None
+    if two["soft_target"] is not None:
+        target = torch.tensor(
+            soft_target(
+                rows, keep, float(two["soft_target"]["ramp_start"]),
+                float(two["soft_target"]["cap"]),
+            ).astype(np.float32),
+            device=device,
+        )  # fmt: skip
+    if spec is not None:
+        lookup = torch.tensor(
+            pair_lookup(
+                rows, keep, spec["by_study"],
+                rows["stratum"].to_numpy() if spec["by_study"] else None,
+            ),
+            device=device,
+        )  # fmt: skip
+    if two["line_draw"] == "study":
+        # a study drawn evenly, then one of its training lines evenly
+        rate = pd.Series(0.0, index=sorted(draws))
+        for members in chosen.groupby("study_id")["line"].unique():
+            rate[members] += 1 / len(members)
+        line_rates = torch.tensor((rate / rate.sum()).to_numpy())
+    if two["mining"] is not None:
+        called = torch.from_numpy(rows["label"].to_numpy() == 1)
+        study, studies = pd.factorize(rows["study_id"])
+        near = (soft_target(rows, keep, NEAR_MISS, 1.0) > 0) & ~called.numpy()
+        mining = MiningRows(
+            sides={
+                line: (at[called[at]], rates[called[at]],
+                       at[~called[at]], rates[~called[at]])
+                for line, (at, rates) in draws.items()
+            },
+            near=torch.tensor(near, device=device),
+            other=torch.tensor(
+                other_line_values(rows, keep, True)[:, 0], device=device
+            ),
+            study=torch.tensor(study, device=device),
+            studies=[str(s) for s in studies],
+        )  # fmt: skip
     return PairRows(
         line=torch.tensor(rows["line"].to_numpy(), device=device),
         a=torch.tensor(rows["a"].to_numpy(), device=device),
@@ -1242,26 +1410,106 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         pair=torch.tensor(rows["pair"].to_numpy(), dtype=torch.long, device=device)
         if data.pair_channels
         else None,
+        target=target,
+        lookup=lookup,
+        line_rates=line_rates,
+        mining=mining,
     )
+
+
+def step_lines(
+    pairs: PairRows, config: Mapping[str, Any], generator: torch.Generator
+) -> list[int]:
+    """The ``lines_per_step`` training lines of one step: drawn evenly, or at
+    ``pairs.line_rates`` (``stage_two.line_draw: study``)."""
+    lines = sorted(pairs.draws)
+    count = int(config["stage_two"]["lines_per_step"])
+    if pairs.line_rates is None:
+        picks = torch.randint(len(lines), (count,), generator=generator)
+    else:
+        picks = torch.multinomial(
+            pairs.line_rates, count, replacement=True, generator=generator
+        )
+    return [lines[pick] for pick in picks.tolist()]
 
 
 def step_rows(
     data: Data, pairs: PairRows, config: Mapping[str, Any], generator: torch.Generator
 ) -> Iterator[tuple[int, Tensor]]:
-    """The lines and row positions of one step: ``lines_per_step`` training lines
-    drawn evenly, ``rows_per_line`` rows of each drawn at the benchmark's weights."""
+    """The lines and row positions of one step: the lines of ``step_lines``,
+    ``rows_per_line`` rows of each drawn at the benchmark's weights."""
     train = config["stage_two"]
-    lines = sorted(pairs.draws)
-    for pick in torch.randint(
-        len(lines), (int(train["lines_per_step"]),), generator=generator
-    ).tolist():
-        positions, rates = pairs.draws[lines[pick]]
-        yield lines[pick], positions[
+    for line in step_lines(pairs, config, generator):
+        positions, rates = pairs.draws[line]
+        yield line, positions[
             torch.multinomial(
                 rates, int(train["rows_per_line"]), replacement=True,
                 generator=generator,
             )
         ].to(data.device)  # fmt: skip
+
+
+def mining_beta(mining: Mapping[str, Any], epoch: int) -> float:
+    """The hardness weight of ``mined_rows`` after ``epoch`` finished epochs of the
+    phase: it rises evenly from 0 to ``beta`` over ``warmup_epochs``; an infinite
+    ``beta`` (the top rows) starts after them."""
+    beta, warm = float(mining["beta"]), int(mining["warmup_epochs"])
+    if epoch >= warm:
+        return beta
+    return 0.0 if math.isinf(beta) else beta * epoch / warm
+
+
+def mined_rows(
+    pairs: PairRows,
+    line: int,
+    config: Mapping[str, Any],
+    generator: torch.Generator,
+    beta: float,
+    loss_of: Callable[[Tensor], Tensor],
+) -> tuple[Tensor, Tensor]:
+    """The row positions of one line of a mining step, and those of them that were
+    mined (CPU). Online hard example mining (Shrivastava 2016) with a bounded
+    hardness: a pool of candidate rows without repeats, the loss of each from the
+    current model (``loss_of``, no gradient), and the rows with the largest
+    ``beta * loss + Gumbel noise`` kept; ``beta`` 0 is an even draw from the pool
+    (the model is not read), an infinite ``beta`` the top rows by loss.
+    ``scope: not_called`` keeps the benchmark's class balance: half of
+    ``rows_per_line`` is called rows drawn as in ``step_rows``, and the other half
+    is mined from ``pool`` times as many not-called rows drawn at the benchmark's
+    rates. ``scope: every_row`` has no class ratio: ``rows_per_line`` rows mined
+    from ``pool`` times as many rows of the line drawn evenly. A pool that is not
+    larger than the rows to keep is taken whole."""
+    train, mining = config["stage_two"], config["stage_two"]["mining"]
+    rows = int(train["rows_per_line"])
+    called, called_rates, other, other_rates = pairs.mining.sides[line]
+    if mining["scope"] == "every_row":
+        keep, fixed = rows, called[:0]
+        every = torch.cat([called, other])
+        pool = every[torch.randperm(len(every), generator=generator)]
+        pool = pool[: int(mining["pool"]) * keep]
+    else:
+        keep = rows // 2
+        fixed = called[
+            torch.multinomial(
+                called_rates, rows - keep, replacement=True, generator=generator
+            )
+        ]
+        pool = other[
+            torch.multinomial(
+                other_rates, min(len(other), int(mining["pool"]) * keep),
+                replacement=False, generator=generator,
+            )
+        ]  # fmt: skip
+    if len(pool) > keep:
+        draw = torch.rand(len(pool), generator=generator).clamp(1e-12, 1 - 1e-7)
+        noise = -torch.log(-torch.log(draw))  # Gumbel
+        if beta == 0:
+            value = noise
+        else:
+            loss = loss_of(pool).detach().cpu().double()
+            value = loss if math.isinf(beta) else beta * loss + noise
+        pool = pool[value.topk(keep).indices]
+    return torch.cat([fixed, pool]), pool
 
 
 def pair_loss(
@@ -1270,34 +1518,103 @@ def pair_loss(
     pairs: PairRows,
     config: Mapping[str, Any],
     generator: torch.Generator,
+    step: int = 0,
+    telemetry: list[dict[str, Any]] | None = None,
 ) -> Tensor:
-    """Binary cross-entropy of one step (``step_rows``), each line equal. With
-    ``stage_two.cross_line``, plus its ``weight`` times ``cross_line_loss`` of the
-    model's score."""
-    cells = config["cells"]
+    """Binary cross-entropy of one step (``step_rows``), each line equal, on the
+    label or, with ``stage_two.soft_target``, on ``pairs.target``. With
+    ``stage_two.mining``, the rows of each line are those of ``mined_rows`` at the
+    ``mining_beta`` of the epoch of ``step`` (the count of steps of the phase before
+    this one), read on the cells of the step, and ``telemetry`` gets one record of
+    the mined rows for each line. With ``stage_two.cross_line``, plus its ``weight``
+    times ``cross_line_loss`` of the model's score."""
+    cells, train = config["cells"], config["stage_two"]
     u = model.gene_vectors()
+    target = pairs.label if pairs.target is None else pairs.target
 
     def score(at: Tensor, tokens: Line) -> Tensor:
         features = line_features(model, data, u, tokens, config)
         return row_scores(model, pairs, u, at, tokens, features)
 
-    losses = []
-    for line, at in step_rows(data, pairs, config, generator):
-        tokens = one_line(
+    def tokens_of(line: int) -> Line:
+        return one_line(
             model, data, line, int(cells["per_step"]), generator,
             float(cells["dropout"]),
         )  # fmt: skip
-        losses.append(
-            F.binary_cross_entropy_with_logits(score(at, tokens), pairs.label[at])
-        )
+
+    losses = []
+    if train["mining"] is None:
+        for line, at in step_rows(data, pairs, config, generator):
+            scores = score(at, tokens_of(line))
+            losses.append(F.binary_cross_entropy_with_logits(scores, target[at]))
+    else:
+        beta = mining_beta(train["mining"], step // int(train["steps_per_epoch"]))
+        chunk = int(config["eval"]["rows_per_chunk"])
+        for line in step_lines(pairs, config, generator):
+            tokens = tokens_of(line)
+
+            def loss_of(at: Tensor) -> Tensor:
+                with torch.no_grad():
+                    return torch.cat([
+                        F.binary_cross_entropy_with_logits(
+                            score(part, tokens), target[part], reduction="none"
+                        )
+                        for part in at.to(data.device).split(chunk)
+                    ])  # fmt: skip
+
+            at, mined = mined_rows(pairs, line, config, generator, beta, loss_of)
+            at = at.to(data.device)
+            scores = score(at, tokens)
+            losses.append(F.binary_cross_entropy_with_logits(scores, target[at]))
+            if telemetry is not None:
+                telemetry.append(mining_record(pairs, mined.to(data.device), target))
     loss = torch.stack(losses).mean()
-    cross = config["stage_two"]["cross_line"]
+    cross = train["cross_line"]
     if cross is None:
         return loss
     return loss + float(cross["weight"]) * cross_line_loss(
         model, data, pairs, config, generator, int(cross["examples_per_step"]),
         lambda at, line, tokens: score(at, tokens),
     )  # fmt: skip
+
+
+def mining_record(pairs: PairRows, mined: Tensor, target: Tensor) -> dict[str, Any]:
+    """Sums over the mined rows of one line of one step (``mining_telemetry``)."""
+    rows = pairs.mining
+    plain = mined[pairs.label[mined] == 0]
+    return {
+        "rows": len(mined),
+        "not_called": len(plain),
+        "near": int(rows.near[plain].sum()),
+        "other": float(rows.other[plain].sum()),
+        "target": float(target[plain].sum()),
+        "study": torch.bincount(rows.study[mined], minlength=len(rows.studies)).cpu(),
+    }
+
+
+def mining_telemetry(
+    records: Sequence[Mapping[str, Any]], studies: Sequence[str]
+) -> dict[str, Any]:
+    """What the mined rows of one epoch are (a report, no rule reads it):
+    ``mined_called``, the share of called rows among them; of the not-called ones,
+    ``mined_near_miss`` (the share in the top of their screen by oriented score),
+    ``mined_other_lines`` (the mean SL fraction of their pairs in the study's other
+    training lines) and ``mined_target`` (their mean target); ``mined_studies``,
+    the share of each study with a mined row."""
+    rows = sum(r["rows"] for r in records)
+    plain = max(sum(r["not_called"] for r in records), 1)
+    study = torch.stack([r["study"] for r in records]).sum(0) / max(rows, 1)
+    return {
+        "mined_called": 1 - sum(r["not_called"] for r in records) / max(rows, 1),
+        "mined_near_miss": sum(r["near"] for r in records) / plain,
+        "mined_other_lines": sum(r["other"] for r in records) / plain,
+        "mined_target": sum(r["target"] for r in records) / plain,
+        "mined_studies": {
+            studies[i]: round(float(share), 4)
+            for i, share in enumerate(study)
+            if share > 0
+        },
+    }
 
 
 @scoring
@@ -1501,7 +1818,10 @@ def pair_groups(
     keeps it: its parameters are a group of their own. The basal read keeps
     ``stage_one.basal_weight_decay`` (``basal_groups``)."""
     train, knowledge = config["stage_two"], config["model"]["knowledge_context"]
-    channels = config["model"]["pair_channels"]
+    channels = {
+        **config["model"]["pair_channels"],
+        LOOKUP: config["model"]["pair_lookup"],
+    }
     channel_ids = {id(p) for p in model.pair_channel_terms.parameters()}
     heads = [p for p in model.head_parameters() if id(p) not in channel_ids]
     groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
@@ -1556,11 +1876,15 @@ def fit_pairs(
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
     )  # fmt: skip
 
+    steps, telemetry = itertools.count(), []
+
     def step() -> Tensor:
         if with_line_term:
             loss = line_term_loss(model, data, pairs, config, generator, train_f=True)
         else:
-            loss = pair_loss(model, data, pairs, config, generator)
+            loss = pair_loss(
+                model, data, pairs, config, generator, next(steps), telemetry
+            )
         if joint:
             genes = torch.randperm(len(data.genes), generator=generator)
             lines = torch.randperm(len(data.fit), generator=generator)
@@ -1572,13 +1896,21 @@ def fit_pairs(
         return loss
 
     scores = line_term_scores if with_line_term else pair_scores
-    return fit_epochs(
+    state, best, history = fit_epochs(
         model, data, config, optimizer, step,
         lambda val: scores(model, data, pairs, val, config),
         int(train["max_epochs"]), int(train["patience"]),
         f"stage two, {'whole model' if joint else 'frozen stage one'}"
         + (" with the line term" if with_line_term else ""),
     )  # fmt: skip
+    per_epoch = int(train["steps_per_epoch"]) * int(train["lines_per_step"])
+    for at, entry in enumerate(history if telemetry else []):
+        entry.update(
+            mining_telemetry(
+                telemetry[at * per_epoch : (at + 1) * per_epoch], pairs.mining.studies
+            )
+        )
+    return state, best, history
 
 
 def line_term_of(
@@ -2563,6 +2895,15 @@ def load_data(
         b=rows["gene_b"].map(gene_at),
         **({} if pair_pos is None else {"pair": pair_pos}),
     )
+    lookup = config["model"]["pair_lookup"]
+    if lookup is not None and lookup["by_study"]:
+        from src.experiments.sl.second_order import key_strata
+
+        rows = rows.assign(
+            stratum=key_strata(
+                rows.assign(combinatorial=rows["design"] != "anchor"), base.reference
+            )
+        )
     data = Data(
         genes=genes,
         lines=lines,

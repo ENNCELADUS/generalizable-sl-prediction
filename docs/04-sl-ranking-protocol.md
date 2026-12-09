@@ -1859,3 +1859,39 @@ What the two Oracles and the contrastive holdout establish independently of cove
 3. **Gate status:** `idgap_combined_r2` is skipped (< 2 deployable arms passed validation), Wave 3 (dual-inhibitor drug
    supervision) is not started, and the default remains Stack-Large alone with the two-part head (§18.2). Next direction
    is the user's decision.
+
+## 20. Root-cause improvement plan: the objective, a pair lookup and the line draw (2026-12-09)
+
+The plan (`docs/specs/2026-12-09-sl-root-cause-improvement-design.md`, local; approved by the user on 2026-12-09)
+replaces the second-order pretraining design. Its diagnostic on the validation and training lines (the default's
+scores, one weight added, harness metrics): the same study's training rows add +0.029 as the training SL fraction,
++0.037 as the mean continuous score and +0.043 as both; 65% to 75% of the validation SL rows of the studies with
+training labels are on pairs that most training lines do not call SL, and no lookup moves them. Nine arms on the
+default (`configs/sl/rootcause_*.yaml`, each the default with one change; three seeds, `--tag rootcause`; code
+`src/experiments/sl/row_values.py` and `embedding.py`):
+
+- **Soft target** (`stage_two.soft_target: {ramp_start: 0.9, cap: 0.5}`). The pair loss of a not-called training row has
+  the target `cap` times the ramp of its oriented continuous score (robust z in the screen, the sign of the study that
+  puts the called rows high) among the not-called rows of its screen, from the 90th percentile to the top. A called row
+  keeps 1. The draws, the benchmark labels and the metrics do not change.
+- **Mining of hard rows** (`stage_two.mining: {pool, beta, warmup_epochs, scope}`; online hard example mining,
+  Shrivastava 2016). `scope: not_called` keeps the class balance: half of a line's rows are called rows drawn as before;
+  the other half are the rows with the largest `beta × loss + Gumbel noise` of a pool of `pool` times as many
+  not-called rows, drawn without repeats at the benchmark's rates and scored by the current model without gradients.
+  `beta: .inf` takes the top rows. `beta` rises from 0 over the warm-up epochs of each phase. `scope: every_row` is
+  the paper's form: a pool drawn evenly over the line's rows, the top rows by loss, no class ratio. Four configs: the
+  soft target with `beta` 1 and with the top rows, the 0/1 target with `beta` 1, and the paper's form. Each epoch of
+  the history reports what the mined rows are (near misses, their pairs' SL fraction in the study's other training
+  lines, the share of each study).
+- **Pair lookup** (`model.pair_lookup: {by_study, weight_decay}`). A zero-start linear term on what the other training
+  lines say of the row's pair: its SL fraction, its mean oriented score and a flag, over every study; with `by_study`,
+  also over the row's own study, with weights of their own for combinatorial paralog pairs, other combinatorial pairs
+  and anchor pairs. A training row never reads its own line; a held-out row reads the training lines only. With
+  `by_study` the model reads the study of a row's screen (the user's decision of 2026-12-09).
+- **GeneEffect weight** (`stage_two.geneeffect_weights: [1.0, 0.1, 0.0]`): one whole-model phase for each weight;
+  validation chooses.
+- **Study-balanced line draw** (`stage_two.line_draw: study`): a step draws a study evenly and then one of its
+  training lines; the rows of the drawn line are those of all its studies.
+
+Reports: `configs/sl/late_fusion_rootcause.yaml` (the mean of three seeds against the default's `idgap_w1` runs) and
+`configs/sl/benchmark_rootcause.yaml` (each arm minus the default at the same seed). No arm has run yet.
