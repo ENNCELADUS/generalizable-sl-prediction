@@ -93,6 +93,8 @@ def test_relations_symmetric():
     np.testing.assert_array_equal(rel[0], rel[2])
     col = {c: rel[0, i] for i, c in enumerate(RELATION_COLUMNS)}
     assert col["is_paralog"] == 0 and rel[4, 0] == 1
+    identity = RELATION_COLUMNS.index("paralog_identity")
+    assert col["paralog_identity"] == 0 and 0 < rel[4, identity] <= 1
     # paralogs of A or B other than A, B: P1..P6, S1
     assert col["log_family_size"] == pytest.approx(np.log1p(7))
     assert col["share_complex"] == 1
@@ -108,6 +110,8 @@ def test_relations_symmetric():
     # a drug anchor: no gene relation at all
     assert rel[6, RELATION_COLUMNS.index("is_paralog")] == 0
     assert rel[6, RELATION_COLUMNS.index("string_space_cosine")] == 0
+    assert col["string_space_present"] == 1
+    assert rel[6, RELATION_COLUMNS.index("string_space_present")] == 0
 
 
 def test_neighbourhood_slot_layout():
@@ -241,10 +245,19 @@ def test_build_writes_relations_and_neighbourhoods(tmp_path):
             "string_info": str(raw / "info.txt"),
             "reporters": str(raw / "sets.npz"),
             "reporter_keys": str(raw / "pairs.parquet"),
+            "second_order_manifest": str(raw / "second_order.json"),
         },
         "train": {"k_max": 16, "string_min_score": 700},
     }
     payload = gi_pretrain.base_payload(config, None)
+    (raw / "second_order.json").write_text(
+        json.dumps({"settings": {"split_sha256": "0" * 64}})
+    )
+    with pytest.raises(ValueError, match="another split"):
+        pair_relations.build(config)
+    (raw / "second_order.json").write_text(
+        json.dumps({"settings": {"split_sha256": payload["split_sha256"]}})
+    )
     sources = out / "gi_sources"
     sources.mkdir(parents=True)
     for name in pair_relations.GI_TABLES:
@@ -277,7 +290,7 @@ def test_build_writes_relations_and_neighbourhoods(tmp_path):
     ]
     assert written["stratum"].tolist() == [1, 1, 1, 2, 2]
     rel = np.load(root / "relations.npy")
-    assert rel.shape == (5, 11)
+    assert rel.shape == (5, len(RELATION_COLUMNS))
     # OLDB maps to BBB through HGNC: the STRING edge AAA-BBB scores 0.9
     assert rel[0, RELATION_COLUMNS.index("string_score")] == pytest.approx(0.9)
     with np.load(root / "nodes_reporters.npz") as nodes:

@@ -19,14 +19,14 @@ def test_build_writes_every_table_and_sorts_head_s1(tmp_path, monkeypatch):
     config["paths"] = {**config["paths"], "out": str(tmp_path)}
     genes = ["AAA", "BBB", "CCC", "DDD"]
     monkeypatch.setattr(gi_sources, "gene_axis", lambda path: genes)
+    monkeypatch.setattr(gi_sources, "stage_one_axis", lambda path: genes)
     monkeypatch.setattr(gi_sources, "human_mapper", lambda path, g: lambda s: s)
     monkeypatch.setattr(gi_sources, "rule_pmids", lambda rules, studies: {"1"})
     monkeypatch.setattr(gi_sources, "guard_lines", lambda *a: None)
     pd.DataFrame({"x": [0]}).to_parquet(tmp_path / "labels.parquet")
     config["labels"] = str(tmp_path / "labels.parquet")
-    c1 = _table([("BBB", "AAA", 1.0)], "C1", model_id="ACH-1").assign(
-        list_id="x|1", combinatorial=False
-    )
+    c1 = _table([("BBB", "AAA", 1.0), ("AAA", "ZZZ", 1.0)], "C1", model_id="ACH-1")
+    c1 = c1.assign(list_id="x|1", combinatorial=False)  # ZZZ is off the axis
     single = _table([("DDD", "CCC", 2.0)], "S1", model_id="ACH-2")
     monkeypatch.setattr(
         gi_sources,
@@ -69,5 +69,6 @@ def test_build_writes_every_table_and_sorts_head_s1(tmp_path, monkeypatch):
     manifest = json.loads((root / "manifest.json").read_text())
     assert manifest["seed"] is None and manifest["training_lines"] == ["ACH-1", "ACH-2"]
     assert manifest["tables"]["S1"]["Billmann2026"]["orientation_pearson"] == 0.1
+    assert manifest["tables"]["C1"]["dropped_off_axis"] == 1
     assert len(manifest["holdout_genes"]) == 0  # round(0.1 * 4) genes
     gi_pretrain.read_manifest(root, gi_pretrain.base_payload(config, None))

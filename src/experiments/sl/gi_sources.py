@@ -54,6 +54,13 @@ def gene_axis(gene_effect: Path) -> list[str]:
     )
 
 
+def stage_one_axis(reporters: Path) -> list[str]:
+    """The prepared stage-one gene axis (the 17,787 genes of the gene sources), as
+    ``pair_relations`` and the node tables read it: a GI row off it has no relations."""
+    with np.load(reporters, allow_pickle=False) as stored:
+        return stored["genes"].astype(str).tolist()
+
+
 def human_mapper(hgnc: Path, genes: list[str]) -> Callable[[str], str]:
     """A published human symbol to its GeneEffect symbol (as the SL benchmark)."""
     table = pd.read_csv(
@@ -94,8 +101,8 @@ def build(config: Mapping[str, Any]) -> None:
     paths = config["paths"]
     split, models = Path(config["split"]), Path(paths["model"])
     identities = Path(config["identities"])
-    genes = gene_axis(Path(paths["gene_effect"]))
-    mapper = human_mapper(Path(paths["hgnc"]), genes)
+    genes = stage_one_axis(Path(paths["reporters"]))
+    mapper = human_mapper(Path(paths["hgnc"]), gene_axis(Path(paths["gene_effect"])))
     holdout = gene_holdout(genes, config["train"]["gene_holdout_share"], HOLDOUT_SEED)
     root = Path(paths["out"]) / "gi_sources"
     root.mkdir(parents=True, exist_ok=True)
@@ -107,6 +114,13 @@ def build(config: Mapping[str, Any]) -> None:
         identities,
         pd.read_csv(paths["rules"]),
     )
+    # the benchmark's rule (pair_relations): gene B on the axis, gene A too when
+    # the pair is combinatorial
+    on_axis = c1["gene_b"].isin(genes) & (
+        ~c1["combinatorial"] | c1["gene_a"].isin(genes)
+    )
+    c1 = c1[on_axis].reset_index(drop=True)
+    c1.attrs = {"dropped_off_axis": int((~on_axis).sum())}
     hap1 = read_billmann(
         Path(paths["billmann"]), mapper, genes, holdout, split, models, identities
     )

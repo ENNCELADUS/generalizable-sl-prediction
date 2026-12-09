@@ -40,7 +40,12 @@ from torch import Tensor
 
 from src.data.io import jsonable, write_json, write_npy, write_npz
 from src.experiments.sl import embedding
-from src.experiments.sl.gi_pretrain import base_payload, file_sha256, write_manifest
+from src.experiments.sl.gi_pretrain import (
+    base_payload,
+    check_second_order,
+    file_sha256,
+    write_manifest,
+)
 from src.model.sl_embedding import CENTERED, WIDTH, GeneLineModel
 
 #: expression, silenced flag, D_hat_stack, V_1A - V_1A(ref)
@@ -177,6 +182,7 @@ def build(config: Mapping[str, Any], seed: int, device: str) -> None:
         model, data, run, torch.Generator().manual_seed(seed)
     )
     paths = config["paths"]
+    check_second_order(config)
     stack = pd.read_parquet(paths["stack_residuals"])
     stack.index = stack.index.astype(str)
     lines, values, report = node_values(

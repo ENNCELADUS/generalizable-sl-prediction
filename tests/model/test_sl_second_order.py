@@ -16,7 +16,7 @@ from src.model.sl_second_order import (
     tail_huber,
 )
 
-ROWS, K, PCA, NODE, REL = 6, 16, 64, 35, 11
+ROWS, K, PCA, NODE, REL = 6, 16, 64, 35, 13
 SOURCES = {"gene_text": 7, "esmc_600m": 5, "string_space": 4}
 HEADS = {"S1": 1, "S2a": 1, "S2b": 1, "S3": 3, "S4": 64}
 

@@ -120,7 +120,7 @@ def _biogrid_mentions(
             stated += [f"CVCL_{i}" for i in ids]
             continue
         value = re.sub(r"\([^)]*\)|\b(?:EFO|BTO|CELLOSAURUS):\S+", " ", value)
-        for part in re.split(r"[,;/]|\band\b", value):
+        for part in re.split(r"[,;/]|\band\b", value, flags=re.IGNORECASE):
             part = _CELL_SUFFIX.sub("", part.strip())
             if part:
                 stated.append(part)
@@ -130,29 +130,38 @@ def _biogrid_mentions(
     return stated, ("" if stated else qualifications)
 
 
-def _resolve(
-    stated: list[str], text: str, index: dict[str, set[str]]
-) -> frozenset[str] | None:
-    """The line IDs of a row; None when a stated name maps to no single line. A stated
-    name maps by its whole normalised form, else by its first word; free text adds the
-    words and word pairs that are a line name exactly (None when such a name can mean
-    two lines)."""
-    lines = set()
-    for name in stated:
-        for key in (_norm(name), _norm(name.split()[0])):
-            hits = index.get(key, set())
-            if len(hits) == 1:
-                lines |= hits
-                break
-        else:
-            return None
+def _scan(text: str, index: dict[str, set[str]]) -> set[str] | None:
+    """The lines whose name is a word or a word pair of ``text``; None when such a
+    name can mean two lines."""
     words = [_norm(w) for w in re.findall(r"[A-Za-z0-9][\w.-]*", text)]
+    lines = set()
     for key in words + [a + b for a, b in zip(words, words[1:])]:
         hits = index.get(key, set()) if len(key) >= 3 else set()
         if len(hits) > 1:
             return None
         lines |= hits
-    return frozenset(lines)
+    return lines
+
+
+def _resolve(
+    stated: list[str], text: str, index: dict[str, set[str]]
+) -> frozenset[str] | None:
+    """The line IDs of a row; None when a stated name maps to no line or can mean two.
+    A stated name maps by its whole normalised form, else to every line named by one
+    of its words or word pairs (all of them: "K562 Jurkat" is two lines, never only
+    the first); free text adds the lines it names the same way."""
+    lines = set()
+    for name in stated:
+        hits = index.get(_norm(name), set())
+        if len(hits) != 1:
+            hits = _scan(name, index)
+            if not hits:
+                return None
+        lines |= hits
+    found = _scan(text, index)
+    if found is None:
+        return None
+    return frozenset(lines | found)
 
 
 def _background(labelled: pd.DataFrame, seed: int) -> pd.DataFrame:

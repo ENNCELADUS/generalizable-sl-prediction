@@ -45,6 +45,7 @@ PATH_KEYS = {
     "wide_expression",
     "reporters",
     "stack_residuals",
+    "second_order_manifest",
     "billmann",
     "slkb",
     "sga_cerevisiae",
@@ -174,6 +175,18 @@ def read_manifest(root: Path, expected: Mapping[str, Any]) -> dict[str, Any]:
                 f"not {str(expected[key])[:80]}"
             )
     return manifest
+
+
+def check_second_order(config: Mapping[str, Any]) -> None:
+    """Raise unless the second-order caches this pipeline reuses (the reporter sets and
+    the stack residuals, ``hpc/run.sh sl-second-order``) were built under this split:
+    a cache of another split can hold a held-out line's GeneEffect."""
+    path = Path(config["paths"]["second_order_manifest"])
+    manifest = read_json(path)
+    if "settings" not in manifest or "split_sha256" not in manifest["settings"]:
+        raise ValueError(f"{path}: no settings.split_sha256")
+    if manifest["settings"]["split_sha256"] != file_sha256(Path(config["split"])):
+        raise ValueError(f"{path.parent} was built under another split")
 
 
 def run_step(

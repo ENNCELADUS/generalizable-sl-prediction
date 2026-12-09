@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 
 RELATION_COLUMNS = [
     "is_paralog",
+    "paralog_identity",
     "log_family_size",
     "share_complex",
     "log1p_shared_complexes",
@@ -44,6 +45,7 @@ RELATION_COLUMNS = [
     "log_min_shared_complex",
     "string_score",
     "string_space_cosine",
+    "string_space_present",
     "log1p_shared_string",
     "string_jaccard",
     "log1p_adamic_adar",
@@ -196,7 +198,7 @@ def relations(
     *,
     min_score: int,
 ) -> np.ndarray:
-    """``(keys, 11)`` float32 in ``RELATION_COLUMNS`` order; ``string_space`` is
+    """``(keys, 13)`` float32 in ``RELATION_COLUMNS`` order; ``string_space`` is
     ``(genes, d)`` on ``genes`` (zero rows for absent genes); a STRING edge is high
     confidence at a combined score >= ``min_score``. A symbol outside every table
     (a drug anchor) has no relation."""
@@ -210,12 +212,14 @@ def relations(
     unit[: len(genes)] = np.divide(
         string_space, norm, out=np.zeros_like(string_space), where=norm > 0
     )
+    has_space = np.linalg.norm(unit, axis=1) > 0
     weight = np.where(graph.degree > 1, 1.0 / np.log(np.maximum(graph.degree, 2)), 0.0)
     a_all, b_all = _positions(keys, graph)
     out = np.zeros((len(keys), len(RELATION_COLUMNS)), dtype=np.float32)
     for lo in range(0, len(keys), CHUNK):
         a, b = a_all[lo : lo + CHUNK], b_all[lo : lo + CHUNK]
-        is_paralog = (_pair_values(graph.paralog, a, b) > 0).astype(np.float64)
+        identity = _pair_values(graph.paralog, a, b)
+        is_paralog = (identity > 0).astype(np.float64)
         pa, pb = graph.paralog[a] > 0, graph.paralog[b] > 0
         family = (
             np.diff(pa.indptr) + np.diff(pb.indptr) - _row_sum(pa.multiply(pb))
@@ -234,6 +238,7 @@ def relations(
         out[lo : lo + CHUNK] = np.column_stack(
             [
                 is_paralog,
+                identity / 100.0,  # percent identity of the Ensembl paralog table
                 np.log1p(family),
                 n_shared > 0,
                 np.log1p(n_shared),
@@ -241,6 +246,7 @@ def relations(
                 np.where(smallest > 0, -np.log(np.where(smallest > 0, smallest, 1)), 0),
                 _pair_values(graph.score, a, b) / 1000.0,
                 (unit[a] * unit[b]).sum(axis=1),
+                has_space[a] & has_space[b],  # a cosine of 0 can mean "no vector"
                 np.log1p(n_common),
                 np.divide(n_common, reach, out=np.zeros(len(a)), where=reach > 0),
                 np.log1p(common @ weight),  # the raw sum has a heavy tail (max ~150)
@@ -453,6 +459,7 @@ def build(config: Mapping[str, Any]) -> None:
     is left out (the benchmark rows the SL model reads leave it out too)."""
     from src.experiments.sl.gi_pretrain import (
         base_payload,
+        check_second_order,
         read_manifest,
         write_manifest,
     )
@@ -467,6 +474,7 @@ def build(config: Mapping[str, Any]) -> None:
     min_score = int(train["string_min_score"])
     out = Path(paths["out"]) / "pair_relations"
     payload = base_payload(config, None)
+    check_second_order(config)
     sources = Path(paths["out"]) / "gi_sources"
     read_manifest(sources, payload)
 

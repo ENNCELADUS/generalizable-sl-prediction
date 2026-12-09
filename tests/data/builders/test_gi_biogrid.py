@@ -158,6 +158,8 @@ def test_curated_refuses_val_test_annotated_rows(world):
         ),
         ("G3", "G4", "Negative Genetic", "1", "Cell Line: Jurkat", "-", "-"),  # val
         ("G5", "G6", "Negative Genetic", "1", "Cell Line: K562/Jurkat", "-", "-"),
+        # a second, held-out line after the first one is never lost
+        ("G35", "G36", "Negative Genetic", "1", "Cell Line: K562 AND Jurkat", "-", "-"),
         (
             "G7",
             "G8",
@@ -216,6 +218,7 @@ def test_curated_refuses_val_test_annotated_rows(world):
     )
     synlethdb = _synlethdb(
         ("G21", "G22", "CRISPR/CRISPRi", "K562;HCT116", "2"),
+        ("G37", "G38", "CRISPR/CRISPRi", "K562, Jurkat", "1"),
         ("G23", "G24", "CRISPR/CRISPRi", "HELAS3", "2"),  # test
         ("G25", "G26", "CRISPR/CRISPRi", "LAML", "2"),  # not a line we can map
         ("G27", "G28", "CRISPR/CRISPRi", "", "2"),  # PMID 2 screened a test line
@@ -236,7 +239,8 @@ def test_curated_refuses_val_test_annotated_rows(world):
         ("G33", "ACH-1"),
     }
     attrs = out.attrs
-    assert attrs["dropped_heldout_line"] == 5  # G3, G5, G9 (sibling), G11, G23
+    # G3, G5, G9 (sibling), G11, G23, G35, G37
+    assert attrs["dropped_heldout_line"] == 7
     assert attrs["dropped_unmapped_line"] == 2  # G17, G25
     # no line (G13: no known line name in its text), from a publication that
     # screened a held-out or unknown line

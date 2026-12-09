@@ -95,7 +95,7 @@ class LocalNetworkContextEncoder(nn.Module):
     of role 0) gives the same output in either order."""
 
     def __init__(
-        self, node_inputs: int = 35, relations: int = 11, static: bool = True
+        self, node_inputs: int = 35, relations: int = 13, static: bool = True
     ) -> None:
         super().__init__()
         self.static = static

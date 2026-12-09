@@ -29,6 +29,8 @@ paths:
   reporter_keys: data/sl_gene_in_line/v2/second_order/reporter_v2_stack/pairs.parquet
   wide_expression: data/sl_gene_in_line/v2/wide_expression
   stack_residuals: data/sl_gene_in_line/v2/second_order/residuals/stack.parquet
+  # the manifest of the second-order caches (reporters, stack residuals): their split is checked
+  second_order_manifest: data/sl_gene_in_line/v2/second_order/manifest.json
   # raw GI sources
   billmann: data/sl_second_order/raw/billmann2026
   # the SLKB SQL dump (Diehl2021 for Head S1)
