@@ -2011,3 +2011,25 @@ So the target of §20 (from the 90th percentile to 0.5) is too high and too narr
 Reports: `configs/sl/late_fusion_objective.yaml` and `configs/sl/benchmark_objective.yaml` (each arm also on the new pairs
 and on the pairs whose label differs from the training lines).
 
+**Results (2026-12-09; twelve runs, code `be53178`, no failure; record `results/sl_rootcause_w1/objective_*`).**
+
+**Table 20.4.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the default with a 95%
+bootstrap interval over lines; then the same mean inside three subsets of the held-out pairs, validation / test (Table 20.3's
+subsets, no interval; 7 / 9 lines have new pairs).
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the default, validation | Minus the default, test (16) | New pair | Label differs | Label agrees |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.540 | 0.536 | 0.493 | — | — | 0.386 / 0.398 | 0.057 / 0.126 | 0.687 / 0.769 |
+| Soft target of §20 (from the 90th percentile to 0.5) | 0.549 | 0.537 | 0.500 | +0.009 [+0.005, +0.015] | +0.001 [−0.006, +0.006] | 0.397 / 0.394 | 0.054 / 0.118 | 0.689 / 0.773 |
+| Soft target, calibrated ramp | 0.551 | 0.539 | 0.497 | +0.010 [+0.006, +0.016] | +0.003 [−0.001, +0.006] | 0.400 / 0.406 | 0.056 / 0.119 | 0.688 / 0.772 |
+| Soft target, focal loss | 0.544 | 0.535 | 0.500 | +0.004 [−0.005, +0.014] | −0.001 [−0.008, +0.007] | 0.397 / 0.408 | 0.064 / 0.138 | 0.679 / 0.756 |
+| Soft target, calibrated ramp, focal loss | 0.541 | 0.533 | 0.496 | +0.001 [−0.007, +0.010] | −0.003 [−0.011, +0.005] | 0.387 / 0.422 | 0.069 / 0.147 | 0.675 / 0.752 |
+| 0/1 target, focal loss | 0.537 | 0.529 | 0.491 | −0.003 [−0.011, +0.004] | −0.007 [−0.014, +0.000] | 0.376 / 0.419 | 0.075 / 0.144 | 0.676 / 0.752 |
+
+- **The calibrated soft target is the best objective arm**: +0.010 [+0.006, +0.016] on validation and +0.003 [−0.001, +0.006] on the 16 test
+  lines, with the new pairs a little higher on both sides. It replaces the soft target of §20 as the base of the next arms
+  (`configs/sl/objective_soft_target_calibrated.yaml`).
+- **The focal loss lowers the score over every pair** (+0.004 [−0.005, +0.014] and −0.001 [−0.008, +0.007] with the soft target; lower on the
+  0/1 target). It moves weight from the pairs whose label agrees with the training lines to the other pairs: the new pairs and
+  the pairs whose label differs rise by 0.01 to 0.02 on test, and the pairs whose label agrees fall by 0.02. The pairs whose
+  label differs stay the wrong way round (AUROC 0.24 against 0.23). No objective gives the model a way to tell them apart.
