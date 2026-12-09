@@ -798,3 +798,26 @@ def test_the_root_cause_configs_load_and_name_three_seeds_of_each_arm():
     assert all(f"_seed{name[-1]}_" in harness["extra_scores"][name] for name in runs)
     report = late_fusion.load_config(root / "late_fusion_rootcause.yaml")["runs"]
     assert len(report) == 11 and all(len(runs) == 3 for runs in report.values())
+
+
+def test_the_objective_configs_load_and_name_three_seeds_of_each_arm():
+    from pathlib import Path
+
+    from src.experiments.sl import late_fusion
+    from src.experiments.sl.embedding import load_config as load_arm
+
+    root = Path("configs/sl")
+    arms = sorted(p.stem for p in root.glob("objective_*.yaml"))
+    assert len(arms) == 4
+    base = load_arm(root / "encoder_stack_decoupled.yaml")
+    for arm in arms:  # each arm changes stage two of the default alone
+        config = load_arm(root / f"{arm}.yaml")
+        assert {k: v for k, v in config.items() if k != "stage_two"} == {
+            k: v for k, v in base.items() if k != "stage_two"
+        }
+        assert config["stage_two"] != base["stage_two"]
+    harness = load_config(root / "benchmark_objective.yaml")
+    runs = {f"{arm}_s{seed}" for arm in arms for seed in range(3)}
+    assert runs < set(harness["extra_scores"])
+    report = late_fusion.load_config(root / "late_fusion_objective.yaml")["runs"]
+    assert len(report) == 6 and all(len(seeds) == 3 for seeds in report.values())

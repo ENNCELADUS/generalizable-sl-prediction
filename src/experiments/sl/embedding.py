@@ -182,8 +182,9 @@ and the benchmark labels do not change. ``stage_two.mining`` (``null`` for none;
 (``mining_telemetry``); the warm-up starts again in each phase of stage two.
 ``stage_two.line_draw``: ``line``, a step draws its lines evenly; ``study``, it draws
 a study evenly and then one of the study's training lines (the rows of the drawn line
-are still those of all its studies). The soft target and the mining need
-``line_term: null``.
+are still those of all its studies). ``stage_two.focal_gamma`` (``null`` for none): the
+focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
+and the focal loss need ``line_term: null``.
 
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
@@ -296,7 +297,8 @@ SECTIONS = {
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "cross_line",
-                  "soft_target", "mining", "line_draw", "geneeffect_weights"},
+                  "soft_target", "mining", "line_draw", "focal_gamma",
+                  "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
 #: The name of the pair lookup's term among the model's pair channel terms.
@@ -442,6 +444,16 @@ def load_config(path: Path) -> dict[str, Any]:
             )
     if two["line_draw"] not in ("line", "study"):
         raise ValueError("stage_two.line_draw: line or study")
+    gamma = two["focal_gamma"]
+    if gamma is not None and (
+        isinstance(gamma, bool)
+        or not isinstance(gamma, (int, float))
+        or not math.isfinite(gamma)
+        or gamma <= 0
+    ):
+        raise ValueError("stage_two.focal_gamma: null or a number above 0")
+    if gamma is not None and term is not None:
+        raise ValueError("stage_two.focal_gamma needs model.line_term: null")
     if term is not None and (soft is not None or mining is not None):
         raise ValueError(
             "stage_two.soft_target and stage_two.mining need line_term: null (the "
@@ -1527,7 +1539,8 @@ def pair_loss(
     telemetry: list[dict[str, Any]] | None = None,
 ) -> Tensor:
     """Binary cross-entropy of one step (``step_rows``), each line equal, on the
-    label or, with ``stage_two.soft_target``, on ``pairs.target``. With
+    label or, with ``stage_two.soft_target``, on ``pairs.target``; with
+    ``stage_two.focal_gamma``, the focal form of ``target_loss``. With
     ``stage_two.mining``, the rows of each line are those of ``mined_rows`` at the
     ``mining_beta`` of the epoch of ``step`` (the count of steps of the phase before
     this one), read on the cells of the step, and ``telemetry`` gets one record of
@@ -1551,7 +1564,7 @@ def pair_loss(
     if train["mining"] is None:
         for line, at in step_rows(data, pairs, config, generator):
             scores = score(at, tokens_of(line))
-            losses.append(F.binary_cross_entropy_with_logits(scores, target[at]))
+            losses.append(target_loss(scores, target[at], train["focal_gamma"]))
     else:
         beta = mining_beta(train["mining"], step // int(train["steps_per_epoch"]))
         chunk = int(config["eval"]["rows_per_chunk"])
@@ -1570,7 +1583,7 @@ def pair_loss(
             at, mined = mined_rows(pairs, line, config, generator, beta, loss_of)
             at = at.to(data.device)
             scores = score(at, tokens)
-            losses.append(F.binary_cross_entropy_with_logits(scores, target[at]))
+            losses.append(target_loss(scores, target[at], train["focal_gamma"]))
             if telemetry is not None:
                 telemetry.append(mining_record(pairs, mined.to(data.device), target))
     loss = torch.stack(losses).mean()
@@ -1581,6 +1594,20 @@ def pair_loss(
         model, data, pairs, config, generator, int(cross["examples_per_step"]),
         lambda at, line, tokens: score(at, tokens),
     )  # fmt: skip
+
+
+def target_loss(scores: Tensor, target: Tensor, gamma: float | None) -> Tensor:
+    """Mean binary cross-entropy of the rows of one line. With ``gamma``, the focal
+    loss for a target between 0 and 1 (Lin 2017; the quality focal loss of Li 2020):
+    each row has the weight ``|target - sigmoid(score)| ** gamma``, so a row the
+    model already fits counts little. The weights are divided by their mean in the
+    line (no gradient through that mean): the loss keeps the scale of the plain
+    cross-entropy beside the GeneEffect loss and the weight decay."""
+    loss = F.binary_cross_entropy_with_logits(scores, target, reduction="none")
+    if gamma is None:
+        return loss.mean()
+    weight = (target - torch.sigmoid(scores)).abs().pow(gamma)
+    return (weight * loss).sum() / weight.sum().detach().clamp_min(1e-12)
 
 
 def mining_record(pairs: PairRows, mined: Tensor, target: Tensor) -> dict[str, Any]:

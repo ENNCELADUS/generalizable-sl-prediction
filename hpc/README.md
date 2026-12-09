@@ -1048,6 +1048,15 @@ for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag 
 hpc/run.sh sl-baselines configs/sl/benchmark_rootcause.yaml --run-id benchmark_rootcause_seeds012
 ```
 
+The objective after the first wave (SL protocol §20.2): the calibrated soft target and the focal loss
+(`stage_two.focal_gamma`), four arms against the default and the soft target of the first wave.
+
+```bash
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag objective configs/sl/objective_*.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_objective.yaml --run-id late_fusion_objective_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_seeds012
+```
+
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
 for each arm, the metrics of the own score minus those of the mean of the `N` other-line scores (SL protocol §18.1), over three seeds, that difference minus the reference arm's, and the
 cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).

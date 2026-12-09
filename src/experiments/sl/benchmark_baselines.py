@@ -399,6 +399,12 @@ NAMES |= {
         ("rootcause_study_balanced", "study-balanced line draw"),
         ("rootcause_combined",
          "pair lookup by study, soft target and bounded mining"),
+        ("objective_soft_target_calibrated",
+         "soft target, ramp from the 80th percentile to 0.2"),
+        ("objective_soft_target_focal", "soft target, focal loss"),
+        ("objective_soft_target_calibrated_focal",
+         "soft target with the calibrated ramp, focal loss"),
+        ("objective_focal_hard_labels", "0/1 target, focal loss"),
     )
     for seed in (0, 1, 2)
 }  # fmt: skip

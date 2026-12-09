@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+import torch.nn.functional as F
 
 from src.experiments.sl import embedding
 from src.experiments.sl.benchmark_baselines import HEADLINE, sl_metrics
@@ -39,6 +40,7 @@ CONFIG = {
                   "backbone_learning_rate": 1.0e-3, "weight_decay": 0.0,
                   "clip_norm": None, "ema_decay": None, "cross_line": None,
                   "soft_target": None, "mining": None, "line_draw": "line",
+                  "focal_gamma": None,
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
@@ -2910,3 +2912,36 @@ def test_the_root_cause_keys_are_checked(tmp_path):
         path.write_text(source.replace(old, new))
         with pytest.raises(ValueError, match=match):
             embedding.load_config(path)
+
+
+def test_the_focal_loss_weights_the_rows_the_model_does_not_fit():
+    scores = torch.tensor([4.0, -4.0, 0.0, 0.0], requires_grad=True)
+    target = torch.tensor([1.0, 0.0, 1.0, 0.3])
+    plain = F.binary_cross_entropy_with_logits(scores, target)
+    assert float(embedding.target_loss(scores, target, None)) == pytest.approx(
+        float(plain)
+    )
+    (grad,) = torch.autograd.grad(embedding.target_loss(scores, target, 2.0), scores)
+    (even,) = torch.autograd.grad(plain, scores)
+    # the two fitted rows lose weight; the row at 0.5 with the target 1 gains
+    assert abs(grad[0]) < abs(even[0]) and abs(grad[1]) < abs(even[1])
+    assert abs(grad[2]) > abs(even[2])
+    # a soft target: the weight is the distance to the target, not to 0 or 1
+    near = embedding.target_loss(torch.tensor([0.0]), torch.tensor([0.5]), 2.0)
+    assert float(near) == 0.0
+
+
+def test_stage_two_trains_with_the_focal_loss_and_the_key_is_checked(tmp_path):
+    data = scored_world()
+    config = stage_two(soft_target={"ramp_start": 0.8, "cap": 0.2}, focal_gamma=2.0)
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    generator = torch.Generator().manual_seed(0)
+    loss = embedding.pair_loss(model, data, pairs, config, generator)
+    assert torch.isfinite(loss) and loss.requires_grad
+    text = Path("configs/sl/objective_focal_hard_labels.yaml").read_text()
+    assert "  focal_gamma: 2.0\n" in text
+    path = tmp_path / "config.yaml"
+    path.write_text(text.replace("  focal_gamma: 2.0\n", "  focal_gamma: 0\n"))
+    with pytest.raises(ValueError, match="focal_gamma"):
+        embedding.load_config(path)

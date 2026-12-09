@@ -1984,3 +1984,30 @@ and is not a row of ours in `model-status.html`. The aim is a model that holds i
 the pairs whose label differs between lines. The soft target is the arm that the user prefers; the next arms start from
 it. No arm of this wave moves the new pairs or the pairs whose label differs (soft target minus the default on test:
 about −0.004 and −0.008); the default of §18.2 stays.
+
+### 20.2 The objective after the first wave: a calibrated soft target and the focal loss (2026-12-09)
+
+The user's direction: a soft target with OHEM or the focal loss in place of the 0/1 label, against false negatives. The
+soft target with OHEM ran in §20.1 (two strengths). Measured on the 1,512,208 training rows (80 lines, 39 studies):
+
+- 98.9% of the rows have a continuous score (841,284 of 847,152 pairs); 45.7% have an FDR.
+- The label is close to a threshold of the score: inside a screen the score separates the called rows at an AUROC of
+  0.98 to 1.00 in most studies.
+- Between two training lines of one study the score of a pair repeats at a mean Spearman of 0.36 (the label: phi 0.38).
+- A not-called row with a high score is more often a pair that another training line of the study calls SL: 6.9% in the
+  lower half of the screen's not-called rows, 11.5% at 80% to 90%, 16.2% at 95% to 98%, 19.1% in the top 1%; a called
+  row: 66.8%. As the SL fraction in the other lines, over that of a called row and above the lower half: 0.05 at 80% to
+  90%, 0.07 at 90% to 95%, 0.16 in the top 1%.
+
+So the target of §20 (from the 90th percentile to 0.5) is too high and too narrow. Four arms on the default
+(`configs/sl/objective_*.yaml`, `--tag objective`, three seeds):
+
+- **Calibrated soft target** (`objective_soft_target_calibrated`): `stage_two.soft_target: {ramp_start: 0.8, cap: 0.2}`.
+- **Focal loss** (`stage_two.focal_gamma: 2.0`; Lin 2017, and for a target between 0 and 1 the quality focal loss of
+  Li 2020): a row has the weight `|target − sigmoid(score)|^gamma`, divided by the mean weight of its line, so the loss
+  keeps the scale of the cross-entropy. Three arms: with the soft target of §20, with the calibrated soft target, and on
+  the 0/1 target.
+
+Reports: `configs/sl/late_fusion_objective.yaml` and `configs/sl/benchmark_objective.yaml` (each arm also on the new pairs
+and on the pairs whose label differs from the training lines).
+
