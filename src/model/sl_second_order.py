@@ -187,4 +187,6 @@ def tail_huber(
 def cross_line_rank(high: Tensor, low: Tensor) -> Tensor:
     """The mean of ``softplus(-(high - low))`` over line pairs of one gene pair where
     the ``high`` line has the larger GI score: a static pair term cancels."""
+    if high.numel() == 0:
+        raise ValueError("cross_line_rank: no line pair (an empty mean is NaN)")
     return F.softplus(low - high).mean()

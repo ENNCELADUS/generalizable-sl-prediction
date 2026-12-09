@@ -198,3 +198,8 @@ def test_planted_context_flip_recovered() -> None:
         pred = predict(line, pair)
     assert spearmanr(pred, dy[line, pair]).statistic > 0.5
     assert abs(pearsonr(pred, shift[pair]).statistic) < 0.1
+
+
+def test_cross_line_rank_refuses_empty():
+    with pytest.raises(ValueError, match="no line pair"):
+        cross_line_rank(torch.zeros(0), torch.zeros(0))
