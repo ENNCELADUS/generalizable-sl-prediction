@@ -2751,7 +2751,7 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
 
 
 SECOND_ORDER = {"static": "-", "context": "-", "weight_decay": 0.05,
-                "gi_weight": 0.2, "context_trainable": False,
+                "gi_weight": 0.0, "context_trainable": False,
                 "shared": False}  # fmt: skip
 SECOND_ORDER_CONFIG = TWO_PART_CONFIG | {
     "model": TWO_PART_CONFIG["model"] | {"second_order": SECOND_ORDER}
@@ -3242,3 +3242,12 @@ def test_gi_weight_zero_equals_no_gi_loss(tmp_path: Path, monkeypatch):
         states.append(state)
     for name, value in states[0].items():
         assert torch.equal(value, states[1][name]), name
+
+
+def test_second_order_refuses_an_unused_gi_weight():
+    config = SECOND_ORDER_CONFIG | {
+        "model": SECOND_ORDER_CONFIG["model"]
+        | {"second_order": SECOND_ORDER | {"gi_weight": 0.2}}
+    }
+    with pytest.raises(ValueError, match="gi_weight above 0 needs context_trainable"):
+        embedding.validate_second_order(config)

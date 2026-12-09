@@ -583,6 +583,11 @@ def validate_second_order(config: Mapping[str, Any]) -> None:
                 "model.second_order.context_trainable: true or false; true needs a "
                 "context root"
             )
+        if spec["gi_weight"] > 0 and not trainable:
+            # the GI loss trains the live context encoder: it would be dropped silently
+            raise ValueError(
+                "model.second_order.gi_weight above 0 needs context_trainable: true"
+            )
         if model["head"] not in ("decoupled", NO_HEAD) or config["line_term"]:
             raise ValueError(
                 "model.second_order needs model.head: decoupled or none and "

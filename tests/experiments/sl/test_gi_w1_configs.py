@@ -11,6 +11,7 @@ def test_every_wave_1_arm_is_there():
     names = {path.stem for path in CONFIGS}
     assert names >= {
         "gi_w1_stage1b_only",
+        "gi_w1_shared_multitask",
         "gi_w1_decoupled_static",
         "gi_w1_decoupled_static_max",
         "gi_w1_decoupled_context",

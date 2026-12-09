@@ -45,6 +45,7 @@ model:
     static: data/sl_second_order/v1/static/s1/seed{seed}
     context: data/sl_second_order/v1/context/stage1b_only/seed{seed}
     weight_decay: 0.05
+    shared: false
     gi_weight: 0.0
     context_trainable: false
   pair_channels: {}

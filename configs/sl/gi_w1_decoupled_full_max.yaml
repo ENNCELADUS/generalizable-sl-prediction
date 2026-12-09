@@ -45,6 +45,7 @@ model:
     static: data/sl_second_order/v1/static/max/seed{seed}
     context: data/sl_second_order/v1/context/max/seed{seed}
     weight_decay: 0.05
+    shared: false
     gi_weight: 0.2
     context_trainable: true
   pair_channels: {}
