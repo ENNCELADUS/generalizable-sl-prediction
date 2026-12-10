@@ -1,0 +1,26 @@
+# GI-definition design §5.6 (SL protocol §21.5): the default of §20.9 (the reference of the contrasts) and the two arms of the
+# components head (`--tag gi_definition`), the mean of seeds 0 to 2. No model is trained.
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_gi_components.yaml --run-id late_fusion_gi_components_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+other_lines: null
+reference: Full soft target, distinct rows, square-root line weight (the default)
+runs:
+  Full soft target, distinct rows, square-root line weight (the default):
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed2_distinct/scores/embedding.parquet
+  Default, residual of a screen as an extra target (weight 0.1):
+    - outputs/sl/embedding/components_residual_seed0_gi_definition/scores/embedding.parquet
+    - outputs/sl/embedding/components_residual_seed1_gi_definition/scores/embedding.parquet
+    - outputs/sl/embedding/components_residual_seed2_gi_definition/scores/embedding.parquet
+  Default, single and double values of a screen as extra targets (weight 0.3):
+    - outputs/sl/embedding/components_targets_w03_seed0_gi_definition/scores/embedding.parquet
+    - outputs/sl/embedding/components_targets_w03_seed1_gi_definition/scores/embedding.parquet
+    - outputs/sl/embedding/components_targets_w03_seed2_gi_definition/scores/embedding.parquet

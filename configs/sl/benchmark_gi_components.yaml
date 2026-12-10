@@ -1,0 +1,34 @@
+# GI-definition design §5.6 (SL protocol §21.5): the default of §20.9 and the two arms of the components head at seeds 0 to 2,
+# with each arm minus the default at the same seed. Its summary gives each arm on the new pairs and by study.
+#   hpc/run.sh sl-baselines configs/sl/benchmark_gi_components.yaml --run-id benchmark_gi_components_seeds012  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  objective_soft_target_full_same_line_distinct_root_s0: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_root_s1: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed1_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_root_s2: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed2_distinct/scores/embedding.parquet
+  components_residual_s0: outputs/sl/embedding/components_residual_seed0_gi_definition/scores/embedding.parquet
+  components_residual_s1: outputs/sl/embedding/components_residual_seed1_gi_definition/scores/embedding.parquet
+  components_residual_s2: outputs/sl/embedding/components_residual_seed2_gi_definition/scores/embedding.parquet
+  components_targets_w03_s0: outputs/sl/embedding/components_targets_w03_seed0_gi_definition/scores/embedding.parquet
+  components_targets_w03_s1: outputs/sl/embedding/components_targets_w03_seed1_gi_definition/scores/embedding.parquet
+  components_targets_w03_s2: outputs/sl/embedding/components_targets_w03_seed2_gi_definition/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  - [components_residual_s0, objective_soft_target_full_same_line_distinct_root_s0]
+  - [components_residual_s1, objective_soft_target_full_same_line_distinct_root_s1]
+  - [components_residual_s2, objective_soft_target_full_same_line_distinct_root_s2]
+  - [components_targets_w03_s0, objective_soft_target_full_same_line_distinct_root_s0]
+  - [components_targets_w03_s1, objective_soft_target_full_same_line_distinct_root_s1]
+  - [components_targets_w03_s2, objective_soft_target_full_same_line_distinct_root_s2]
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true

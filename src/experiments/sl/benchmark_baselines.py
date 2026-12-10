@@ -445,6 +445,10 @@ NAMES |= {
          "base, static pair embedding from the called HAP1 rows"),
         ("gi_static_no_hap1",
          "base, static pair embedding without HAP1 rows"),
+        ("components_residual",
+         "default, residual of a screen as an extra target"),
+        ("components_targets_w03",
+         "default, single and double values of a screen as extra targets"),
     )
     for seed in (0, 1, 2)
 }  # fmt: skip
