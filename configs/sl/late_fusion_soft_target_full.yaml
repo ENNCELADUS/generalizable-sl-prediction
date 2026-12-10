@@ -45,3 +45,7 @@ runs:
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed1_distinct/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, each line equal, an epoch one pass over the lines:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed2_distinct/scores/embedding.parquet

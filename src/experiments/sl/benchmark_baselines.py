@@ -414,6 +414,8 @@ NAMES |= {
          "the distinct row draw with each line equal in the loss"),
         ("objective_soft_target_full_same_line_distinct_root",
          "the distinct row draw with the square root of a line's rows as its weight"),
+        ("objective_soft_target_full_same_line_distinct_line_pass",
+         "the distinct row draw, each line equal, an epoch one pass over the lines"),
         ("objective_soft_target_graded_calls",
          "soft target, ramp from the 80th percentile to 0.2, graded called rows"),
     )

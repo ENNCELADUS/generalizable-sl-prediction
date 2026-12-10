@@ -3053,6 +3053,36 @@ def test_the_replacement_draw_is_the_draw_with_copies_at_the_rates():
         assert line == lines[pick] and torch.equal(at, positions[at_rates])
 
 
+def test_an_epoch_as_a_pass_visits_every_training_line_once(tmp_path):
+    data = distinct_world()
+    config = stage_two(steps_per_epoch="pass", lines_per_step=3)
+    pairs = embedding.pair_rows(data, config)
+    lines, generator = sorted(pairs.draws), torch.Generator().manual_seed(0)
+    steps = embedding.epoch_steps(pairs, config)
+    assert steps == -(-len(lines) // 3)
+    assert embedding.epoch_steps(pairs, TWO_PART_CONFIG) == 30
+    orders = []
+    for _ in range(3):  # three epochs: each a pass, in an order of its own
+        epoch = [embedding.step_lines(pairs, config, generator) for _ in range(steps)]
+        assert all(len(set(step)) == len(step) <= 3 for step in epoch)
+        orders.append(sum(epoch, []))
+        assert sorted(orders[-1]) == lines
+    assert len({tuple(order) for order in orders}) > 1
+    name = "configs/sl/objective_soft_target_full_same_line_distinct_line_pass.yaml"
+    assert embedding.load_config(Path(name))["stage_two"]["steps_per_epoch"] == "pass"
+    text = Path(name).read_text()
+    for old, new in [
+        ("  steps_per_epoch: pass\n", "  steps_per_epoch: all\n"),
+        ("  steps_per_epoch: pass\n", "  steps_per_epoch: 2.5\n"),
+        ("  line_draw: line\n", "  line_draw: study\n"),
+    ]:
+        assert old in text
+        path = tmp_path / "config.yaml"
+        path.write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match="steps_per_epoch"):
+            embedding.load_config(path)
+
+
 def test_the_row_draw_key_is_checked(tmp_path):
     name = "configs/sl/objective_soft_target_full_same_line_distinct.yaml"
     assert embedding.load_config(Path(name))["stage_two"]["row_draw"] == "distinct"
