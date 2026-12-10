@@ -1,0 +1,21 @@
+# Stack-Large as a module of the SL model that trains (SL protocol §21): the LoRA arm and the arm with every weight of
+# the embedding path, at seed 0, each against the seed-0 run of their base (the full soft target, same-line reference),
+# with the line bootstrap and the four other-line controls of each run. No model is trained.
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_encoder_live.yaml --run-id late_fusion_encoder_live_seed0` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+other_lines: 4
+reference: Full soft target, frozen encoder
+runs:
+  Full soft target, frozen encoder:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_seed0_soft_full/scores/embedding.parquet
+  Encoder trains, LoRA rank 8:
+    - outputs/sl/embedding/encoder_stack_live_lora_seed0/scores/embedding.parquet
+  Encoder trains, every weight:
+    - outputs/sl/embedding/encoder_stack_live_full_seed0/scores/embedding.parquet

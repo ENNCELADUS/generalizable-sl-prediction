@@ -1020,6 +1020,9 @@ PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0,1 hpc/run.sh sl-embeddi
   configs/sl/encoder_stack_live_lora.yaml --run-id encoder_stack_live_lora_seed0
 PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=2,3 hpc/run.sh sl-embedding \
   configs/sl/encoder_stack_live_full.yaml --run-id encoder_stack_live_full_seed0
+# the report: each arm against the seed-0 base, with the line bootstrap and the other-line controls (CPU)
+OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_encoder_live.yaml \
+  --run-id late_fusion_encoder_live_seed0
 ```
 
 ### Second-order pair channels
