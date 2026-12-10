@@ -41,6 +41,7 @@ model:
   state_norm: false
   cell_token_zero_start: true
   pair_features: null
+  second_order: null
   pair_lookup: null
   pair_channels: {}
   gene_context_inputs: {ember_gene: {cache: data/sl_gene_in_line/v2/ember_gene, merge: add}}

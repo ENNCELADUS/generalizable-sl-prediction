@@ -21,6 +21,7 @@ prints every command's arguments.
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the FDR-controlled reporter, contrastive natural-loss and gated DNA partner-loss channels (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
+| `sl-gi-pretrain` | second-order GI pretraining, Wave 1: the GI tables, pair relations and neighbourhoods, the node tables of stage one, the static pair encoder and the local-network context encoder (`sl.gi_pretrain`) | CPU; node tables and encoders on one GPU | [Second-order GI pretraining](#second-order-gi-pretraining) |
 | `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
@@ -1071,6 +1072,42 @@ hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_o
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
 for each arm, the metrics of the own score minus those of the mean of the `N` other-line scores (SL protocol §18.1), over three seeds, that difference minus the reference arm's, and the
 cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).
+
+### Second-order GI pretraining
+
+`sl-gi-pretrain` (`src.experiments.sl.gi_pretrain`, `configs/sl/gi_pretrain_w1.yaml`) writes the Wave-1 caches and
+encoders of the second-order GI pretraining under `data/sl_second_order/v1/`. Each output writes a `manifest.json` with
+the split's SHA-256, the excluded validation and test lines and the seed; each reader refuses a mismatch. No GI row comes
+from a validation or test line or a patient sibling of one (`src.data.builders.gi_sources.common.guard_lines`). Run the
+steps in this sequence:
+
+```bash
+C=configs/sl/gi_pretrain_w1.yaml
+hpc/run.sh sl-gi-pretrain $C --steps sources
+hpc/run.sh sl-gi-pretrain $C --steps relations
+for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --steps node_tables --seed $N --device cuda; done
+for V in s1 max; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed 0 --holdout --device cuda; done
+for V in s1 max; do for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed $N --device cuda; done; done
+for V in stage1b_only no_static s1 max; do for N in 0 1 2; do
+  hpc/run.sh sl-gi-pretrain $C --steps context --variant $V --seed $N --device cuda; done; done
+```
+
+The pair-embedding arms on the calibrated soft target (SL protocol §20.3) need the `node_tables` step, the `static`
+step of variant `s1` and the `context` steps of variants `no_static` and `s1` only:
+
+```bash
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag pair_embedding configs/sl/pair_embedding_*.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_pair_embedding.yaml --run-id late_fusion_pair_embedding_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_pair_embedding.yaml --run-id benchmark_pair_embedding_seeds012
+```
+
+Then the seven Wave-1 arms (`configs/sl/gi_w1_*.yaml`: the default plus `model.second_order`, which reads the outputs
+above of the run's seed) at three seeds, and their harness tables beside the default (`--tag idgap_w1` runs):
+
+```bash
+for N in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $N --tag gi_pretrain_w1 configs/sl/gi_w1_*.yaml; done
+hpc/run.sh sl-baselines configs/sl/benchmark_gi_w1.yaml --run-id benchmark_gi_w1_seeds012
+```
 
 ### GI-definition design
 

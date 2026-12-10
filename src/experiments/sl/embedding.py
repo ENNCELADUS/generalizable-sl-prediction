@@ -163,6 +163,28 @@ zero-initialised bias-free linear term in its own optimizer group with its
 ``weight_decay`` in both phases of stage two, recorded in ``head_parts`` and
 ``counts``. Needs ``model.head: decoupled`` and ``line_term: null``.
 
+``model.second_order`` (``null`` for none; ``{static, context, weight_decay,
+gi_weight, context_trainable, shared}``; ``shared``: see ``gi_shared``; design
+docs/specs/2026-12-08-sl-second-order-pretraining-design.md §5.5): the score adds the
+second-order term (``src.model.sl_second_order.SecondOrderTerm``) of the row's pair key.
+``static`` is the root of a static pretraining run (``z_pair``), ``context`` that of a
+context pretraining run (the context encoder, which reads the line's node table
+``GI_NODES`` of the node tables of the run's seed); a path may hold ``{seed}``.
+``read_second_order`` reads them and refuses an artifact of another seed or split, a
+benchmark key it lacks and an SL line without a node-table row. The weights start at
+zero and train in both phases in their own optimizer group at ``weight_decay``; the
+context encoder trains with the backbone in the whole-model phase only with
+``context_trainable``; ``z_pair`` never trains. ``reference_line`` reads a zero node
+table, where the context part is exactly 0, so ``mean_input`` keeps the static part
+alone and ``other_line`` reads the other line's node table. ``gi_weight`` is the
+weight of the GI loss of the whole-model phase with ``context_trainable``
+(``gi_regularisation``: through the live context encoder and the frozen pretrained
+readout; with ``shared``, the shared stage one's own readout and tables, see
+``gi_shared``; 0: no GI loss). Needs ``model.head: decoupled`` or
+``none`` and ``line_term: null``. ``model.head: none`` (the stage-one-free control):
+the score is the second-order term alone, with one bias per stratum; no stage one
+and no whole-model phase (``stage_two.geneeffect_weights: []``).
+
 The root-cause plan (``docs/specs/2026-12-09-sl-root-cause-improvement-design.md``
 §4 and §4.1; the row values are in ``src.experiments.sl.row_values``, each from the
 training rows alone). ``model.pair_lookup`` (``null`` for none; ``by_study``,
@@ -280,10 +302,17 @@ from src.model.sl_embedding import (
     HEADS,
     CONTEXT_MERGES,
     KNOWLEDGE_FORMS,
+    NO_HEAD,
     PAIR_WIDTH,
     GeneLineModel,
     Line,
     pair_in_line,
+)
+from src.model.sl_second_order import (
+    GI_NODES,
+    PAIR_WIDTH as Z_PAIR_WIDTH,
+    LocalNetworkContextEncoder,
+    SecondOrderTerm,
 )
 from src.training.stage_one_trainer import masked_mse
 
@@ -296,7 +325,7 @@ SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
               "input_norm", "state_norm", "cell_token_zero_start",
               "gene_context_inputs", "context_inputs", "knowledge_context",
-              "pair_features", "pair_channels", "pair_lookup"},
+              "pair_features", "pair_channels", "pair_lookup", "second_order"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups", "components"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "clip_norm", "warmup_steps", "basal_weight_decay", "basal_part",
@@ -354,8 +383,10 @@ def load_config(path: Path) -> dict[str, Any]:
                 "line_term.pair_in_line reads the wide_expression gene-in-line cache"
             )
     model = config["model"]
-    if model["head"] not in HEADS:
-        raise ValueError(f"model.head: one of {HEADS}, not {model['head']!r}")
+    if model["head"] not in (*HEADS, NO_HEAD):
+        raise ValueError(
+            f"model.head: one of {(*HEADS, NO_HEAD)}, not {model['head']!r}"
+        )
     if model["fusion"] not in FUSIONS:
         raise ValueError(f"model.fusion: one of {FUSIONS}, not {model['fusion']!r}")
     if model["mean_token_fusion"] not in (None, *FUSIONS):
@@ -404,6 +435,7 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(
             "model.pair_channels needs model.head: decoupled and line_term: null"
         )
+    validate_second_order(config)
     if LOOKUP in channels:
         raise ValueError(f"model.pair_channels: {LOOKUP} names model.pair_lookup")
     lookup, two = model["pair_lookup"], config["stage_two"]
@@ -574,7 +606,7 @@ def load_config(path: Path) -> dict[str, Any]:
         if (
             config["cell_embeddings"] is None
             or term is not None
-            or model["head"] not in ("linear", "decoupled", *CENTERED)
+            or model["head"] not in ("linear", "decoupled", *CENTERED, NO_HEAD)
             or not 1 <= int(subgroups["count"]) <= int(config["cells"]["per_step"])
         ):
             raise ValueError(
@@ -643,6 +675,83 @@ def load_config(path: Path) -> dict[str, Any]:
     return config
 
 
+def validate_second_order(config: Mapping[str, Any]) -> None:
+    """``model.second_order`` (null, or the second-order term) and the head ``none``,
+    whose score is that term alone: no stage one, no whole-model phase. ``shared``:
+    stage one is ``gi_shared.fit_shared`` (GeneEffect, static and context GI on one
+    model); the two roots then give only the pair tables and node tables."""
+    model = config["model"]
+    spec = model["second_order"]
+    if spec is not None:
+        require_keys(
+            spec,
+            {"static", "context", "weight_decay", "gi_weight", "context_trainable",
+             "shared"},
+            "model.second_order",
+        )  # fmt: skip
+        if spec["static"] is None and spec["context"] is None:
+            raise ValueError(
+                "model.second_order: a static root, a context root or both"
+            )
+        for key in ("weight_decay", "gi_weight"):
+            value = spec[key]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not 0 <= value < float("inf")
+            ):
+                raise ValueError(
+                    f"model.second_order.{key}: a finite number, 0 or above"
+                )
+        trainable = spec["context_trainable"]
+        if not isinstance(trainable, bool) or (trainable and spec["context"] is None):
+            raise ValueError(
+                "model.second_order.context_trainable: true or false; true needs a "
+                "context root"
+            )
+        if spec["gi_weight"] > 0 and not trainable:
+            # the GI loss trains the live context encoder: it would be dropped silently
+            raise ValueError(
+                "model.second_order.gi_weight above 0 needs context_trainable: true"
+            )
+        if model["head"] not in ("decoupled", NO_HEAD) or config["line_term"]:
+            raise ValueError(
+                "model.second_order needs model.head: decoupled or none and "
+                "line_term: null"
+            )
+        shared = spec["shared"]
+        if not isinstance(shared, bool) or (
+            shared
+            and (
+                spec["static"] is None
+                or spec["context"] is None
+                or model["head"] != "decoupled"
+                or model["fusion"] == "loading"
+                or model["knowledge_context"] is not None
+                or config["stage_one"]["basal_part"] is not None
+                or config["stage_one"]["warmup_steps"]
+            )
+        ):
+            raise ValueError(
+                "model.second_order.shared: true or false; true (the shared "
+                "multi-task stage one, gi_shared) needs a static and a context root, "
+                "model.head: decoupled, no free per-gene vector besides the offset "
+                "it drops (model.fusion not loading, no knowledge context), no "
+                "stage_one.basal_part and stage_one.warmup_steps: 0"
+            )
+    if model["head"] == NO_HEAD and (
+        spec is None
+        or config["stage_two"]["geneeffect_weights"] != []
+        or model["knowledge_context"] is not None
+        or config["stage_one"]["basal_part"] is not None
+    ):
+        raise ValueError(
+            "model.head: none (the second-order term alone) needs model.second_order, "
+            "stage_two.geneeffect_weights: [] (no stage one, no whole-model phase), "
+            "no knowledge context and no stage_one.basal_part"
+        )
+
+
 @dataclass
 class Data:
     """Everything the model reads, on one device. ``lines`` orders the line-level
@@ -662,7 +771,11 @@ class Data:
     pair channel (feature lines x pairs x width, float16, indexed by ``in_line_at``;
     when non-empty, ``rows["pair"]`` gives each row's pair-key position);
     ``channel_missing`` holds the positions in ``lines`` of benchmark lines without a
-    value in some channel.
+    value in some channel. ``second_order`` (None without ``model.second_order``)
+    holds the tables of the second-order term on the benchmark's pair keys
+    (``read_second_order``; ``rows["gi_key"]`` gives each row's key position) and
+    ``gi_nodes`` the node table of each feature line (feature lines x genes + 1 x
+    35, float16, indexed by ``in_line_at``; None without a context encoder).
     ``gene_context_inputs`` holds each gene input of
     the model (lines x genes + 1 x width, float16, as ``in_line`` but for every line);
     ``context_inputs`` each context input (lines x width; the last value is the presence
@@ -698,6 +811,8 @@ class Data:
     pair_wide: Tensor | None = None
     pair_channels: dict[str, Tensor] = field(default_factory=dict)
     channel_missing: frozenset[int] = frozenset()
+    second_order: dict[str, Any] | None = None
+    gi_nodes: Tensor | None = None
     gene_context_inputs: dict[str, Tensor] = field(default_factory=dict)
     context_inputs: dict[str, Tensor] = field(default_factory=dict)
     mean_token_dropout: float = 0.0
@@ -721,8 +836,31 @@ class Data:
         return torch.tensor(lines, dtype=torch.long)
 
 
+def second_order_term(config: Mapping[str, Any], data: Data) -> SecondOrderTerm:
+    """The second-order term of ``Data.second_order``, the context encoder with its
+    pretrained weights. It draws no random number, so every other layer of the
+    model starts as in the model without it."""
+    held = data.second_order
+    with torch.random.fork_rng(devices=[]):
+        context = None
+        if held["context"] is not None:
+            kwargs, weights = held["context"]
+            context = LocalNetworkContextEncoder(**kwargs)
+            context.load_state_dict(weights)
+        return SecondOrderTerm(
+            held["z_pair"], context, held["rel"], held["nodes"], held["roles"],
+            held["mask"], held["strata"], held["u_pca"],
+            bias=config["model"]["head"] == NO_HEAD,
+            stage1a_inputs=held["stage1a_inputs"],
+            context_trainable=config["model"]["second_order"]["context_trainable"],
+        )  # fmt: skip
+
+
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
     term, knowledge = config["line_term"], config["model"]["knowledge_context"]
+    order = config["model"]["second_order"]
+    if (data.second_order is None) != (order is None):
+        raise ValueError("model.second_order and Data.second_order: both or neither")
     return GeneLineModel(
         data.sources,
         expression_dim=data.expression.shape[1],
@@ -750,6 +888,8 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
                 else {LOOKUP: lookup_width(config["model"]["pair_lookup"]["by_study"])}
             ),
         },
+        second_order=None if data.second_order is None
+        else second_order_term(config, data),
         fusion=config["model"]["fusion"],
         mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
@@ -763,6 +903,10 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
             int(config["cells"]["subgroups"]["hidden"]),
             int(config["cells"]["subgroups"]["heads"]),
         ),
+        # the shared multi-task stage one: the static pair encoder reads the gene
+        # encoder, as wide as z_pair (gi_shared)
+        **({"gene_width": Z_PAIR_WIDTH} if order is not None and order["shared"]
+           else {}),
     ).to(data.device)  # fmt: skip
 
 
@@ -920,9 +1064,10 @@ def one_line(
     with_cells: bool = True,
 ) -> Line:
     """What the model reads of one line; with ``model.pair_features``, also its wide
-    expression (among the gene-level tables); with ``model.pair_channels``, also its
-    channel tables; with the head in two parts or a centred head, also the reference
-    input."""
+    expression (among the gene-level tables); with a context encoder of
+    ``model.second_order``, also its node table (``GI_NODES``, among the gene-level
+    tables); with ``model.pair_channels``, also its channel tables; with the head in
+    two parts or a centred head, also the reference input."""
     tokens = line_tokens(
         model, data, torch.tensor([line]), per_line, generator, dropout, pooled,
         with_cells,
@@ -932,6 +1077,11 @@ def one_line(
         if at < 0:
             raise ValueError(f"line {data.lines[line]} has no wide expression")
         tokens = tokens._replace(genes={**tokens.genes, WIDE: data.pair_wide[at]})
+    if data.gi_nodes is not None:
+        at = int(data.in_line_at[line])
+        if at < 0:
+            raise ValueError(f"line {data.lines[line]} has no {GI_NODES} table")
+        tokens = tokens._replace(genes={**tokens.genes, GI_NODES: data.gi_nodes[at]})
     if data.pair_channels:
         at = int(data.in_line_at[line])
         if at < 0:
@@ -947,7 +1097,8 @@ def one_line(
 def reference_line(model: GeneLineModel, data: Data) -> Line:
     """The reference input: the fit lines' mean expression (a zero row of the scaled
     expression), no cells, and no context input, gene-level input, wide expression
-    (zeros with a presence flag of 0) or pair channels (zeros of the same shapes).
+    (zeros with a presence flag of 0), node table or pair channels (zeros of the same
+    shapes).
     The score on it reads the genes alone. With
     the head in two parts it is its own reference. In a model in which no line reads
     the basal mean token (a mean token dropout of 1 and cells for every line) the
@@ -972,6 +1123,8 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
     genes = absent(data.gene_context_inputs)
     if data.pair_wide is not None:
         genes[WIDE] = torch.zeros_like(data.pair_wide[:1])
+    if data.gi_nodes is not None:
+        genes[GI_NODES] = torch.zeros_like(data.gi_nodes[:1])
     line = line._replace(genes=genes).one(0)
     if data.pair_channels:
         line = line._replace(
@@ -1033,7 +1186,8 @@ def row_scores(
     """The SL logit of the row positions ``at`` read on ``tokens``; ``features``:
     ``line_features`` of those tokens; with ``tokens.channels``, also each channel's
     rows at ``pairs.pair[at]``; with ``pairs.lookup``, also the pair lookup of the
-    rows (the same on every input of the line, so every control keeps it). A centred
+    rows (the same on every input of the line, so every control keeps it); with
+    ``model.second_order``, the pair keys ``pairs.gi_key[at]``. A centred
     head on one line also reads the two
     genes' gene-level inputs in the training lines of its reference block."""
     a, b, flag = pairs.a[at], pairs.b[at], pairs.combinatorial[at]
@@ -1050,6 +1204,7 @@ def row_scores(
         None if features is None else features(a, b, flag),
         *(() if reference is None else (reference.of(a), reference.of(b))),
         **({} if channels is None else {"channels": channels}),
+        **({} if model.second_order is None else {"pair_at": pairs.gi_key[at]}),
     )  # fmt: skip
 
 
@@ -1373,6 +1528,7 @@ class PairRows:
     draws: dict[int, tuple[Tensor, Tensor]]  # line -> (row positions, rates), CPU
     cross: list[tuple[Tensor, Tensor]]  # study -> (positions with the call, without)
     pair: Tensor | None = None
+    gi_key: Tensor | None = None  # the row's key in Data.second_order
     target: Tensor | None = None
     lookup: Tensor | None = None
     line_rates: Tensor | None = None
@@ -1474,6 +1630,9 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         pair=torch.tensor(rows["pair"].to_numpy(), dtype=torch.long, device=device)
         if data.pair_channels
         else None,
+        gi_key=None
+        if data.second_order is None
+        else torch.tensor(rows["gi_key"].to_numpy(), dtype=torch.long, device=device),
         target=target,
         lookup=lookup,
         line_rates=line_rates,
@@ -1927,8 +2086,9 @@ def pair_groups(
     model: GeneLineModel, config: Mapping[str, Any], joint: bool, with_line_term: bool
 ) -> list[dict[str, Any]]:
     """The optimizer's parameter groups of stage two: the pair head (and the line
-    term) at the stage's learning rate, with each pair channel in its own group at
-    the ``weight_decay`` of its config; with ``joint``, the backbone at
+    term) at the stage's learning rate, with each pair channel, and the weights of
+    the second-order term, in its own group at the ``weight_decay`` of its config
+    (a context encoder that trains is in the backbone); with ``joint``, the backbone at
     ``backbone_learning_rate``. A knowledge context with its own ``weight_decay``
     keeps it: its parameters are a group of their own. The basal read keeps
     ``stage_one.basal_weight_decay`` (``basal_groups``)."""
@@ -1937,9 +2097,17 @@ def pair_groups(
         **config["model"]["pair_channels"],
         LOOKUP: config["model"]["pair_lookup"],
     }
-    channel_ids = {id(p) for p in model.pair_channel_terms.parameters()}
+    own = [*model.pair_channel_terms.parameters()]
+    if model.second_order is not None:
+        own += model.second_order.weights()
+    channel_ids = {id(p) for p in own}
     heads = [p for p in model.head_parameters() if id(p) not in channel_ids]
     groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
+    if model.second_order is not None:
+        groups.append({
+            "params": model.second_order.weights(),
+            "weight_decay": float(config["model"]["second_order"]["weight_decay"]),
+        })  # fmt: skip
     for name, term in model.pair_channel_terms.items():
         groups.append(
             {
@@ -1963,6 +2131,27 @@ def pair_groups(
     return groups
 
 
+def gi_regularisation(
+    config: Mapping[str, Any], device: torch.device
+) -> Callable[[LocalNetworkContextEncoder], Tensor]:
+    """The GI loss of the whole-model phase (design §5.5): ``gi_context.gi_reg_batch``
+    of the context root, on every SL training line, read through the live context
+    encoder given at call time and the root's pretrained readout. The readout stays
+    frozen: the design trains the backbone and the context encoder only."""
+    from src.experiments.sl import gi_context
+    from src.experiments.sl.gi_pretrain import base_payload, read_manifest
+
+    seed = int(config["seed"])
+    root = Path(str(config["model"]["second_order"]["context"]).format(seed=seed))
+    # gi_reg_batch checks the root against the GI pretraining config; this checks it
+    # against stage two's split, so the two splits are one
+    read_manifest(root, base_payload(config, seed))
+    with torch.random.fork_rng(devices=[]):  # building draws no number of the run
+        readout = gi_context.load_readout(root, device).requires_grad_(False)
+        loss_of = gi_context.gi_reg_batch(root, seed, device)
+    return lambda encoder: loss_of(encoder, readout)
+
+
 def fit_pairs(
     model: GeneLineModel,
     data: Data,
@@ -1975,7 +2164,11 @@ def fit_pairs(
     """Stage two from the model's present weights. ``geneeffect_weight`` None: the
     stage-one model is frozen and the head alone trains (for a centred head, ``r``
     does not train in the frozen phase); a number: the whole model
-    trains, with the GeneEffect loss at that weight. With ``with_line_term``, the
+    trains, with the GeneEffect loss at that weight and, with a context encoder that
+    trains, the GI loss at ``model.second_order.gi_weight`` (built once per call;
+    none at 0; with ``shared``, the loss that ``gi_shared.train_shared`` left in
+    ``Data.second_order["gi_loss"]``, else ``gi_regularisation``). With
+    ``with_line_term``, the
     line term trains with the pair head: the loss is ``line_term_loss`` with the
     gradient into ``f``, and validation reads ``line_term_scores``. Returns the
     weights, validation ``SELECT`` metric and history of the best epoch; the
@@ -1984,12 +2177,26 @@ def fit_pairs(
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
         parameter.requires_grad_(joint)
+    term = model.second_order
+    if term is not None and term.context is not None and not term.context_trainable:
+        # out of backbone() and of the optimizer: no graph, no gradient
+        term.context.requires_grad_(False)
     if model.head_form in CENTERED:
         model.head[1].weight.requires_grad_(joint)
     optimizer = torch.optim.AdamW(
         pair_groups(model, config, joint, with_line_term),
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
     )  # fmt: skip
+    gi_weight = (
+        0.0 if term is None else float(config["model"]["second_order"]["gi_weight"])
+    )
+    gi_loss = None
+    if joint and term is not None and term.context_trainable and gi_weight:
+        gi_loss = (
+            data.second_order["gi_loss"]()
+            if config["model"]["second_order"]["shared"]
+            else gi_regularisation(config, data.device)
+        )
 
     steps, telemetry = itertools.count(), []
 
@@ -2008,6 +2215,8 @@ def fit_pairs(
                 data.fit[lines[: one["lines_per_step"]].to(data.device)], config,
                 generator,
             )  # fmt: skip
+        if gi_loss is not None:
+            loss = loss + gi_weight * gi_loss(term.context)
         return loss
 
     scores = line_term_scores if with_line_term else pair_scores
@@ -2294,10 +2503,18 @@ def train(
         if id(p) not in {id(q) for q in model.head_parameters()}
     ]  # fmt: skip
     later = {id(p) for p in second}
-    stage_one = fit_dependency(
-        model, data, config, generator(0),
-        [p for p in model.backbone() if id(p) not in later],
-    )  # fmt: skip
+    order = config["model"]["second_order"]
+    if order is not None and order["shared"]:
+        from src.experiments.sl import gi_shared
+
+        stage_one = gi_shared.fit_shared(
+            model, data, config, generator(0), gi_shared.gi_config(config)
+        )
+    else:  # the head none: the second-order term alone, so no stage one
+        stage_one = [] if model.head_form == NO_HEAD else fit_dependency(
+            model, data, config, generator(0),
+            [p for p in model.backbone() if id(p) not in later],
+        )  # fmt: skip
     # the basal read alone, on the gene vectors that the backbone's part left
     basal_history, part = None, config["stage_one"]["basal_part"]
     if part is not None:
@@ -3003,12 +3220,18 @@ def load_data(
                 "width": int(values.shape[2]),
                 "lines_without_value": without_here,
             }
+    second_order = gi_nodes = gi_key = None
+    if config["model"]["second_order"] is not None:
+        second_order, gi_key, gi_nodes, order_record = read_second_order(
+            config, rows, feature_lines, genes
+        )
     gene_at = {g: i for i, g in enumerate(genes)}
     rows = rows.assign(
         line=rows["model_id"].map(position),
         a=[gene_at.get(g, -1) for g in rows["gene_a"]],
         b=rows["gene_b"].map(gene_at),
         **({} if pair_pos is None else {"pair": pair_pos}),
+        **({} if gi_key is None else {"gi_key": gi_key}),
     )
     lookup = config["model"]["pair_lookup"]
     if lookup is not None and lookup["by_study"]:
@@ -3046,6 +3269,13 @@ def load_data(
             n: torch.from_numpy(a).to(device) for n, a in pair_channels.items()
         },
         channel_missing=frozenset(channel_missing),
+        second_order=None
+        if second_order is None
+        else {
+            k: v.to(device) if isinstance(v, Tensor) else v
+            for k, v in second_order.items()
+        },
+        gi_nodes=None if gi_nodes is None else torch.from_numpy(gi_nodes).to(device),
         gene_context_inputs={
             n: torch.from_numpy(a).to(device) for n, a in gene_context_inputs.items()
         },
@@ -3151,7 +3381,133 @@ def load_data(
     }
     if channel_counts:
         counts_record["pair_channels"] = channel_counts
+    if second_order is not None:
+        counts_record["second_order"] = order_record
     return data, base, counts_record
+
+
+def _key_rows(table: pd.DataFrame, keys: pd.DataFrame, where: Path) -> np.ndarray:
+    """The row of each of ``keys`` (the benchmark's pair keys) in ``table`` (a keys
+    table of a second-order artifact); a key it lacks is an error, never a zero."""
+    from src.experiments.sl.second_order import KEY_COLUMNS
+
+    lookup = pd.Series(
+        np.arange(len(table)), index=pd.MultiIndex.from_frame(table[KEY_COLUMNS])
+    )
+    found = lookup.reindex(pd.MultiIndex.from_frame(keys[KEY_COLUMNS]))
+    missing = found.isna().to_numpy()
+    if missing.any():
+        raise ValueError(
+            f"{where}: {int(missing.sum())} of {len(keys)} benchmark pair keys are "
+            f"missing, first {keys[missing].head(5).values.tolist()}"
+        )
+    return found.to_numpy(np.int64)
+
+
+def read_second_order(
+    config: Mapping[str, Any],
+    rows: pd.DataFrame,
+    feature_lines: Sequence[str],
+    genes: Sequence[str],
+) -> tuple[dict[str, Any], np.ndarray, np.ndarray | None, dict[str, Any]]:
+    """The tables of ``model.second_order`` on the benchmark's pair keys (those of
+    ``rows``, ``second_order.pair_keys``): ``z_pair`` of the static root, the
+    context encoder (its kwargs and weights) of the context root, and the relations,
+    local networks and strata of the pair relations that they name (the context
+    manifest names the relations, the node tables and the network slots). Returns
+    those tables (``Data.second_order``), each row's key position, the node table
+    of each of ``feature_lines`` (None without a context root) and a record. A root
+    path may hold ``{seed}``. Every artifact's manifest must hold the run's split
+    and seed (``gi_pretrain.read_manifest``); a benchmark key missing from a keys
+    table, a feature line without a node-table row, another gene axis or another
+    relations table is an error."""
+    from src.data.io import read_json
+    from src.experiments.sl.gi_pretrain import base_payload, file_sha256, read_manifest
+    from src.experiments.sl.second_order import pair_keys
+
+    spec, seed = config["model"]["second_order"], int(config["seed"])
+    payload = base_payload(config, seed)
+
+    def root(path: str | None) -> Path | None:
+        return None if path is None else Path(str(path).format(seed=seed))
+
+    static, context = root(spec["static"]), root(spec["context"])
+    keys, at = pair_keys(rows)
+    held: dict[str, Any] = dict.fromkeys(
+        ("z_pair", "context", "rel", "nodes", "roles", "mask", "u_pca")
+    ) | {"stage1a_inputs": True}
+    record: dict[str, Any] = {"keys": len(keys), "static": None, "context": None}
+    relations = tables = None
+    if static is not None:
+        manifest = read_manifest(static, payload)
+        relations = Path(manifest["relations"])
+        if manifest["relations_sha256"] != file_sha256(relations / "relations.npy"):
+            raise ValueError(f"{static}: {relations} changed after the static step")
+        found = _key_rows(pd.read_parquet(static / "keys.parquet"), keys, static)
+        z_pair = np.load(static / "z_pair.npy", mmap_mode="r")
+        held["z_pair"] = torch.from_numpy(np.asarray(z_pair[found], np.float32))
+        record["static"] = {"root": str(static), "variant": manifest["variant"]}
+    slots = None
+    if context is not None:
+        manifest = read_manifest(context, payload)
+        stored = torch.load(context / "encoder.pt", map_location="cpu")
+        kwargs = stored["kwargs"]
+        if kwargs["static"] and (
+            static is None
+            or Path(manifest["static_root"]).resolve() != static.resolve()
+        ):
+            raise ValueError(
+                f"{context}: the context encoder reads the z_pair of "
+                f"{manifest['static_root']}; model.second_order.static is {static}"
+            )
+        named = Path(manifest["relations"])
+        if relations is not None and named.resolve() != relations.resolve():
+            raise ValueError(f"{context} and {static} name two pair relations")
+        relations, slots = named, manifest["slots"]
+        held["context"] = (kwargs, stored["weights"])
+        held["stage1a_inputs"] = bool(manifest["stage1a_inputs"])
+        tables = Path(manifest["node_tables"]) / f"seed{seed}"
+        read_manifest(tables, payload)
+        record["context"] = {
+            "root": str(context), "variant": manifest["variant"], "slots": slots,
+            "stage1a_inputs": held["stage1a_inputs"], "node_tables": str(tables),
+        }  # fmt: skip
+    read_manifest(relations, base_payload(config, None))
+    stored_keys = pd.read_parquet(relations / "keys.parquet")
+    found = _key_rows(stored_keys, keys, relations)
+    held["strata"] = torch.from_numpy(stored_keys["stratum"].to_numpy(np.int64)[found])
+    record["strata"] = np.bincount(held["strata"].numpy(), minlength=3).tolist()
+    if tables is None:
+        return held, at, None, record
+
+    def same_genes(axis: Sequence[str], where: Path) -> None:
+        if list(axis) != list(genes):
+            raise ValueError(f"{where}: another gene axis than the model's")
+
+    rel = np.load(relations / "relations.npy", mmap_mode="r")
+    held["rel"] = torch.from_numpy(np.asarray(rel[found], np.float32))
+    with np.load(relations / f"nodes_{slots}.npz") as network:
+        same_genes(network["genes"].astype(str).tolist(), relations)
+        for name in ("nodes", "roles", "mask"):
+            held[name] = torch.from_numpy(network[name][found])
+    held["nodes"], held["roles"] = held["nodes"].long(), held["roles"].long()
+    held["mask"] = held["mask"].bool()
+    with np.load(tables.parent / "gene_pca.npz") as pca:
+        same_genes(pca["genes"].astype(str).tolist(), tables.parent)
+        values = pca["values"].astype(np.float32)
+    held["u_pca"] = torch.from_numpy(
+        np.concatenate([values, np.zeros((1, values.shape[1]), np.float32)])
+    )
+    same_genes(read_json(tables / "genes.json"), tables)
+    node_lines = {m: i for i, m in enumerate(read_json(tables / "lines.json"))}
+    without = [m for m in feature_lines if m not in node_lines]
+    if without:
+        raise ValueError(
+            f"{tables}: {len(without)} SL lines have no node-table row: {without[:10]}"
+        )
+    values = np.load(tables / "values.npy", mmap_mode="r")
+    nodes = np.asarray(values[[node_lines[m] for m in feature_lines]], np.float16)
+    return held, at, nodes, record
 
 
 def line_dependence(
@@ -3185,7 +3541,17 @@ def head_parts(model: GeneLineModel) -> dict[str, Any] | None:
     not read the line part). ``cosine``: of the two (1 with a ratio of 1: one
     weight vector, the linear head). A centred head also gives ``residual_ratio``
     (``|r| / |w|``). With pair features, ``pair_features``: their weights. With pair
-    channels, ``pair_channels``: each channel's weights."""
+    channels, ``pair_channels``: each channel's weights. With the second-order term,
+    ``second_order``: its weights by stratum (``static``, ``context``, ``bias``; None
+    for a part it lacks); the head ``none`` gives that alone."""
+    term = model.second_order
+    order = None if term is None else {
+        name: None if w is None else w.detach().cpu().tolist()
+        for name, w in (("static", term.w_static), ("context", term.w_context),
+                        ("bias", term.bias))
+    }  # fmt: skip
+    if model.head_form == NO_HEAD:
+        return {"second_order": order}
     if model.head_form not in ("decoupled", *CENTERED):
         return None
     second = model.head[1].weight.detach()[0]
@@ -3208,6 +3574,8 @@ def head_parts(model: GeneLineModel) -> dict[str, Any] | None:
             name: term.weight.detach()[0].tolist()
             for name, term in model.pair_channel_terms.items()
         }
+    if order is not None:
+        out["second_order"] = order
     return out
 
 

@@ -1,0 +1,34 @@
+# Pair-embedding arms on the calibrated soft target (SL protocol §20.3): the default, the calibrated soft target (the base of the
+# arms, the reference of the contrasts) and the three arms (`--tag pair_embedding`), the mean of seeds 0 to 2. No model is trained.
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_pair_embedding.yaml --run-id late_fusion_pair_embedding_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+other_lines: null
+reference: Soft target, calibrated ramp
+runs:
+  Stack-Large alone, head in two parts:
+    - outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
+    - outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding.parquet
+    - outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding.parquet
+  Soft target, calibrated ramp:
+    - outputs/sl/embedding/objective_soft_target_calibrated_seed0_objective/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_calibrated_seed1_objective/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_calibrated_seed2_objective/scores/embedding.parquet
+  Calibrated soft target, static pair embedding:
+    - outputs/sl/embedding/pair_embedding_static_seed0_pair_embedding/scores/embedding.parquet
+    - outputs/sl/embedding/pair_embedding_static_seed1_pair_embedding/scores/embedding.parquet
+    - outputs/sl/embedding/pair_embedding_static_seed2_pair_embedding/scores/embedding.parquet
+  Calibrated soft target, context encoder:
+    - outputs/sl/embedding/pair_embedding_context_seed0_pair_embedding/scores/embedding.parquet
+    - outputs/sl/embedding/pair_embedding_context_seed1_pair_embedding/scores/embedding.parquet
+    - outputs/sl/embedding/pair_embedding_context_seed2_pair_embedding/scores/embedding.parquet
+  Calibrated soft target, static pair embedding and context encoder:
+    - outputs/sl/embedding/pair_embedding_full_seed0_pair_embedding/scores/embedding.parquet
+    - outputs/sl/embedding/pair_embedding_full_seed1_pair_embedding/scores/embedding.parquet
+    - outputs/sl/embedding/pair_embedding_full_seed2_pair_embedding/scores/embedding.parquet

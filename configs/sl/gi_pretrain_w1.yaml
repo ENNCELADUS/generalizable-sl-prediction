@@ -1,0 +1,87 @@
+# Second-order GI pretraining, Wave 1 (design docs/specs/2026-12-08-sl-second-order-pretraining-design.md, plan
+# docs/specs/2026-12-09-sl-second-order-pretraining-plan.md; both local). Steps, in order, on the H20:
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps sources
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps relations
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps node_tables --seed N --device cuda
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps static --variant s1|max --seed 0 --holdout --device cuda
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps static --variant s1|max --seed N --device cuda
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps context --variant stage1b_only|no_static|s1|max --seed N --device cuda
+kind: sl_gi_pretrain
+# stage one (node_tables) runs this config's fit_dependency; its seed is replaced by --seed
+embedding: configs/sl/encoder_stack_decoupled.yaml
+split: configs/benchmarks/cell_line_sl_split.json
+identities: configs/benchmarks/sl_line_identities.csv
+labels: data/sl_studies/benchmark_v2/labels.parquet
+paths:
+  out: data/sl_second_order/v1
+  raw: data/sl_second_order/raw
+  model: data/sl_dependency_v0/raw/depmap/Model.csv
+  hgnc: data/sl_screens/raw/hgnc/hgnc_complete_set.txt
+  gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+  rules: configs/benchmarks/sl_label_rules.csv
+  studies: configs/benchmarks/sl_studies.csv
+  # paralogs.tsv.gz, complexes.tsv
+  reference: configs/linear_model/reference
+  string_edges: data/sl_baselines/string/9606.protein.links.v11.5.txt.gz
+  string_info: data/sl_baselines/string/9606.protein.info.v11.5.txt.gz
+  reporters: data/sl_gene_in_line/v2/second_order/reporters_v2/sets.npz
+  # the key order of the reporter sets
+  reporter_keys: data/sl_gene_in_line/v2/second_order/reporter_v2_stack/pairs.parquet
+  wide_expression: data/sl_gene_in_line/v2/wide_expression
+  stack_residuals: data/sl_gene_in_line/v2/second_order/residuals/stack.parquet
+  # the manifest of the second-order caches (reporters, stack residuals): their split is checked
+  second_order_manifest: data/sl_gene_in_line/v2/second_order/manifest.json
+  # raw GI sources
+  billmann: data/sl_second_order/raw/billmann2026
+  # the SLKB SQL dump (Diehl2021 for Head S1)
+  slkb: data/sl_studies/raw/SLKB_deposited/SQL_Dumps.zip
+  sga_cerevisiae: data/sl_second_order/raw/costanzo2016/Data_File_S1_pairwise.zip
+  sga_pombe: data/sl_second_order/raw/ryan2012/Dataset_S2_averaged_emap.txt.zip
+  # Ensembl Compara 116 homologies: a pair of species can sit in either species' dump
+  orthologs_human: data/sl_second_order/raw/orthologs/homo_sapiens.Compara.116.protein_default.homologies.tsv.gz
+  orthologs_cerevisiae: data/sl_second_order/raw/orthologs/saccharomyces_cerevisiae.Compara.116.protein_default.homologies.tsv.gz
+  orthologs_pombe: data/sl_second_order/raw/orthologs/schizosaccharomyces_pombe.Compara.116.protein_default.homologies.tsv.gz
+  biogrid: data/sl_second_order/raw/biogrid/BIOGRID-ORGANISM-Homo_sapiens-5.0.264.tab3.txt
+  synlethdb: data/sl_second_order/raw/synlethdb/Human.SL.detailed.tsv
+  norman: data/sl_second_order/raw/norman2019
+# the static pair encoder's heads per variant
+static_variants:
+  s1: [S1]
+  max: [S1, S2a, S2b, S3, S4]
+# the context encoder per variant: the static pair table its query reads (null: none), and whether the node tokens read
+# stage one's outputs (D_hat_stack, V_1A); stage1b_only reads expression and the silenced flag only, with STRING reporter slots
+context_variants:
+  stage1b_only: {static: s1, stage1a_inputs: false}
+  no_static: {static: null, stage1a_inputs: true}
+  s1: {static: s1, stage1a_inputs: true}
+  max: {static: max, stage1a_inputs: true}
+loss:
+  delta: 1.0
+  tau_static: 1.5
+  tau_context: 1.0
+  sigma: 1.0
+  alpha_neg: 4.0
+  alpha_pos: 2.0
+  w_max: 5.0
+  margin: 1.0
+  lambda_xline: 1.0
+  lambda_s2: 0.5
+  lambda_s3: 0.25
+  lambda_s4: 0.05
+train:
+  # S2 is shared by S2a and S2b
+  head_ratio: {S1: 4.0, S2: 2.0, S3: 1.0, S4: 0.25}
+  batch: 4096
+  learning_rate: 1.0e-3
+  weight_decay: 0.01
+  max_epochs: 30
+  patience: 3
+  dropout: 0.1
+  s4_dropout: 0.3
+  width: 64
+  context_width: 32
+  k_max: 16
+  string_min_score: 700
+  z_clip: 8.0
+  gene_holdout_share: 0.1
+  line_holdout_share: 0.1

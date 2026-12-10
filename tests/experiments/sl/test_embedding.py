@@ -27,7 +27,8 @@ CONFIG = {
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "mean_token_fusion": None, "state_norm": False,
               "cell_token_zero_start": True, "pair_features": None,
-              "pair_channels": {}, "pair_lookup": None, "input_norm": False,
+              "pair_channels": {}, "pair_lookup": None, "second_order": None,
+              "input_norm": False,
               "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
@@ -2752,6 +2753,509 @@ def test_each_idgap_arm_is_the_default_with_its_channels():
         assert embedding.load_config(Path(f"configs/sl/{name}.yaml")) == base | {
             "model": base["model"] | {"pair_channels": channels}
         }
+
+
+SECOND_ORDER = {"static": "-", "context": "-", "weight_decay": 0.05,
+                "gi_weight": 0.0, "context_trainable": False,
+                "shared": False}  # fmt: skip
+SECOND_ORDER_CONFIG = TWO_PART_CONFIG | {
+    "model": TWO_PART_CONFIG["model"] | {"second_order": SECOND_ORDER}
+}
+
+
+def _second_order_world(
+    static: bool = True, context: bool = True
+) -> tuple[embedding.Data, embedding.Data]:
+    """``world`` without and with synthetic second-order tables: the benchmark's pair
+    keys, ``z_pair``, the local networks on the gene axis and a node table for each
+    line with rows (``in_line_at``)."""
+    from src.experiments.sl.second_order import pair_keys
+    from src.model.sl_second_order import LocalNetworkContextEncoder
+
+    data, *_ = world()
+    keys, at = pair_keys(data.rows)
+    g = torch.Generator().manual_seed(7)
+    count, genes = len(keys), len(data.genes)
+    nodes = torch.randint(genes + 1, (count, 16), generator=g)
+    nodes[:, 0] = torch.tensor(data.rows.groupby(at)["a"].first().to_numpy())
+    nodes[:, 1] = torch.tensor(data.rows.groupby(at)["b"].first().to_numpy())
+    u_pca = torch.randn(genes + 1, 64, generator=g)
+    u_pca[-1] = 0
+    tables = torch.randn(16, genes + 1, 35, generator=g)
+    tables[:, -1] = 0
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(3)
+        encoder = LocalNetworkContextEncoder(static=static).state_dict()
+    held = {
+        "z_pair": torch.randn(count, 64, generator=g) if static else None,
+        "context": ({"node_inputs": 35, "relations": 13, "static": static}, encoder)
+        if context
+        else None,
+        "rel": torch.randn(count, 13, generator=g),
+        "nodes": nodes,
+        "roles": torch.randint(5, (count, 16), generator=g),
+        "mask": nodes < genes,
+        "strata": torch.randint(3, (count,), generator=g),
+        "u_pca": u_pca,
+        "stage1a_inputs": True,
+    }
+    fused = dataclasses.replace(
+        data,
+        rows=data.rows.assign(gi_key=at),
+        second_order=held,
+        gi_nodes=tables.half() if context else None,
+    )
+    return data, fused
+
+
+def _fused_and_plain(config: dict = SECOND_ORDER_CONFIG):
+    plain_data, data = _second_order_world()
+    torch.manual_seed(0)
+    plain = embedding.build_model(TWO_PART_CONFIG, plain_data)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    # a trained stage one: the basal state is not zero
+    for built in (plain, model):
+        with torch.no_grad():
+            torch.manual_seed(1)
+            torch.nn.init.normal_(built.cell_token[-1].weight, std=0.5)
+    return plain_data, data, plain, model
+
+
+def test_second_order_zero_start_equals_default():
+    plain_data, data, plain, model = _fused_and_plain()
+    for name, value in plain.state_dict().items():
+        assert torch.equal(value, model.state_dict()[name]), name
+    every = np.arange(len(data.rows))
+    config = SECOND_ORDER_CONFIG
+    fused = embedding.pair_scores(
+        model, data, embedding.pair_rows(data, config), every, config
+    )
+    alone = embedding.pair_scores(
+        plain, plain_data, embedding.pair_rows(plain_data, TWO_PART_CONFIG), every,
+        TWO_PART_CONFIG,
+    )  # fmt: skip
+    assert np.abs(fused - alone).max() < 1e-6
+    parts = embedding.head_parts(model)["second_order"]
+    assert not np.any(parts["static"]) and not np.any(parts["context"])
+    # the weights train in the frozen phase; the frozen context encoder does not
+    before = copy.deepcopy(model.second_order.context.state_dict())
+    state, _, _ = embedding.fit_pairs(
+        model, data, embedding.pair_rows(data, config), config | {
+            "stage_two": config["stage_two"] | {"max_epochs": 1, "steps_per_epoch": 3}
+        }, torch.Generator().manual_seed(1), None,
+    )  # fmt: skip
+    assert state["second_order.w_static"].abs().sum() > 0
+    assert state["second_order.w_context"].abs().sum() > 0
+    for name, value in before.items():
+        assert torch.equal(value, state[f"second_order.context.{name}"]), name
+    ids = {id(p) for p in model.backbone()}
+    assert not any(id(p) in ids for p in model.second_order.context.parameters())
+    trainable = dict(SECOND_ORDER, context_trainable=True)
+    torch.manual_seed(0)
+    open_model = embedding.build_model(
+        config | {"model": config["model"] | {"second_order": trainable}}, data
+    )
+    ids = {id(p) for p in open_model.backbone()}
+    assert all(id(p) in ids for p in open_model.second_order.context.parameters())
+
+
+def _with_weights(model) -> None:
+    g = torch.Generator().manual_seed(5)
+    with torch.no_grad():
+        model.second_order.w_static.normal_(generator=g)
+        model.second_order.w_context.normal_(generator=g)
+
+
+def test_mean_input_keeps_static_drops_context():
+    plain_data, data, plain, model = _fused_and_plain()
+    _with_weights(model)
+    config = SECOND_ORDER_CONFIG
+    fused = embedding.basal_input_controls(
+        model, data, embedding.pair_rows(data, config), config
+    )
+    alone = embedding.basal_input_controls(
+        plain, plain_data, embedding.pair_rows(plain_data, TWO_PART_CONFIG),
+        TWO_PART_CONFIG,
+    )  # fmt: skip
+    term = model.second_order
+    at = torch.tensor(data.rows["gi_key"].to_numpy())
+    k = term.strata[at]
+    static = (term.w_static[k] * term.z_pair[at]).sum(-1).detach().numpy()
+    assert np.allclose(fused["mean_input"] - alone["mean_input"], static, atol=1e-5)
+    # the context part on the reference input is exactly 0
+    with torch.no_grad():
+        term.w_static.zero_()
+    fused = embedding.basal_input_controls(
+        model, data, embedding.pair_rows(data, config), config
+    )
+    assert np.array_equal(fused["mean_input"], alone["mean_input"])
+    assert not np.allclose(fused["other_line"], alone["other_line"], atol=1e-3)
+
+
+def test_other_line_swaps_node_tables():
+    plain_data, data, plain, model = _fused_and_plain()
+    _with_weights(model)
+    config = SECOND_ORDER_CONFIG
+    fused = embedding.basal_input_controls(
+        model, data, embedding.pair_rows(data, config), config
+    )
+    alone = embedding.basal_input_controls(
+        plain, plain_data, embedding.pair_rows(plain_data, TWO_PART_CONFIG),
+        TWO_PART_CONFIG,
+    )  # fmt: skip
+    other = embedding.other_lines(data, config)[0]
+    term = model.second_order.eval()
+    for line in (data.lines.index("val0"), data.lines.index("test1")):
+        rows = np.flatnonzero((data.rows["line"] == line).to_numpy())
+        at = torch.tensor(data.rows["gi_key"].to_numpy()[rows])
+        with torch.no_grad():
+            swapped = term(at, data.gi_nodes[int(data.in_line_at[other[line]])])
+            own = term(at, data.gi_nodes[int(data.in_line_at[line])])
+        gap = fused["other_line"][rows] - alone["other_line"][rows]
+        assert np.allclose(gap, swapped.numpy(), atol=1e-5)
+        assert not np.allclose(gap, own.numpy(), atol=1e-3)
+
+
+def _write_second_order(root: Path, data: embedding.Data, seed: int = 0) -> dict:
+    """Synthetic artifacts of the static, context, relations and node-table steps
+    for ``data``'s benchmark keys and the lines with rows; returns the config."""
+    from src.data.io import write_json
+    from src.experiments.sl.gi_pretrain import base_payload, file_sha256
+    from src.experiments.sl.second_order import pair_keys
+    from src.model.sl_second_order import LocalNetworkContextEncoder
+
+    root.mkdir(parents=True, exist_ok=True)
+    split = root / "split.json"
+    split.write_text(json.dumps({"train": [], "val": ["val0"], "test": ["test0"]}))
+    config = SECOND_ORDER_CONFIG | {
+        "split": str(split),
+        "seed": seed,
+        "model": SECOND_ORDER_CONFIG["model"]
+        | {"second_order": SECOND_ORDER | {
+            "static": str(root / "static/s1/seed{seed}"),
+            "context": str(root / "context/s1/seed{seed}"),
+        }},
+    }  # fmt: skip
+    keys, _ = pair_keys(data.rows)
+    rng = np.random.default_rng(0)
+    # the stored tables hold one more key and another order
+    extra = pd.DataFrame({"gene_a": ["G0"], "gene_b": ["G9"], "combinatorial": [False]})
+    stored = pd.concat([keys, extra]).iloc[::-1].reset_index(drop=True)
+    count, genes = len(stored), len(data.genes)
+    relations = root / "pair_relations"
+    relations.mkdir(parents=True)
+    stored.assign(stratum=rng.integers(3, size=count)).to_parquet(
+        relations / "keys.parquet"
+    )
+    np.save(relations / "relations.npy", rng.normal(size=(count, 13)).astype("f4"))
+    for slots in ("reporters", "string"):
+        np.savez(
+            relations / f"nodes_{slots}.npz",
+            nodes=rng.integers(genes + 1, size=(count, 16)),
+            roles=rng.integers(5, size=(count, 16)),
+            mask=np.ones((count, 16), bool), genes=np.array(data.genes),
+        )  # fmt: skip
+    write_json(relations / "manifest.json", base_payload(config, None))
+    static = root / f"static/s1/seed{seed}"
+    static.mkdir(parents=True)
+    stored.to_parquet(static / "keys.parquet")
+    np.save(static / "z_pair.npy", rng.normal(size=(count, 64)).astype("f4"))
+    write_json(
+        static / "manifest.json",
+        base_payload(config, seed)
+        | {"variant": "s1", "relations": str(relations),
+           "relations_sha256": file_sha256(relations / "relations.npy")},
+    )  # fmt: skip
+    tables = root / "node_tables"
+    (tables / f"seed{seed}").mkdir(parents=True)
+    np.savez(tables / "gene_pca.npz", genes=np.array(data.genes),
+             values=rng.normal(size=(genes, 64)).astype("f4"))  # fmt: skip
+    lines = [m for m in data.lines if m in set(data.rows["model_id"])]
+    np.save(
+        tables / f"seed{seed}/values.npy",
+        rng.normal(size=(len(lines), genes + 1, 35)).astype("f2"),
+    )
+    write_json(tables / f"seed{seed}/lines.json", lines[::-1])
+    write_json(tables / f"seed{seed}/genes.json", data.genes)
+    write_json(tables / f"seed{seed}/manifest.json", base_payload(config, seed))
+    context = root / f"context/s1/seed{seed}"
+    context.mkdir(parents=True)
+    torch.save(
+        {"weights": LocalNetworkContextEncoder().state_dict(),
+         "kwargs": {"node_inputs": 35, "relations": 13, "static": True}},
+        context / "encoder.pt",
+    )  # fmt: skip
+    write_json(
+        context / "manifest.json",
+        base_payload(config, seed)
+        | {"variant": "s1", "static": "s1", "static_root": str(static),
+           "stage1a_inputs": True, "slots": "reporters", "relations": str(relations),
+           "node_tables": str(tables)},
+    )  # fmt: skip
+    return config
+
+
+def _read_second_order(config: dict, data: embedding.Data):
+    lines = [m for m in data.lines if m in set(data.rows["model_id"])]
+    return embedding.read_second_order(config, data.rows, lines, data.genes)
+
+
+def test_second_order_term_refuses_unknown_key(tmp_path: Path):
+    from src.experiments.sl.second_order import pair_keys
+
+    data, *_ = world()
+    # an anchor key whose gene A is off the gene axis (a drug: a = -1) is a key too
+    anchor = data.rows.iloc[[0]].assign(design="anchor", gene_a="DRUG1", a=-1)
+    data = dataclasses.replace(
+        data, rows=pd.concat([data.rows, anchor], ignore_index=True)
+    )
+    config = _write_second_order(tmp_path, data)
+    held, at, tables, record = _read_second_order(config, data)
+    keys, positions = pair_keys(data.rows)
+    assert np.array_equal(at, positions)
+    assert held["z_pair"].shape == (len(keys), 64)
+    assert held["nodes"].shape == (len(keys), 16)
+    assert tables.shape == (16, len(data.genes) + 1, 35)
+    stored = pd.read_parquet(tmp_path / "static/s1/seed0/keys.parquet")
+    z_pair = np.load(tmp_path / "static/s1/seed0/z_pair.npy")
+    first = keys.iloc[0]
+    row = int(np.flatnonzero(
+        (stored["gene_a"] == first["gene_a"]) & (stored["gene_b"] == first["gene_b"])
+        & (stored["combinatorial"] == first["combinatorial"])
+    )[0])  # fmt: skip
+    assert np.allclose(held["z_pair"][0].numpy(), z_pair[row])
+    assert record["keys"] == len(keys)
+    # a benchmark key that the static table lacks
+    stored.drop(index=row).to_parquet(tmp_path / "static/s1/seed0/keys.parquet")
+    np.save(tmp_path / "static/s1/seed0/z_pair.npy", np.delete(z_pair, row, axis=0))
+    with pytest.raises(ValueError, match=r"1 of \d+ benchmark pair keys"):
+        _read_second_order(config, data)
+    # a benchmark key that the pair relations lack
+    config = _write_second_order(tmp_path / "b", data)
+    relations = pd.read_parquet(tmp_path / "b/pair_relations/keys.parquet")
+    relations.loc[relations["gene_a"] == first["gene_a"], "gene_a"] = "X"
+    relations.to_parquet(tmp_path / "b/pair_relations/keys.parquet")
+    with pytest.raises(ValueError, match="benchmark pair keys"):
+        _read_second_order(config, data)
+    # an SL line without a node-table row
+    config = _write_second_order(tmp_path / "c", data)
+    node_lines = tmp_path / "c/node_tables/seed0/lines.json"
+    node_lines.write_text(json.dumps([m for m in json.loads(node_lines.read_text())
+                                      if m != "test3"]))  # fmt: skip
+    with pytest.raises(ValueError, match="test3"):
+        _read_second_order(config, data)
+
+
+def test_second_order_term_refuses_seed_mismatch(tmp_path: Path):
+    data, *_ = world()
+    config = _write_second_order(tmp_path, data, seed=0)
+    so = config["model"]["second_order"]
+    # a seed-1 run that reads the seed-0 artifacts
+    fixed = {k: so[k].format(seed=0) for k in ("static", "context")}
+    with pytest.raises(ValueError, match="another seed"):
+        _read_second_order(
+            config
+            | {
+                "seed": 1,
+                "model": config["model"] | {"second_order": so | fixed},
+            },  # fmt: skip
+            data,
+        )
+    # the same seed under another split
+    Path(config["split"]).write_text(
+        json.dumps({"train": [], "val": ["val1"], "test": ["test0"]})
+    )
+    with pytest.raises(ValueError, match="another split_sha256"):
+        _read_second_order(config, data)
+
+
+def test_head_none_scores_term_only(tmp_path: Path):
+    import yaml
+
+    _, data = _second_order_world(context=False)
+    config = SECOND_ORDER_CONFIG | {
+        "model": SECOND_ORDER_CONFIG["model"]
+        | {"head": "none", "second_order": SECOND_ORDER | {"context": None}},
+        "stage_two": CONFIG["stage_two"]
+        | {"geneeffect_weights": [], "max_epochs": 2, "steps_per_epoch": 5},
+    }  # fmt: skip
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    backbone = copy.deepcopy([p.detach() for p in model.backbone()])
+    result = embedding.train(model, data, config)
+    assert result["stage_one"] == [] and len(result["phases"]) == 1
+    for before, after in zip(backbone, model.backbone()):
+        assert torch.equal(before, after)
+    term = model.second_order
+    at = torch.tensor(data.rows["gi_key"].to_numpy())
+    k = term.strata[at]
+    with torch.no_grad():
+        hand = (term.w_static[k] * term.z_pair[at]).sum(-1) + term.bias[k]
+    assert np.allclose(result["scores"], hand.numpy(), atol=1e-5)
+    assert term.bias.abs().sum() > 0
+    # the score reads no line: every control equals it
+    assert np.allclose(result["controls"]["other_line"], result["scores"], atol=1e-6)
+    base = embedding.read_yaml(Path("configs/sl/encoder_stack_decoupled.yaml"))
+
+    def load(payload: dict) -> dict:
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.safe_dump(payload))
+        return embedding.load_config(path)
+
+    none = base | {
+        "model": base["model"]
+        | {"head": "none", "second_order": SECOND_ORDER | {"context": None}},
+        "stage_two": base["stage_two"] | {"geneeffect_weights": []},
+    }
+    assert load(none)["model"]["head"] == "none"
+    with pytest.raises(ValueError, match="geneeffect_weights"):
+        load(none | {"stage_two": base["stage_two"]})
+    with pytest.raises(ValueError, match="second_order"):
+        load(none | {"model": none["model"] | {"second_order": None}})
+    with pytest.raises(ValueError, match="second_order"):
+        load(base | {"model": base["model"] | {"second_order": {"static": "x"}}})
+    with pytest.raises(ValueError, match="second_order"):
+        load(base | {"model": base["model"]
+                     | {"head": "linear", "second_order": SECOND_ORDER}})  # fmt: skip
+
+
+def _gi_run(tmp_path: Path, gi_weight: float = 0.2):
+    """A model with a trainable context encoder, its data and a config whose
+    context root holds a pretrained readout (``readout.pt``); stage two is short."""
+    _, data = _second_order_world()
+    config = _write_second_order(tmp_path, data)
+    spec = config["model"]["second_order"]
+    config = config | {
+        "model": config["model"] | {"second_order": spec | {
+            "context_trainable": True, "gi_weight": gi_weight}},
+        "stage_two": config["stage_two"] | {"max_epochs": 1, "steps_per_epoch": 3},
+    }  # fmt: skip
+    readout = torch.randn(3, 32, generator=torch.Generator().manual_seed(4))
+    torch.save({"weight": readout}, tmp_path / "context/s1/seed0/readout.pt")
+    torch.manual_seed(0)
+    return embedding.build_model(config, data), data, config, readout
+
+
+def _fake_gi(monkeypatch, model, data, calls: list, zero: bool = False) -> None:
+    """``gi_reg_batch`` with a loss of the encoder and readout given at call time on
+    a few of the model's keys in one line (``zero``: 0 times the encoder's weights)."""
+    from src.experiments.sl import gi_context
+
+    term = model.second_order
+
+    def build(root, seed, device):
+        calls.append(("built", Path(root), seed))
+
+        def loss_of(encoder, readout):
+            calls.append((encoder, readout))
+            if zero:  # no forward pass: its dropout would draw random numbers
+                return 0.0 * sum(p.sum() for p in encoder.parameters())
+            at = torch.arange(8)
+            nodes = term.nodes[at]
+            dz = encoder.centred(
+                term.u_pca[nodes], data.gi_nodes[0][nodes].float(), term.roles[at],
+                term.mask[at], term.z_pair[at], term.rel[at], term.strata[at],
+            )  # fmt: skip
+            return (readout(dz, term.strata[at]) - 1.0).square().mean()
+
+        return loss_of
+
+    monkeypatch.setattr(gi_context, "gi_reg_batch", build)
+
+
+def _refuse_gi(monkeypatch) -> None:
+    from src.experiments.sl import gi_context
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the GI loss was built")
+
+    monkeypatch.setattr(gi_context, "gi_reg_batch", refuse)
+    monkeypatch.setattr(gi_context, "load_readout", refuse)
+
+
+def test_frozen_phase_leaves_context_encoder_unchanged(tmp_path: Path, monkeypatch):
+    model, data, config, _ = _gi_run(tmp_path)
+    _refuse_gi(monkeypatch)
+    before = copy.deepcopy(model.second_order.context.state_dict())
+    z_pair = model.second_order.z_pair.clone()
+    state, _, _ = embedding.fit_pairs(
+        model, data, embedding.pair_rows(data, config), config,
+        torch.Generator().manual_seed(1), None,
+    )  # fmt: skip
+    assert state["second_order.w_context"].abs().sum() > 0
+    for name, value in before.items():
+        assert torch.equal(value, state[f"second_order.context.{name}"]), name
+    assert torch.equal(model.second_order.z_pair, z_pair)
+
+
+def test_whole_model_phase_trains_context_encoder_and_keeps_z_pair(
+    tmp_path: Path, monkeypatch
+):
+    model, data, config, readout = _gi_run(tmp_path)
+    calls: list = []
+    _fake_gi(monkeypatch, model, data, calls)
+    term = model.second_order
+    before = copy.deepcopy(term.context.state_dict())
+    z_pair = term.z_pair.clone()
+    state, _, _ = embedding.fit_pairs(
+        model, data, embedding.pair_rows(data, config), config,
+        torch.Generator().manual_seed(1), 1.0,
+    )  # fmt: skip
+    # built once, from the run's context root and seed; one GI batch per step
+    assert calls[0] == ("built", tmp_path / "context/s1/seed0", 0)
+    steps = calls[1:]
+    assert len(steps) == 3 and all(encoder is term.context for encoder, _ in steps)
+    # the pretrained readout, frozen
+    used = steps[0][1]
+    assert torch.equal(used.weight, readout) and not used.weight.requires_grad
+    assert any(
+        not torch.equal(value, state[f"second_order.context.{name}"])
+        for name, value in before.items()
+    )
+    assert torch.equal(term.z_pair, z_pair)
+    assert "z_pair" not in dict(model.named_parameters())
+    assert not any(name.endswith("z_pair") for name in state)
+    # the stage-two split must be the GI pretraining's
+    Path(config["split"]).write_text(
+        json.dumps({"train": [], "val": ["val1"], "test": ["test0"]})
+    )
+    with pytest.raises(ValueError, match="another split_sha256"):
+        embedding.fit_pairs(
+            model, data, embedding.pair_rows(data, config), config,
+            torch.Generator().manual_seed(1), 1.0,
+        )  # fmt: skip
+
+
+def test_gi_weight_zero_equals_no_gi_loss(tmp_path: Path, monkeypatch):
+    # gi_weight 0: the GI loss is never built; the run equals one whose GI loss
+    # adds nothing (a zero loss that draws no random number)
+    states = []
+    for weight in (0.2, 0.0):  # the refusal stays patched: last
+        model, data, config, _ = _gi_run(tmp_path / str(weight), gi_weight=weight)
+        calls: list = []
+        if weight:
+            _fake_gi(monkeypatch, model, data, calls, zero=True)
+        else:
+            _refuse_gi(monkeypatch)
+        torch.manual_seed(2)
+        state, _, _ = embedding.fit_pairs(
+            model, data, embedding.pair_rows(data, config), config,
+            torch.Generator().manual_seed(1), 1.0,
+        )  # fmt: skip
+        assert len(calls) == (4 if weight else 0)
+        states.append(state)
+    for name, value in states[0].items():
+        assert torch.equal(value, states[1][name]), name
+
+
+def test_second_order_refuses_an_unused_gi_weight():
+    config = SECOND_ORDER_CONFIG | {
+        "model": SECOND_ORDER_CONFIG["model"]
+        | {"second_order": SECOND_ORDER | {"gi_weight": 0.2}}
+    }
+    with pytest.raises(ValueError, match="gi_weight above 0 needs context_trainable"):
+        embedding.validate_second_order(config)
 
 
 # The root-cause plan (docs/specs/2026-12-09-sl-root-cause-improvement-design.md)

@@ -40,6 +40,7 @@ model:
   cell_token_zero_start: true
   pair_features: null
   pair_lookup: null
+  second_order: null
   pair_channels: {}
   gene_context_inputs: {}
   context_inputs: {}
