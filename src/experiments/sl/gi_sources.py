@@ -16,7 +16,11 @@ The ``s1_tables`` step (``s1_tables``; GI-definition design
 ``docs/specs/2026-12-10-sl-gi-definition-design.md`` §5.3, local) adds two tables of
 Head S1 beside a written ``S1.parquet``: ``S1_no_hap1.parquet`` (no HAP1 row) and
 ``S1_called.parquet`` (the HAP1 rows with the target 0 where the study calls no GI),
-with their counts in ``s1_tables.json``."""
+with their counts in ``s1_tables.json``.
+
+The ``labels`` step (``billmann_labels``; the same design, §5.7) writes a label table
+beside the benchmark's, ``<benchmark folder>_billmann/labels.parquet``: the benchmark's
+rows, then the HAP1 screens of Billmann 2026 as one more training study."""
 
 from __future__ import annotations
 
@@ -33,7 +37,8 @@ from src.data.builders.build_sl_screen_benchmark import (
     symbol_mapper,
 )
 from src.data.builders.gi_sources.billmann2026 import STUDY as HAP1_STUDY
-from src.data.builders.gi_sources.billmann2026 import read_billmann
+from src.data.builders.gi_sources.billmann2026 import MODEL_ID as HAP1
+from src.data.builders.gi_sources.billmann2026 import label_rows, read_billmann
 from src.data.builders.gi_sources.biogrid_synleth import read_curated
 from src.data.builders.gi_sources.comb_perturbseq import K562, read_comb_perturbseq
 from src.data.builders.gi_sources.common import (
@@ -229,3 +234,48 @@ def s1_tables(config: Mapping[str, Any]) -> None:
         records[name] = _write(root, name, table) | {"rows_by_study": _plain(by_study)}
     # the split of these tables: the static step refuses another (gi_static)
     write_json(root / "s1_tables.json", base_payload(config, None) | records)
+
+
+def _pair_keys(table: pd.DataFrame) -> pd.MultiIndex:
+    a, b = table["gene_a"], table["gene_b"]
+    return pd.MultiIndex.from_arrays([a.where(a < b, b), b.where(a < b, a)])
+
+
+def billmann_labels(config: Mapping[str, Any]) -> Path:
+    """Write ``<benchmark folder>_billmann/labels.parquet`` and ``manifest.json``: the
+    rows of ``config["labels"]`` without a change, then the HAP1 screens of Billmann
+    2026 (``label_rows``) without the pairs that the benchmark labels in HAP1."""
+    paths = config["paths"]
+    source = Path(config["labels"])
+    labels = pd.read_parquet(source)
+    rows = label_rows(
+        Path(paths["billmann"]),
+        human_mapper(Path(paths["hgnc"]), gene_axis(Path(paths["gene_effect"]))),
+        Path(config["split"]),
+        Path(paths["model"]),
+        Path(config["identities"]),
+    )
+    if list(rows.columns) != list(labels.columns):
+        raise ValueError(f"{source}: its columns are not those of the HAP1 rows")
+    held = _pair_keys(labels[labels["model_id"] == HAP1]).unique()
+    new = rows[~_pair_keys(rows).isin(held)].astype(labels.dtypes.to_dict())
+    out = source.parent.with_name(source.parent.name + "_billmann")
+    write_parquet(out / "labels.parquet", pd.concat([labels, new], ignore_index=True))
+    standard = (rows["score"] < -0.3) & (rows["fdr"] < 0.1)
+    write_json(
+        out / "manifest.json",
+        base_payload(config, None)
+        | {
+            "benchmark": str(source),
+            "benchmark_rows": len(labels),
+            "screens": int(rows["list_id"].nunique()),
+            "screen_rows": len(rows),
+            "screen_rows_sl": int(rows["label"].sum()),
+            # the same rule from the two matrices, beside the study's sheet of calls
+            "screen_rows_below_the_standard_rule": int(standard.sum()),
+            "rows_of_pairs_the_benchmark_labels_in_hap1": len(rows) - len(new),
+            "new_rows": len(new),
+            "new_rows_sl": int(new["label"].sum()),
+        },
+    )
+    return out

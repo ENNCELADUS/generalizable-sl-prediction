@@ -10,7 +10,11 @@ aliases of one gene become one row (``canonical_pairs``).
 §5.3, local) keeps the score of a pair only where the study itself calls a GI: the sheet
 ``CALLS`` lists the 131,680 screen rows that pass its standard rule (|qGI| > 0.3 and
 FDR < 0.1), of 5.3 million. A pair with no called screen row has the target 0, because
-a table of the called rows alone has no pair without an interaction."""
+a table of the called rows alone has no pair without an interaction.
+
+``label_rows`` (the same design, §5.7) gives the screens as rows of the SL benchmark's
+label table, one anchor list for each query screen as ``Aregger2020``: the label is 1
+where the study calls a negative GI at its standard rule, else 0."""
 
 from __future__ import annotations
 
@@ -38,6 +42,42 @@ CALL_COLUMNS = ["library_gene", "query_screen"]
 QUERY = re.compile(r"^(?P<gene>.+)_\d{3}_(?:min|rich)$")
 MODEL_ID = "ACH-002475"  # HAP1, a training line of the SL split
 STUDY = "Billmann2026"
+FDR_SHEET = "qGI_FDR"
+#: The columns of the SL benchmark's label table (``build_sl_screen_benchmark``).
+LABEL_COLUMNS = [
+    "list_id", "gene_a", "gene_b", "study_id", "line", "anchor_gene",
+    "anchor_genotype", "score", "fdr", "label", "unlabelled_reason", "design",
+    "condition", "model_id", "screen_gene_a", "screen_gene_b", "n_constructs",
+]  # fmt: skip
+
+
+def _long(root: Path, sheet: str, value: str) -> tuple[pd.DataFrame, list[str]]:
+    """A matrix sheet as one row per library gene and query screen, and the screens."""
+    matrix = pd.read_excel(Path(root) / FILE, sheet_name=sheet)
+    if matrix.columns[0] != ARRAY:
+        raise ValueError(
+            f"{FILE}: the first column is {matrix.columns[0]!r}, not {ARRAY}"
+        )
+    screens = list(matrix.columns[1:])
+    bad = [c for c in screens if not QUERY.match(str(c))]
+    if bad:
+        raise ValueError(f"{FILE}: {len(bad)} columns are no query screen: {bad[:5]}")
+    return matrix.melt(id_vars=ARRAY, var_name="screen", value_name=value), screens
+
+
+def _called(root: Path, long: pd.DataFrame) -> np.ndarray:
+    """Which rows of ``long`` the study's sheet of calls lists."""
+    calls = pd.read_excel(
+        Path(root) / FILE, sheet_name=CALLS, usecols=CALL_COLUMNS, dtype=str
+    )
+    rows = pd.MultiIndex.from_arrays([long[ARRAY].astype(str), long["screen"]])
+    is_called = rows.isin(pd.MultiIndex.from_frame(calls[CALL_COLUMNS]))
+    if rows.has_duplicates or calls.duplicated().any() or is_called.sum() != len(calls):
+        raise ValueError(
+            f"{FILE}: {len(calls)} rows in {CALLS!r}, {int(is_called.sum())} of "
+            f"them a distinct finite row of {SHEET!r}"
+        )
+    return is_called
 
 
 def read_billmann(
@@ -56,33 +96,9 @@ def read_billmann(
     for a pair that no screen calls at the study's standard rule (``attrs``: the
     called screen rows and pairs, the called pairs with ``y`` above 0)."""
     guard_lines([MODEL_ID], split_path, models_path, identities_path)
-    matrix = pd.read_excel(Path(root) / FILE, sheet_name=SHEET)
-    if matrix.columns[0] != ARRAY:
-        raise ValueError(
-            f"{FILE}: the first column is {matrix.columns[0]!r}, not {ARRAY}"
-        )
-    screens = list(matrix.columns[1:])
-    bad = [c for c in screens if not QUERY.match(str(c))]
-    if bad:
-        raise ValueError(f"{FILE}: {len(bad)} columns are no query screen: {bad[:5]}")
-    long = matrix.melt(id_vars=ARRAY, var_name="screen", value_name="qgi")
+    long, screens = _long(root, SHEET, "qgi")
     long = long[np.isfinite(pd.to_numeric(long["qgi"], errors="coerce"))]
-    is_called = np.ones(len(long), dtype=bool)
-    if called:
-        calls = pd.read_excel(
-            Path(root) / FILE, sheet_name=CALLS, usecols=CALL_COLUMNS, dtype=str
-        )
-        rows = pd.MultiIndex.from_arrays([long[ARRAY].astype(str), long["screen"]])
-        is_called = rows.isin(pd.MultiIndex.from_frame(calls[CALL_COLUMNS]))
-        if (
-            rows.has_duplicates
-            or calls.duplicated().any()
-            or is_called.sum() != len(calls)
-        ):
-            raise ValueError(
-                f"{FILE}: {len(calls)} rows in {CALLS!r}, {int(is_called.sum())} of "
-                f"them a distinct finite row of {SHEET!r}"
-            )
+    is_called = _called(root, long) if called else np.ones(len(long), dtype=bool)
     query = {c: QUERY.match(str(c))["gene"] for c in screens}
     frame = pd.DataFrame(
         {
@@ -117,3 +133,55 @@ def read_billmann(
         raw_rows=len(frame),
     )
     return out
+
+
+def label_rows(
+    root: Path,
+    mapper: Callable[[str], str],
+    split_path: Path,
+    models_path: Path,
+    identities_path: Path,
+) -> pd.DataFrame:
+    """The HAP1 screens as training rows of the SL benchmark (``LABEL_COLUMNS``): one
+    anchor list for each query screen, ``gene_a`` the query gene and ``gene_b`` the
+    library gene (both named by ``mapper``), ``score`` the qGI score (lower is SL) and
+    ``label`` 1 where the study's sheet of calls lists the row with a score below 0
+    (a negative GI at |qGI| > 0.3 and FDR < 0.1), else 0. A row whose two genes are
+    one gene is dropped, and a library gene has one row in a list (the first)."""
+    guard_lines([MODEL_ID], split_path, models_path, identities_path)
+    long, _ = _long(root, SHEET, "qgi")
+    fdr, _ = _long(root, FDR_SHEET, "fdr")
+    if not long[[ARRAY, "screen"]].equals(fdr[[ARRAY, "screen"]]):
+        raise ValueError(f"{FILE}: {FDR_SHEET!r} has other rows than {SHEET!r}")
+    long = long.assign(
+        qgi=pd.to_numeric(long["qgi"], errors="coerce"),
+        fdr=pd.to_numeric(fdr["fdr"], errors="coerce"),
+    )
+    long = long[np.isfinite(long["qgi"])]
+    sl = _called(root, long) & (long["qgi"] < 0).to_numpy()
+    screen, library = long["screen"].astype(str), long[ARRAY].astype(str)
+    query = screen.map({c: QUERY.match(c)["gene"] for c in screen.unique()})
+    name = {g: mapper(g) for g in pd.unique(pd.concat([query, library]))}
+    out = pd.DataFrame(
+        {
+            "list_id": f"{STUDY}|HAP1|" + screen,
+            "gene_a": query.map(name),
+            "gene_b": library.map(name),
+            "study_id": STUDY,
+            "line": "HAP1",
+            "anchor_gene": query.map(name),
+            "anchor_genotype": query + "-KO vs parental, screen " + screen,
+            "score": long["qgi"],
+            "fdr": long["fdr"],
+            "label": pd.array(sl.astype(np.int8), dtype="Int8"),
+            "unlabelled_reason": "",
+            "design": "anchor",
+            "condition": "genetic",
+            "model_id": MODEL_ID,
+            "screen_gene_a": query,
+            "screen_gene_b": library,
+            "n_constructs": 1,
+        }
+    )[LABEL_COLUMNS]
+    out = out[out["gene_a"] != out["gene_b"]].drop_duplicates(["list_id", "gene_b"])
+    return out.reset_index(drop=True)

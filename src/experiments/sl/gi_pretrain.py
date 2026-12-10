@@ -7,6 +7,8 @@ Steps, in order (``hpc/run.sh sl-gi-pretrain CONFIG --steps STEP``):
   sources     the GI tables of every source (``gi_sources``)
   s1_tables   two more tables of Head S1 from the written one: without HAP1, and
               HAP1 with the study's own GI calls (``gi_sources.s1_tables``)
+  labels      a label table beside the benchmark's with the HAP1 screens of Billmann
+              2026 as one more training study (``gi_sources.billmann_labels``)
   relations   the pair relations and local neighbourhoods (``pair_relations``)
   node_tables the gene-level line inputs of one seed's stage one (``gi_node_tables``)
   static      the static pair encoder; ``--holdout`` (seed 0) finds the epoch count,
@@ -27,7 +29,9 @@ from typing import Any
 from src.data.io import read_json, write_json
 from src.experiments.config import read_yaml, require_keys
 
-STEPS = ("sources", "s1_tables", "relations", "node_tables", "static", "context")
+STEPS = (
+    "sources", "s1_tables", "labels", "relations", "node_tables", "static", "context"
+)  # fmt: skip
 #: Steps that read one seed's stage one or write one seed's encoder.
 SEEDED = ("node_tables", "static", "context")
 HEADS = ("S1", "S2a", "S2b", "S3", "S4")
@@ -223,6 +227,10 @@ def run_step(
         from src.experiments.sl.gi_sources import s1_tables
 
         s1_tables(config)
+    elif step == "labels":
+        from src.experiments.sl.gi_sources import billmann_labels
+
+        print(f"wrote {billmann_labels(config)}")
     elif step == "relations":
         from src.experiments.sl.pair_relations import build
 

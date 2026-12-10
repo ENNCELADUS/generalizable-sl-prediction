@@ -215,3 +215,27 @@ def test_billmann_called_keeps_the_score_of_the_study_s_calls_only(tmp_path, lin
     write(pd.concat([calls, calls.assign(library_gene="G99")]))
     with pytest.raises(ValueError, match="2 rows in"):
         read_billmann(tmp_path, _alias, _genes(8), frozenset(), *lines, called=True)
+
+
+def test_billmann_label_rows_call_a_negative_gi_only(tmp_path, lines):
+    qgi = np.linspace(-0.2, 0.2, 9)
+    qgi[5], qgi[6], qgi[7] = -3.0, -2.0, 2.0
+    library = [*_genes(8), "OLD1"]
+    frame = pd.DataFrame({billmann2026.ARRAY: library, "G00_001_min": qgi})
+    fdr = pd.DataFrame({billmann2026.ARRAY: library, "G00_001_min": np.full(9, 0.5)})
+    # the study calls G05 (negative) and G07 (positive); G06 is strong and not called
+    calls = pd.DataFrame(
+        {"library_gene": ["G05", "G07"], "query_screen": ["G00_001_min"] * 2}
+    )
+    with pd.ExcelWriter(tmp_path / billmann2026.FILE) as book:
+        frame.to_excel(book, sheet_name=billmann2026.SHEET, index=False)
+        fdr.to_excel(book, sheet_name=billmann2026.FDR_SHEET, index=False)
+        calls.to_excel(book, sheet_name=billmann2026.CALLS, index=False)
+    out = billmann2026.label_rows(tmp_path, _alias, *lines)
+    assert list(out.columns) == billmann2026.LABEL_COLUMNS
+    assert set(out["list_id"]) == {"Billmann2026|HAP1|G00_001_min"}
+    assert (out["gene_a"] == "G00").all() and (out["model_id"] == "ACH-002475").all()
+    # no row of the query gene with itself; the alias of G01 is its second row
+    assert sorted(out["gene_b"]) == _genes(8)[1:]
+    assert set(out.loc[out["label"] == 1, "gene_b"]) == {"G05"}
+    assert out.set_index("gene_b").loc["G06", "score"] == -2.0
