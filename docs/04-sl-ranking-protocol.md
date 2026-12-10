@@ -2186,3 +2186,13 @@ mean of three seeds.
   contrasts. The pairs whose label agrees fall by 0.004 to 0.018, and with graded called rows the new pairs fall too
   (0.375 / 0.379). These pairs stay ranked the wrong way round (AUROC on test 0.232, 0.240 and 0.253). It is the trade of
   the focal loss in §20.2: less weight on the training calls of a pair.
+- **Chance on the pairs whose label differs is far above every arm.** A random ranking has a mean of the four metrics of
+  0.386 / 0.378 in this subset (AUROC 0.49), and pan-essentiality 0.430 / 0.421; our arms have 0.056 to 0.103 / 0.119 to
+  0.170 (harness `benchmark_objective_soft_full_seeds012`). A model that learns the pair from the training lines is below
+  chance here by the definition of the subset. No arm supports a claim on these pairs: the claim needs a score above
+  chance, which needs an input of the line that the model uses.
+- **A reference in the same line gives the same form** (`results/sl_rootcause_w1/soft_target_same_line_reference.txt`;
+  17,936 training rows whose pair has a row in a second study of the same line, 16 lines, 27 studies). The share called
+  SL in that second study: not-called rows 0.036 (lower half), 0.041, 0.074, 0.069 and 0.106 (top 5%); called rows 0.220
+  (weaker half) and 0.366 (stronger half). So the grading of both classes does not rest on agreement between lines, which
+  would count a real difference between two lines as noise.
