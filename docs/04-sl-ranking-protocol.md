@@ -2724,3 +2724,43 @@ with the additive residual, and the Pearson correlation inside the residual's SL
   hand-computed test of the sign and of the gene order. Not changed: the two points of the line above; inputs that
   stop with an error and that the table does not hold (a flat residual in a screen); the agreement report trusts
   its `--holdout-share`.
+
+### 21.6 The Billmann label arm: the HAP1 screens as one more training study
+
+Design §5.7. `hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps labels` (`gi_sources.billmann_labels`,
+`billmann2026.label_rows`) writes `data/sl_studies/benchmark_v2_billmann/labels.parquet`: the rows of the benchmark
+without a change, then the 298 HAP1 screens of Billmann 2026 in the row format of `Aregger2020` (one anchor list for
+each screen; the score is the qGI score; SL where the study's sheet of calls lists the row with a score below 0, its
+standard rule |qGI| > 0.3 and FDR < 0.1). HAP1 is a training line, so only training rows are new: 5,120,174 rows,
+66,011 of them SL (1.3%), after 180,055 rows of pairs that the benchmark already labels in HAP1 are dropped. The arm
+is the default of §20.9 on this file (`configs/sl/labels_billmann.yaml`, runs `labels_billmann_seed{0,1,2}_gi_definition`;
+record `results/sl_gi_definition/labels_billmann/`). Every evaluation row, and the groups of pairs of the harness, are
+those of the benchmark.
+
+**Table 21.13.** Mean of the four metrics, mean of three seeds, and the arm minus the default with a 95% interval
+from a paired bootstrap of the lines (`late_fusion_gi_components_labels_seeds012`). Higher is better; best in bold.
+
+| Model | Validation (17 lines) | Test (16 lines) | Test lines without measured GeneEffect (5) |
+| --- | ---: | ---: | ---: |
+| Default (§20.9) | **0.551** | **0.533** | **0.503** |
+| + the HAP1 screens of Billmann 2026 as a training study | 0.547 | **0.533** | 0.496 |
+| Arm minus the default | −0.003 [−0.011, +0.003] | +0.001 [−0.006, +0.009] | −0.007 [−0.016, +0.005] |
+
+**Table 21.14.** Every metric on the two test sets, mean of three seeds (all 16 test lines / the 5 without measured
+GeneEffect).
+
+| Model | Normalized AUPRC | AUROC | Recall in the top 10% | NDCG in the top 10% |
+| --- | ---: | ---: | ---: | ---: |
+| Default (§20.9) | **0.323** / **0.316** | 0.799 / 0.791 | 0.527 / **0.468** | **0.481** / **0.437** |
+| + the HAP1 screens of Billmann 2026 | 0.319 / 0.303 | **0.802** / **0.792** | **0.531** / 0.462 | **0.481** / 0.427 |
+
+- **No gain.** The arm is inside the noise of the seeds on validation and on test, as the design expected (the
+  measured HAP1 scores add +0.0010 as a lookup, §19).
+- **New pairs** (7 / 9 lines, validation / test): 0.398 / 0.407 against the default's 0.447 / 0.411; one seed of
+  the default carries its validation mean (0.400, 0.531, 0.408 against 0.402, 0.387, 0.405). Pairs whose label
+  agrees with the training lines: 0.681 / 0.767 against 0.696 / 0.788.
+- **Why the 5.1 million rows add little.** A HAP1 row of the new study exists for 13% of the SL rows of the
+  validation lines and 16% of those of the test lines, and the study calls only 1.4% and 1.3% of these SL rows SL
+  (0.4% and 0.1% of the not-SL rows). A negative GI in HAP1 is seldom the SL call of another line's screen.
+- With §21.2 (the same screens as a pretraining table) this closes the HAP1 map of Billmann 2026 as a source of
+  labels for the benchmark.

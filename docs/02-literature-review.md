@@ -102,6 +102,78 @@ entries and computational predictions; the experimental part covers a few dozen 
 combinatorial screens in a handful of them. Reliability differs sharply between literature-curated, predicted
 and large-screen entries, and a screened non-hit is a negative only for the line and assay that screened it.
 
+### 2.1 Learning the interaction term of a double knockout
+
+Each citation of this subsection was opened and checked on 2026-12-10 (one search run and one check run; the
+numbers are those of the cited figure or table).
+
+**The interaction is a residual, and its null model is a choice.** A GI score is the double-knockout fitness minus
+an expectation from the two single knockouts. Mani et al. compare four such expectations (product, additive, log,
+minimum) and show that the choice changes the set of pairs that is called
+([PNAS 2008](https://doi.org/10.1073/pnas.0712255105)). The screens used here differ in it: Horlbeck et al. fit, for
+each guide, a quadratic curve of the double phenotypes on the partner guides' single phenotypes and score the
+deviation ([Cell 2018](https://doi.org/10.1016/j.cell.2018.06.010)); Billmann et al. score a qGI from wild-type and
+query-mutant HAP1 screens, 222 query genes in 298 screens and 3.9 million gene pairs, with a call at |qGI| > 0.3 and
+FDR < 0.1 ([Cell 2026](https://doi.org/10.1016/j.cell.2026.03.044)). On the same five combinatorial screens, five
+scoring methods agree on the top 5% of pairs at a Jaccard index of only 0.33 to 0.67
+([Ajmal et al., NAR Genomics and Bioinformatics 2025](https://doi.org/10.1093/nargab/lqaf129)), and after one
+uniform rescoring of published paralog screens most synthetic-lethal hits are specific to one platform
+([Esmaeili Anvar et al., Nature Communications 2024](https://doi.org/10.1038/s41467-024-47795-3)).
+
+**Most of a GI map is noise outside its confident tail.** In the HAP1 map the replicate Pearson correlation of the
+qGI score is 0.29 over all replicated pairs and 0.93 for the pairs at the standard confidence rule (Billmann et
+al., Fig. S5C). Norman et al. report 0.80 for gene-level fitness GI scores in K562 with CRISPR activation; in
+Horlbeck et al. the similarities of guide-level GI profiles correlate between replicates at 0.75 in K562 and 0.44
+in Jurkat. A model trained on every score of a map fits mostly noise; one trained on the calls fits the part that
+repeats.
+
+**Direct prediction of the residual works inside one measured map.** Norman et al. impute the fitness GI of
+unmeasured pairs in K562 with a matrix factorization that reads the single-perturbation expression profiles as side
+information: with 10% of the map observed, the Spearman correlation with the measured GI is about 0.5
+([Science 2019](https://doi.org/10.1126/science.aax4438)). For yeast, a matrix factorization imputes all GI scores
+at a Pearson correlation of 0.425, against 0.358 for DCell and 0.191 for Ontotype
+([Fan et al., Bioinformatics 2020](https://doi.org/10.1093/bioinformatics/btaa818)); DCell predicts growth and GI
+from the genotype through a hierarchy of cell subsystems
+([Ma et al., Nature Methods 2018](https://doi.org/10.1038/nmeth.4627)). These tests hold out pairs of one map, not
+a cell line.
+
+**Across cell lines the published targets are the double phenotype or the call, seldom the residual.**
+MLEC-iGeneCombo predicts the log fold change of the double knockout and tests it with one line left out of 18:
+Pearson 0.603 in A549 and 0.301 in K562
+([Shen et al., PLOS Computational Biology 2025](https://doi.org/10.1371/journal.pcbi.1013547)). A double phenotype
+can correlate through the two single effects alone, so this number does not measure the interaction.
+TL-iGeneCombo adds transfer with some labels of the target line (mean Spearman 0.47 to 0.64 for the double
+phenotype in its setting with the same genes in another line;
+[Gökbağ et al., Bioinformatics 2026](https://doi.org/10.1093/bioinformatics/btag760)). Flister et al. regress the
+normalized GI score of paralog pairs across 49 cancer models with gradient-boosted trees, mainly to find
+modifiers (only expression features were selected), and report that the most penetrant pair, HDAC1/HDAC2, is a hit
+in 39 of 49 models ([Cell Reports 2025](https://doi.org/10.1016/j.celrep.2025.116512)). We found no study that
+compares, with one encoder and one line holdout, training on the residual, on the double phenotype and on the
+binary call.
+
+**Expression after a double perturbation.** GEARS predicts the expression after a double perturbation and reads GI
+subtypes from its predictions on the K562 data of Norman et al.
+([Roohani et al., Nature Biotechnology 2024](https://doi.org/10.1038/s41587-023-01905-6)). On the same data every
+deep model tested by Ahlmann-Eltze et al. had a larger error than the additive baseline
+([Nature Methods 2025](https://doi.org/10.1038/s41592-025-02772-6)), a later preprint finds that GEARS is better
+than the additive expectation by mean absolute error in 0 of 75 evaluations on Norman and for 0 of 44 pairs of a
+second dataset ([Gao et al., arXiv 2026](https://arxiv.org/abs/2610.18880)), and TxPert reports a slightly higher
+score than the additive baseline for doubles whose two single perturbations are in training
+([Wenkel et al., Nature Biotechnology 2026](https://doi.org/10.1038/s41587-026-03113-4)). The link from expression
+to fitness is Norman et al.'s: the joint magnitude of the two coefficients of a linear model of the measured
+double transcriptome correlates with the fitness GI at −0.72 (their Fig. 4C). No work that we found tests a
+predicted double-perturbation expression against a measured fitness GI in an unseen line.
+
+**Drug synergy is the closest matched design.** DeepSynBa predicts the full dose-response matrix of a drug pair and
+derives the Loewe and Bliss synergy scores from it, in place of a model trained on the scores
+([Kuru et al., Bioinformatics 2026](https://doi.org/10.1093/bioinformatics/btag416)).
+
+**Conservation limits a transfer of one map to another context.** Between yeast and human the density of negative
+GIs within and between biological processes correlates at 0.63, but about 1% of the positive expression-dependency
+pairs of DepMap have a negative GI in HAP1 (Billmann et al., Figs. 5A and 6B). In this work the HAP1 map adds
+nothing to the SL ranking in held-out lines, as a pretraining table or as labels, and a screen's own single and
+double values as extra training targets do not raise the SL score (SL protocol §21).
+
 ## 3. Computational SL prediction
 
 **Cell-line-specific prediction.** EXP2SL predicts SL in a named cell line from L1000 shRNA expression
