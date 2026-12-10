@@ -3511,9 +3511,10 @@ def test_the_distinct_draw_uses_every_row_of_a_class_once_before_a_repeat():
             assert sorted(stream[start : start + 5].tolist()) == list(range(10, 15))
 
 
-def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch):
+@pytest.mark.parametrize("draw", ["distinct", "distinct_line_mean", "distinct_root"])
+def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch, draw):
     data = distinct_world()
-    config = stage_two(row_draw="distinct")
+    config = stage_two(row_draw=draw)
     torch.manual_seed(0)
     model = embedding.build_model(config, data)
     pairs = embedding.pair_rows(data, config)
@@ -3530,8 +3531,9 @@ def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch):
     losses, counts = map(np.array, zip(*parts))
     assert len(set(counts)) > 1  # the lines have different row counts
     value = float(loss.detach())
-    assert value == pytest.approx((losses * counts).sum() / counts.sum())
-    assert value != pytest.approx(losses.mean())
+    weights = counts ** embedding.LINE_WEIGHT[draw]
+    assert value == pytest.approx((losses * weights).sum() / weights.sum())
+    assert (value == pytest.approx(losses.mean())) == (draw == "distinct_line_mean")
     loss.backward()
     assert torch.isfinite(loss)
     assert any(
@@ -3553,6 +3555,46 @@ def test_the_replacement_draw_is_the_draw_with_copies_at_the_rates():
         positions, rates = pairs.draws[lines[pick]]
         at_rates = torch.multinomial(rates, 64, replacement=True, generator=generator)
         assert line == lines[pick] and torch.equal(at, positions[at_rates])
+
+
+def test_an_epoch_as_a_pass_visits_every_training_line_once(tmp_path):
+    data = distinct_world()
+    config = stage_two(steps_per_epoch={"passes": 1}, lines_per_step=3)
+    pairs = embedding.pair_rows(data, config)
+    lines, generator = sorted(pairs.draws), torch.Generator().manual_seed(0)
+    steps = embedding.epoch_steps(pairs, config)
+    assert steps == -(-len(lines) // 3)
+    assert embedding.epoch_steps(pairs, TWO_PART_CONFIG) == 30
+    several = stage_two(steps_per_epoch={"passes": 4}, lines_per_step=3)
+    assert embedding.epoch_steps(pairs, several) == 4 * steps
+    orders = []
+    for _ in range(3):  # three epochs: each a pass, in an order of its own
+        epoch = [embedding.step_lines(pairs, config, generator) for _ in range(steps)]
+        assert all(len(set(step)) == len(step) <= 3 for step in epoch)
+        orders.append(sum(epoch, []))
+        assert sorted(orders[-1]) == lines
+    assert len({tuple(order) for order in orders}) > 1
+    torch.manual_seed(0)
+    config = stage_two(steps_per_epoch={"passes": 2}, max_epochs=2, patience=2)
+    model = embedding.build_model(config, data)
+    _, _, history = embedding.fit_pairs(model, data, pairs, config, generator, None)
+    assert len(history) == 2
+    name = "configs/sl/objective_soft_target_full_same_line_distinct_line_pass.yaml"
+    loaded = embedding.load_config(Path(name))["stage_two"]["steps_per_epoch"]
+    assert loaded == {"passes": 1}
+    text = Path(name).read_text()
+    for old, new in [
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: pass\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: {passes: 0}\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: {epochs: 1}\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: 2.5\n"),
+        ("  line_draw: line\n", "  line_draw: study\n"),
+    ]:
+        assert old in text
+        path = tmp_path / "config.yaml"
+        path.write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match="steps_per_epoch"):
+            embedding.load_config(path)
 
 
 def test_the_row_draw_key_is_checked(tmp_path):

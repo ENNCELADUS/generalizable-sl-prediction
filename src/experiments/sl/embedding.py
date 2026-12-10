@@ -209,7 +209,14 @@ are still those of all its studies). ``stage_two.row_draw``: ``replacement``, th
 rows of a drawn line at the benchmark's rates with replacement; ``distinct``, a
 quota of different rows of each class of each screen, with no copy of a row in a
 visit, and the loss of a step the mean over every row of its lines
-(``distinct_rows``; needs ``mining: null`` and ``line_term: null``).
+(``distinct_rows``; needs ``mining: null`` and ``line_term: null``);
+``distinct_line_mean`` and ``distinct_root``, the same rows with each line equal
+in the loss of a step, or with a line's weight the square root of its row count
+(``LINE_WEIGHT``). ``stage_two.steps_per_epoch``, the steps between two validation
+checks (an epoch of ``fit_epochs``, which ``max_epochs`` and ``patience`` count): a
+number, or ``{passes: n}``: ``n`` passes, each one visit of every training line in a
+shuffled order without replacement (``epoch_steps``; needs ``line_draw: line``,
+``mining: null`` and ``line_term: null``).
 ``stage_two.focal_gamma`` (``null`` for none): the
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
@@ -491,11 +498,24 @@ def load_config(path: Path) -> dict[str, Any]:
             )
     if two["line_draw"] not in ("line", "study"):
         raise ValueError("stage_two.line_draw: line or study")
-    if two["row_draw"] not in ("replacement", "distinct"):
-        raise ValueError("stage_two.row_draw: replacement or distinct")
-    if two["row_draw"] == "distinct" and (mining is not None or term is not None):
+    steps = two["steps_per_epoch"]
+    if isinstance(steps, Mapping):
+        require_keys(steps, {"passes"}, "stage_two.steps_per_epoch")
+        count = steps["passes"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("stage_two.steps_per_epoch.passes: a whole number >= 1")
+        if two["line_draw"] != "line" or two["mining"] is not None or term is not None:
+            raise ValueError(
+                "stage_two.steps_per_epoch: passes need stage_two.line_draw: line, "
+                "mining: null and line_term: null"
+            )
+    elif isinstance(steps, bool) or not isinstance(steps, int):
+        raise ValueError("stage_two.steps_per_epoch: a number of steps or {passes: n}")
+    if two["row_draw"] not in ("replacement", *LINE_WEIGHT):
+        raise ValueError(f"stage_two.row_draw: replacement or one of {[*LINE_WEIGHT]}")
+    if two["row_draw"] in LINE_WEIGHT and (mining is not None or term is not None):
         raise ValueError(
-            "stage_two.row_draw: distinct needs stage_two.mining: null and "
+            "stage_two.row_draw: a distinct draw needs stage_two.mining: null and "
             "line_term: null"
         )
     gamma = two["focal_gamma"]
@@ -1496,6 +1516,11 @@ class MiningRows:
     studies: list[str]
 
 
+#: The distinct forms of ``stage_two.row_draw``: the power of a line's row count
+#: that is its weight in the loss of a step (1: each row equal; 0: each line equal).
+LINE_WEIGHT = {"distinct": 1.0, "distinct_line_mean": 0.0, "distinct_root": 0.5}
+
+
 @dataclass
 class ClassOrder:
     """The training rows of one class of one screen in a line, for
@@ -1518,7 +1543,9 @@ class PairRows:
     of ``draws`` in sorted order (None: every line equal). ``mining``:
     ``MiningRows``. ``orders``: with ``stage_two.row_draw: distinct``, the
     ``ClassOrder`` of each class of each screen of each line (None: the draw at
-    ``draws``)."""
+    ``draws``). ``line_pass``: with ``stage_two.steps_per_epoch: {passes: n}``, the
+    lines
+    of the current pass not visited yet."""
 
     line: Tensor
     a: Tensor
@@ -1534,6 +1561,7 @@ class PairRows:
     line_rates: Tensor | None = None
     mining: MiningRows | None = None
     orders: dict[int, list[ClassOrder]] | None = None
+    line_pass: list[int] = field(default_factory=list)
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1562,7 +1590,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
     }
     two, spec = config["stage_two"], config["model"]["pair_lookup"]
     target = lookup = line_rates = mining = orders = None
-    if two["row_draw"] == "distinct":
+    if two["row_draw"] in LINE_WEIGHT:
         # the quota of a screen: its share of rows_per_line at the benchmark's rates
         orders = {}
         for line, part in chosen.assign(at=np.flatnonzero(keep)).groupby("line"):
@@ -1645,9 +1673,18 @@ def step_lines(
     pairs: PairRows, config: Mapping[str, Any], generator: torch.Generator
 ) -> list[int]:
     """The ``lines_per_step`` training lines of one step: drawn evenly, or at
-    ``pairs.line_rates`` (``stage_two.line_draw: study``)."""
+    ``pairs.line_rates`` (``stage_two.line_draw: study``); with
+    ``stage_two.steps_per_epoch: {passes: n}``, the next lines of a shuffled order of
+    every
+    line (the last step of a pass has the lines that are left)."""
     lines = sorted(pairs.draws)
     count = int(config["stage_two"]["lines_per_step"])
+    if isinstance(config["stage_two"]["steps_per_epoch"], Mapping):
+        if not pairs.line_pass:
+            order = torch.randperm(len(lines), generator=generator).tolist()
+            pairs.line_pass = [lines[at] for at in order]
+        picks, pairs.line_pass = pairs.line_pass[:count], pairs.line_pass[count:]
+        return picks
     if pairs.line_rates is None:
         picks = torch.randint(len(lines), (count,), generator=generator)
     else:
@@ -1655,6 +1692,17 @@ def step_lines(
             pairs.line_rates, count, replacement=True, generator=generator
         )
     return [lines[pick] for pick in picks.tolist()]
+
+
+def epoch_steps(pairs: PairRows, config: Mapping[str, Any]) -> int:
+    """The steps of one epoch (the steps between two validation checks):
+    ``stage_two.steps_per_epoch``, or with ``{passes: n}`` the steps of ``n`` visits
+    of every training line."""
+    train, steps = config["stage_two"], config["stage_two"]["steps_per_epoch"]
+    if isinstance(steps, Mapping):
+        one_pass = -(-len(pairs.draws) // int(train["lines_per_step"]))
+        return int(steps["passes"]) * one_pass
+    return int(steps)
 
 
 def step_rows(
@@ -1773,9 +1821,9 @@ def pair_loss(
     step: int = 0,
     telemetry: list[dict[str, Any]] | None = None,
 ) -> Tensor:
-    """Binary cross-entropy of one step (``step_rows``), each line equal (with
-    ``stage_two.row_draw: distinct``, each row equal: the mean of the lines' losses
-    weighted by their row counts), on the
+    """Binary cross-entropy of one step (``step_rows``), each line equal (with a
+    distinct ``stage_two.row_draw``, the mean of the lines' losses weighted by their
+    row counts to the power ``LINE_WEIGHT``: 1, each row equal), on the
     label or, with ``stage_two.soft_target``, on ``pairs.target``; with
     ``stage_two.focal_gamma``, the focal form of ``target_loss``. With
     ``stage_two.mining``, the rows of each line are those of ``mined_rows`` at the
@@ -1824,8 +1872,9 @@ def pair_loss(
             losses.append(target_loss(scores, target[at], train["focal_gamma"]))
             if telemetry is not None:
                 telemetry.append(mining_record(pairs, mined.to(data.device), target))
-    if train["row_draw"] == "distinct":
+    if train["row_draw"] in LINE_WEIGHT:
         rows = torch.tensor(counts, dtype=losses[0].dtype, device=losses[0].device)
+        rows = rows ** LINE_WEIGHT[train["row_draw"]]
         loss = (torch.stack(losses) * rows).sum() / rows.sum()
     else:
         loss = torch.stack(losses).mean()
@@ -2010,12 +2059,14 @@ def fit_epochs(
     optimizer: torch.optim.Optimizer,
     step: Callable[[], Tensor],
     scores: Callable[[np.ndarray], np.ndarray],
+    steps_per_epoch: int,
     epochs: int,
     patience: int,
     name: str,
 ) -> tuple[dict[str, Tensor], float, list[dict[str, Any]]]:
     """The epoch loop of stage two and of the line term: ``step`` gives the loss of
-    one step (its gradient norm limited to ``stage_two.clip_norm``); the validation
+    one step of the ``steps_per_epoch`` of an epoch (``epoch_steps``; its gradient
+    norm limited to ``stage_two.clip_norm``); the validation
     ``SELECT`` metric of ``scores`` (of the validation row positions) selects the
     epoch, and the history holds every validation metric of each epoch. Returns the
     weights, that validation metric and history of the best epoch; the model is left
@@ -2035,7 +2086,7 @@ def fit_epochs(
     try:
         for epoch in range(1, epochs + 1):
             losses = []
-            for _ in range(int(config["stage_two"]["steps_per_epoch"])):
+            for _ in range(steps_per_epoch):
                 loss = finite_loss(step(), f"{name}, epoch {epoch}")
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -2223,11 +2274,11 @@ def fit_pairs(
     state, best, history = fit_epochs(
         model, data, config, optimizer, step,
         lambda val: scores(model, data, pairs, val, config),
-        int(train["max_epochs"]), int(train["patience"]),
+        epoch_steps(pairs, config), int(train["max_epochs"]), int(train["patience"]),
         f"stage two, {'whole model' if joint else 'frozen stage one'}"
         + (" with the line term" if with_line_term else ""),
     )  # fmt: skip
-    per_epoch = int(train["steps_per_epoch"]) * int(train["lines_per_step"])
+    per_epoch = epoch_steps(pairs, config) * int(train["lines_per_step"])
     for at, entry in enumerate(history if telemetry else []):
         entry.update(
             mining_telemetry(
@@ -2465,7 +2516,8 @@ def fit_line_term(
         model, data, config, optimizer,
         lambda: line_term_loss(model, data, pairs, config, generator),
         lambda val: line_term_scores(model, data, pairs, val, config),
-        int(term["max_epochs"]), int(term["patience"]), "line term",
+        epoch_steps(pairs, config), int(term["max_epochs"]), int(term["patience"]),
+        "line term",
     )  # fmt: skip
 
 

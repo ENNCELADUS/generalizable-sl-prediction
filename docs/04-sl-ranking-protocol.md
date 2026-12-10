@@ -2278,6 +2278,118 @@ GeneEffect decide nothing.
 - **Cost:** the lines with few called rows have less weight than in the metric's average, and a step has a third of the
   rows. The run time is the same (7 to 9 minutes).
 
+### 20.7 The line weight of the distinct row draw, and an epoch as one pass over the lines (2026-12-10)
+
+**The user's direction.** The distinct row draw of §20.6 changed three things together (no copies, the loss over rows, fewer
+rows in a step): keep the draw without copies and each line equal. And an epoch of a fixed 200 steps has no meaning in the
+data: make an epoch one pass over the data of all lines.
+
+**The weight of a row.** A copy of a row is a weight on it. A row's weight in a step is the line's weight divided by the
+line's rows of the visit, so with each line equal a called row of a small line has the weight without copies that it has
+with copies; only the line weight moves it. `stage_two.row_draw` has three distinct forms with the same rows
+(`embedding.LINE_WEIGHT`: the line's weight is its row count to a power): `distinct` (1, each row equal), `distinct_line_mean`
+(0, each line equal), `distinct_root` (0.5). The 40 lines with the smallest visits have 0.13, 0.50 and 0.27 of a step's weight.
+
+**An epoch as a pass** (`stage_two.steps_per_epoch: pass`; `embedding.epoch_steps`, `step_lines`). 200 steps are 10 visits of
+each line in the mean, with the lines drawn with replacement. With `pass`, the lines of a step come from a shuffled order of
+every training line without replacement: an epoch is one visit of each line (20 steps), and no line is twice in a step. A
+pass over every row does not exist with equal classes (the not-called rows are a subsample); one visit of every line uses
+12,597 of the 34,521 called rows, 63 lines use every called row in one visit, and 17 need more epochs (one needs 71). The arm
+has `max_epochs: 300` and `patience: 50`, the limits of the base in steps. Needs `line_draw: line`, `mining: null`,
+`line_term: null`. The other configs keep the number 200.
+
+**Runs** (`configs/sl/objective_soft_target_full_same_line_distinct_{line_mean,root,line_pass}.yaml`, `--tag distinct`, three
+seeds each; H20 ports 30838 and 30757; code `4a58019`, and `7707ea6` for the pass; the first launch of the pass arm failed on a
+read of the step count as a number, fixed in `7707ea6`). Record `results/sl_rootcause_w1/pass10_*`. No Codex review (two
+small changes).
+
+**Table 20.10.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the base with a 95%
+bootstrap interval over lines; the same mean on the training lines; the rank correlation of the scores of two seeds in a line
+(validation / test); the same mean on the new pairs (validation / test, 7 / 9 lines, no interval). Higher is better. The 5
+test lines without measured GeneEffect decide nothing.
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the base, validation | Minus the base, test (16) | Training lines | Two seeds agree | New pair |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base (draw with copies, each line equal, 200 steps) | 0.546 | **0.533** | 0.501 | — | — | 0.746 | 0.699 / 0.760 | 0.386 / 0.382 |
+| Distinct rows, each row equal (§20.6) | 0.546 | 0.529 | 0.494 | +0.000 [−0.011, +0.010] | −0.004 [−0.012, +0.006] | 0.669 | 0.749 / 0.771 | 0.434 / 0.436 |
+| Distinct rows, each line equal | 0.546 | 0.532 | 0.496 | +0.000 [−0.006, +0.008] | −0.002 [−0.006, +0.003] | 0.730 | 0.710 / 0.753 | 0.386 / 0.429 |
+| Distinct rows, square-root line weight | **0.551** | **0.533** | 0.503 | +0.005 [−0.002, +0.013] | −0.001 [−0.008, +0.009] | 0.722 | 0.692 / 0.732 | 0.447 / 0.411 |
+| Distinct rows, each line equal, an epoch one pass over the lines | 0.545 | 0.530 | **0.507** | −0.001 [−0.006, +0.005] | −0.003 [−0.010, +0.007] | 0.702 | 0.683 / 0.745 | 0.492 / 0.365 |
+
+**Table 20.11.** Every metric on the 16 test lines, then on the 5 test lines without measured GeneEffect.
+
+| Model | nAUPRC (16) | AUROC (16) | Recall (16) | NDCG (16) | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base (draw with copies, each line equal, 200 steps) | 0.319 | 0.798 | **0.534** | **0.482** | 0.310 | 0.782 | 0.470 | 0.441 |
+| Distinct rows, each row equal (§20.6) | 0.313 | **0.802** | 0.526 | 0.475 | 0.294 | **0.793** | 0.466 | 0.423 |
+| Distinct rows, each line equal | **0.323** | 0.798 | 0.526 | 0.480 | 0.313 | 0.778 | 0.456 | 0.437 |
+| Distinct rows, square-root line weight | **0.323** | 0.799 | 0.527 | 0.481 | 0.316 | 0.791 | 0.468 | 0.437 |
+| Distinct rows, each line equal, an epoch one pass over the lines | 0.321 | 0.798 | 0.522 | 0.479 | **0.319** | 0.787 | **0.472** | **0.449** |
+
+- **No form of the distinct draw and no form of the epoch changes the SL score**: every interval against the base holds 0.
+- **Each line equal without copies is the base**, as the weights say (0.546 / 0.532 against 0.546 / 0.533; training lines 0.730
+  against 0.746). The lower memory of the training rows in §20.6 came from the weight of the rows, not from the copies.
+- **An epoch as a pass has the same score** (−0.001 [−0.006, +0.005] on validation, −0.003 [−0.010, +0.007] on test; by seed
+  against the same arm with 200 steps +0.008, −0.015, +0.002 on test). A run takes 24 to 26 minutes in place of 7 to 9, because
+  validation runs after every 20 steps; one frozen phase ended at the limit of 300 epochs.
+- **The new pairs do not order the arms**: the mean moves from 0.365 to 0.436 on test and from 0.386 to 0.492 on validation
+  with no pattern (7 and 9 lines; by seed the difference to the base goes from −0.062 to +0.154).
+
+### 20.8 Validation after several passes over the lines (2026-12-10)
+
+**The user's direction.** Validate less often, so that a run with the epoch as a pass takes the time of the base; and the
+square-root line weight as a candidate.
+
+**Config.** `stage_two.steps_per_epoch: {passes: n}` replaces `pass` of §20.7 (`{passes: 1}` is the old `pass`): the lines of a
+step come from a shuffled order of every training line without replacement, and a validation check follows every `n` passes.
+An epoch of the loop (`fit_epochs`) is the interval between two checks, so `max_epochs` and `patience` count checks. With
+`{passes: 10}`, `max_epochs: 30` and `patience: 5` a run has the steps of the base (200 between checks, at most 6,000). In
+words: an epoch is one visit of every training line; validation after every 10 epochs; stop after 5 checks without a gain.
+
+**Runs** (`configs/sl/objective_soft_target_full_same_line_distinct_{line_mean,root}_pass10.yaml`, `--tag distinct`, three seeds
+each; H20 ports 30838 and 30757, code `8539d3e`; no failure). Record `results/sl_rootcause_w1/pass10_*`. No Codex review (a
+small change).
+
+**Table 20.12.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the base with a 95%
+bootstrap interval over lines; the same mean on the training lines; the rank correlation of the scores of two seeds in a line
+(validation / test); the minutes of a run. Higher is better. The 5 test lines without measured GeneEffect decide nothing.
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the base, validation | Minus the base, test (16) | Training lines | Two seeds agree | Minutes of a run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base (draw with copies, each line equal, 200 steps) | 0.546 | **0.533** | 0.501 | — | — | 0.746 | 0.699 / 0.760 | 7 to 9 |
+| Distinct rows, each line equal, 200 steps | 0.546 | 0.532 | 0.496 | +0.000 [−0.006, +0.008] | −0.002 [−0.006, +0.003] | 0.730 | 0.710 / 0.753 | 7 to 9 |
+| Distinct rows, each line equal, validation after every 10 passes | 0.545 | 0.530 | 0.500 | −0.000 [−0.005, +0.004] | −0.004 [−0.010, +0.005] | 0.714 | 0.709 / 0.758 | 8 to 11 |
+| Distinct rows, square-root line weight, 200 steps | **0.551** | **0.533** | **0.503** | +0.005 [−0.002, +0.013] | −0.001 [−0.008, +0.009] | 0.722 | 0.692 / 0.732 | 7 to 9 |
+| Distinct rows, square-root line weight, validation after every 10 passes | 0.549 | 0.531 | 0.495 | +0.003 [−0.003, +0.009] | −0.002 [−0.008, +0.005] | 0.716 | 0.727 / 0.758 | 8 to 10 |
+
+**Table 20.13.** Every metric on the 16 test lines, then on the 5 test lines without measured GeneEffect.
+
+| Model | nAUPRC (16) | AUROC (16) | Recall (16) | NDCG (16) | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base (draw with copies, each line equal, 200 steps) | 0.319 | 0.798 | **0.534** | **0.482** | 0.310 | 0.782 | **0.470** | **0.441** |
+| Distinct rows, each line equal, 200 steps | **0.323** | 0.798 | 0.526 | 0.480 | 0.313 | 0.778 | 0.456 | 0.437 |
+| Distinct rows, each line equal, validation after every 10 passes | 0.318 | **0.800** | 0.524 | 0.477 | 0.308 | 0.784 | 0.469 | 0.440 |
+| Distinct rows, square-root line weight, 200 steps | **0.323** | 0.799 | 0.527 | 0.481 | **0.316** | **0.791** | 0.468 | 0.437 |
+| Distinct rows, square-root line weight, validation after every 10 passes | 0.322 | 0.799 | 0.523 | 0.480 | 0.308 | 0.789 | 0.452 | 0.430 |
+
+- **The passes with validation after every 10 give the score of the 200 random steps, at the run time of the base**: by seed
+  against the same arm with 200 steps, −0.002 to −0.001 on test for each line equal and −0.003 to +0.000 for the square root.
+- **The square-root line weight is not above each line equal or the base**: +0.003 [−0.003, +0.009] on validation and
+  −0.002 [−0.008, +0.005] on test against the base; its first run (0.551 on validation) was inside the noise of the seeds.
+- **No sampler form of §20.6 to §20.8 changes the SL score.** The choice between them is a choice of the description.
+
+### 20.9 The default since 2026-12-10: the full soft target with distinct rows and the square-root line weight
+
+**The user's decision (2026-12-10).** The default model is `configs/sl/objective_soft_target_full_same_line_distinct_root.yaml`
+(runs `objective_soft_target_full_same_line_distinct_root_seed{0,1,2}_distinct`): the model of §18.2 with the full soft target
+of §20.5, the distinct row draw with the square root of a line's rows as its weight in a step (§20.7), and 200 steps between
+two validation checks with the lines drawn with replacement. Mean of three seeds, validation / 16 test lines / 5 test lines
+without measured GeneEffect: 0.551 / 0.533 / 0.503; test normalized AUPRC 0.323 / 0.316, AUROC 0.799 / 0.791, recall in the
+top 10% 0.527 / 0.468, NDCG 0.481 / 0.437 (Tables 20.10 to 20.13). The earlier default (§18.2, 0/1 target) minus it:
+−0.011 [−0.023, +0.001] on validation and +0.004 [−0.006, +0.013] on the 16 test lines, so the two are equal within the
+intervals; the choice is one of the objective and the sampler, not of the score. `configs/sl/late_fusion_soft_target_full.yaml`
+takes this default as its reference (record `results/sl_rootcause_w1/default_late_fusion/`).
+
 ## 21. SL from the genetic-interaction definition (2026-12-10)
 
 Design (local): `docs/specs/2026-12-10-sl-gi-definition-design.md`. SL is a strongly negative genetic interaction: the

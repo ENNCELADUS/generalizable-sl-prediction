@@ -1,7 +1,7 @@
 # Root-cause improvement plan, the full soft target (SL protocol §20.4): the default, the calibrated soft target and the
-# three arms with a graded target (`--tag soft_full`), the mean of seeds 0 to 2, each against the base (the full soft
-# target with the knots of the same-line reference). No model is trained.
-# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_distinct_seeds012` (CPU)
+# three arms with a graded target (`--tag soft_full`), the mean of seeds 0 to 2, each against the default since
+# 2026-12-10 (the full soft target, distinct rows, the square-root line weight; SL protocol §20.9). No model is trained.
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_default_seeds012` (CPU)
 kind: sl_late_fusion
 seed: 0
 output_root: outputs/sl
@@ -11,7 +11,7 @@ split: configs/benchmarks/cell_line_sl_split.json
 top_k: 20
 bootstrap: 1000
 other_lines: null
-reference: Soft target on every row, same-line reference
+reference: Distinct row draw, square-root line weight
 runs:
   Stack-Large alone, head in two parts:
     - outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
@@ -37,3 +37,23 @@ runs:
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_seed0_distinct/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_seed1_distinct/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, each line equal:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, square-root line weight:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, each line equal, an epoch one pass over the lines:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, each line equal, validation after every 10 passes:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_pass10_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_pass10_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_pass10_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, square-root line weight, validation after every 10 passes:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_pass10_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_pass10_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_pass10_seed2_distinct/scores/embedding.parquet
