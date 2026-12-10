@@ -241,7 +241,11 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
     at = pd.Index(profiles["perturbations"].astype(str))
     rows = table[table["gene_a"].isin(at) & table["gene_b"].isin(at)]
     a, b = at.get_indexer(rows["gene_a"]), at.get_indexer(rows["gene_b"])
-    own = pd.Index(profiles["measured"].astype(str)).get_indexer(at)
+    # two expression columns can have one mapped symbol: a gene's own column is the first
+    measured = pd.Index(profiles["measured"].astype(str))
+    first = np.flatnonzero(~measured.duplicated())
+    found = measured[first].get_indexer(at)
+    own = np.where(found >= 0, first[found], -1)
 
     axis = stage_one_axis(Path(paths["reporters"]))
     on_axis = pd.Index(axis).get_indexer(at)
