@@ -1071,3 +1071,13 @@ hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_o
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
 for each arm, the metrics of the own score minus those of the mean of the `N` other-line scores (SL protocol §18.1), over three seeds, that difference minus the reference arm's, and the
 cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).
+
+### GI-definition design
+
+The first-order share of the labels and of a model's score (design §5.2; `src.experiments.sl.first_order`, CPU, no
+training): from one finished harness run, on the training and validation lines.
+
+```bash
+.venv-pie/bin/python -m src.experiments.sl.first_order outputs/sl/benchmark_baselines/benchmark_objective_distinct_seeds012 \
+  --base objective_soft_target_full_same_line --out outputs/sl/first_order/benchmark_objective_distinct_seeds012
+```
