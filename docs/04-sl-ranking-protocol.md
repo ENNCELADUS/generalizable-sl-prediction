@@ -1870,7 +1870,7 @@ training labels are on pairs that most training lines do not call SL, and no loo
 default and their combination (`configs/sl/rootcause_*.yaml`, each the default with one change; three seeds, `--tag rootcause`; code
 `src/experiments/sl/row_values.py` and `embedding.py`):
 
-- **Soft target** (`stage_two.soft_target: {ramp_start: 0.9, cap: 0.5}`). The pair loss of a not-called training row has
+- **Soft target** (`stage_two.soft_target: {not_called: [[0.9, 0.0], [1.0, 0.5]], called: [[0.0, 1.0]]}`; the form of the key since §20.4). The pair loss of a not-called training row has
   the target `cap` times the ramp of its oriented continuous score (robust z in the screen, with the sign that puts
   the screen's called rows high) among the not-called rows of its screen, from the 90th percentile to the top. A called row
   keeps 1. The draws, the benchmark labels and the metrics do not change.
@@ -2002,7 +2002,8 @@ soft target with OHEM ran in §20.1 (two strengths). Measured on the 1,512,208 t
 So the target of §20 (from the 90th percentile to 0.5) is too high and too narrow. Four arms on the default
 (`configs/sl/objective_*.yaml`, `--tag objective`, three seeds):
 
-- **Calibrated soft target** (`objective_soft_target_calibrated`): `stage_two.soft_target: {ramp_start: 0.8, cap: 0.2}`.
+- **Calibrated soft target** (`objective_soft_target_calibrated`): `stage_two.soft_target: {not_called: [[0.8, 0.0], [1.0, 0.2]], called: [[0.0, 1.0]]}`
+  (from the 80th percentile to 0.2).
 - **Focal loss** (`stage_two.focal_gamma: 2.0`; Lin 2017, and for a target between 0 and 1 the quality focal loss of
   Li 2020): a row has the weight `|target − sigmoid(score)|^gamma`, divided by the mean weight of its line, so the loss
   keeps the scale of the cross-entropy. Three arms: with the soft target of §20, with the calibrated soft target, and on
@@ -2093,3 +2094,95 @@ validation / test (no interval).
 - **Answer to the question:** these sources and inputs give no second-order signal that the default lacks. The route is not
   closed by one run: the next change on it is the epoch choice of the static encoder (a holdout of pairs, not of genes:
   96% to 99% of the held-out rows of new pairs have both genes in a training row) and a table without the HAP1 rows (the plan's arm 4).
+
+### 20.4 The full soft target: a target on every row of both classes (2026-12-10)
+
+The user's questions: why does the soft target change only the top 10% or 20% of the not-called rows; try a soft target
+on every row; show the calibration of the raw score. The first form was a guard against false negatives with two guessed
+values. The calibrated form of §20.2 read one statistic in four wide bins with the lower half of the screen as its zero,
+so it could not show a rise below the 80th percentile. Neither form changed the called rows.
+
+**Measurement** (the 723,677 training rows with a score whose pair has a row in a second training line of the study, 15
+studies; record `results/sl_rootcause_w1/soft_target_calibration.csv`). A row's place is the percentile of its oriented
+score inside its class in its screen. Value: the share of rows whose pair is called SL in another training line.
+Normalized: (rate − 0.064) / (0.845 − 0.064), the lowest tenth of the not-called rows at 0 and the top tenth of the called
+rows at 1.
+
+| Not-called rows, percentile | 0–10 | 10–25 | 25–50 | 50–70 | 70–80 | 80–90 | 90–95 | 95–98 | 98–99 | 99–100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Called SL in another training line | 0.064 | 0.065 | 0.073 | 0.085 | 0.099 | 0.115 | 0.137 | 0.162 | 0.175 | 0.191 |
+| Normalized | 0.000 | 0.001 | 0.012 | 0.027 | 0.046 | 0.065 | 0.094 | 0.126 | 0.143 | 0.163 |
+
+| Called rows, percentile | 0–10 | 10–25 | 25–50 | 50–75 | 75–90 | 90–100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Called SL in another training line | 0.579 | 0.589 | 0.629 | 0.670 | 0.743 | 0.845 |
+| Normalized | 0.659 | 0.672 | 0.724 | 0.776 | 0.869 | 1.000 |
+
+The rate rises over the whole range in both classes (the top 5% of the not-called rows above the lower half in 14 of 15
+studies; the upper half of the called rows above the lower half in 14 of 15). The rate in another line is a lower bound
+of a row's reliability, because a real difference between two lines also lowers it.
+
+**The calibration of the raw score** (`row_values.soft_target`). (1) The raw score of a row minus the median of its
+screen, over 1.4826 MAD, with the sign that puts the screen's called rows high. (2) The percentile of that value inside
+the row's class (called SL, not called) in the screen; the target reads the rank, so of step 1 only the sign changes it.
+(3) A piecewise-linear map from the percentile to the target, one map for each class. A row without a score keeps its
+label. The call decides which map a row has, the draws and the class balance; the benchmark labels and the metrics stay
+0/1.
+
+**Config form (changed).** `stage_two.soft_target: {not_called: [[percentile, target], ...], called: [[percentile, target], ...]}`,
+the knots of each class's map. The form `{ramp_start: s, cap: k}` is `{not_called: [[s, 0.0], [1.0, k]], called: [[0.0, 1.0]]}`;
+the seven configs with the old form are rewritten and give the same targets (largest difference on the training rows:
+6 × 10⁻¹⁷). The three configs on the branch `feat/pair-embedding` have the old form.
+
+**Arms** (the default with this change alone; three seeds, `--tag soft_full`; the user's direction of 2026-12-10: the two
+most promising arms, six runs, no OHEM):
+
+- **Full soft target** (`objective_soft_target_full`): not-called rows `[[0.25, 0.0], [0.5, 0.02], [0.75, 0.045], [0.9, 0.08], [0.97, 0.13], [1.0, 0.17]]`,
+  called rows `[[0.0, 0.65], [0.5, 0.75], [1.0, 1.0]]`. 78% of the not-called training rows have a target above 0 (18% with
+  the calibrated ramp); the mean target of a called row is 0.78.
+- **Calibrated ramp, graded called rows** (`objective_soft_target_graded_calls`): the not-called rows as in §20.2, the
+  called rows as above.
+
+Reports: `configs/sl/late_fusion_soft_target_full.yaml` (against the calibrated soft target) and
+`configs/sl/benchmark_objective.yaml` with the two arms (`benchmark_objective_soft_full_seeds012`).
+
+**Results (2026-12-10; H20 ports 30838 and 30757, code `e51acaa`; six runs, no failure; record
+`results/sl_rootcause_w1/soft_full_*`).**
+
+**Table 20.6.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the calibrated soft
+target with a 95% bootstrap interval over lines; then the same mean inside the three subsets of the held-out pairs,
+validation / test (no interval). Higher is better. The 5 test lines without measured GeneEffect decide nothing.
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the base, validation | Minus the base, test (16) | New pair | Label differs | Label agrees |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.540 | 0.536 | 0.493 | −0.010 [−0.016, −0.006] | −0.003 [−0.006, +0.001] | 0.386 / 0.398 | 0.057 / 0.126 | 0.687 / 0.769 |
+| Calibrated soft target (the base) | **0.551** | **0.539** | 0.497 | — | — | 0.400 / 0.406 | 0.056 / 0.119 | 0.688 / 0.772 |
+| Full soft target: every row of both classes | 0.543 | 0.534 | **0.498** | −0.008 [−0.016, +0.001] | −0.005 [−0.011, +0.001] | 0.383 / 0.407 | 0.089 / 0.161 | 0.684 / 0.758 |
+| Calibrated ramp, graded called rows | 0.537 | 0.534 | 0.497 | −0.014 [−0.024, −0.005] | −0.005 [−0.012, +0.001] | 0.375 / 0.379 | 0.103 / 0.170 | 0.673 / 0.754 |
+
+**Table 20.7.** Every metric on the 16 test lines, then on the 5 test lines without measured GeneEffect; mean over lines,
+mean of three seeds.
+
+| Model | nAUPRC (16) | AUROC (16) | Recall (16) | NDCG (16) | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The default | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+| Calibrated soft target (the base) | **0.332** | 0.795 | 0.536 | **0.494** | **0.307** | 0.781 | 0.461 | **0.441** |
+| Full soft target: every row of both classes | 0.320 | **0.797** | **0.537** | 0.484 | 0.304 | 0.783 | **0.467** | 0.440 |
+| Calibrated ramp, graded called rows | 0.323 | **0.797** | 0.531 | 0.483 | 0.306 | **0.787** | 0.461 | 0.434 |
+
+- **No arm with graded called rows is above the calibrated soft target**: −0.008 [−0.016, +0.001] and −0.014 [−0.024, −0.005] on
+  validation, −0.005 on the 16 test lines for both (the intervals hold 0). The calibrated soft target of §20.2 stays the
+  base of the next arms.
+- **The grading of the called rows is the cause.** The metric counts every call as SL. A weak call with a target of 0.65
+  reaches the top 10% of its screen less often: of the held-out calls in the weaker half of their screen, 0.463 / 0.375
+  (validation / test) with the calibrated soft target, 0.449 / 0.370 with the full soft target and 0.441 / 0.367 with graded
+  called rows; the stronger half does not move as much (0.636 / 0.546, 0.634 / 0.554, 0.626 / 0.541; mean over lines, three
+  seeds, `results/sl_rootcause_w1/soft_target_call_strength.txt`).
+- **The target on every not-called row does not lower the score**: with the called rows graded in both arms, the full
+  soft target is above the calibrated ramp on validation (0.543 against 0.537) and equal on test. An arm with the full
+  not-called side and the called rows at 1 was not run.
+- **The pairs whose label differs from the training lines rise**, the largest move of this subset in any arm: 0.056 /
+  0.119 to 0.089 / 0.161 (full) and 0.103 / 0.170 (graded called rows), above the base in 5 and 6 of the 6 seed and side
+  contrasts. The pairs whose label agrees fall by 0.004 to 0.018, and with graded called rows the new pairs fall too
+  (0.375 / 0.379). These pairs stay ranked the wrong way round (AUROC on test 0.232, 0.240 and 0.253). It is the trade of
+  the focal loss in §20.2: less weight on the training calls of a pair.
