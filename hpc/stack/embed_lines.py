@@ -30,11 +30,21 @@ one process for each GPU:
 
     PYTHONPATH=data/models/stack/site:. .venv-tx1/bin/python hpc/stack/embed_lines.py \
         --shard 0/4 [--bulk]
+
+``--counts`` writes no embedding: it writes the counts that the encoder reads,
+``<out>/{real,bulk}/<ModelID>/counts.npz`` (cells x 15,012 genes, sparse float32, the
+cell order of the embedding cache) with a ``report.json``, for the Stack-Large that
+trains as a module of the SL model (SL protocol §21;
+``src/experiments/sl/live_encoder.py``). It needs no GPU:
+
+    PYTHONPATH=data/models/stack/site:. .venv-tx1/bin/python hpc/stack/embed_lines.py \
+        --counts --out data/stack_basal_counts/v1 --shard 0/8 [--bulk]
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import pickle
 import time
 from pathlib import Path
@@ -47,27 +57,10 @@ from src.data.basal import symbol_column
 from src.data.io import write_json, write_npy
 from src.data.ladder_cells import line_rng
 from src.experiments.sl.gene_in_line import bulk_tx1_check
+from src.model.stack_encoder import CHECKPOINT, SET_SIZE, first_copies, line_sets
 
-SET_SIZE = 256
 WIDTH = 1600
-CHECKPOINT = "bc_large.ckpt"
 GENE_LIST = "basecount_1000per_15000max.pkl"
-
-
-def line_sets(cells: int, rng: np.random.Generator) -> np.ndarray:
-    """The sets of a line of ``cells`` cells (sets x 256 cell rows): consecutive chunks
-    of 256 in the stored order. The rest of r < 256 cells is read in the last 256
-    cells of the line; a line of fewer than 256 cells holds its cells, then 256 - r
-    draws with replacement from them."""
-    full = cells // SET_SIZE
-    sets = list(np.arange(full * SET_SIZE).reshape(full, SET_SIZE))
-    rest = np.arange(full * SET_SIZE, cells)
-    if len(rest) and full:
-        sets.append(np.arange(cells - SET_SIZE, cells))
-    elif len(rest):
-        fill = rng.choice(rest, size=SET_SIZE - len(rest), replace=True)
-        sets.append(np.concatenate([rest, fill]))
-    return np.stack(sets)
 
 
 def gene_columns(symbols, genes) -> tuple[np.ndarray, np.ndarray]:
@@ -76,14 +69,6 @@ def gene_columns(symbols, genes) -> tuple[np.ndarray, np.ndarray]:
     at = {str(symbol).upper(): column for column, symbol in enumerate(symbols)}
     pairs = [(place, at[gene]) for place, gene in enumerate(genes) if gene in at]
     return np.array(pairs, dtype=np.int64).reshape(-1, 2).T
-
-
-def first_copies(rows: np.ndarray, ids: np.ndarray, cells: int) -> np.ndarray:
-    """One row of each cell (cells x width) from the set rows of ``ids``: the first
-    copy of a cell."""
-    out = np.empty((cells, rows.shape[1]), rows.dtype)
-    out[ids[::-1]] = rows[::-1]  # the last write is the first copy
-    return out
 
 
 def embed_sets(model, x, sets, target, device, batch_size) -> np.ndarray:
@@ -105,13 +90,44 @@ def embed_sets(model, x, sets, target, device, batch_size) -> np.ndarray:
     return out
 
 
-def embed_line(model, genes, model_id, adata, device, batch_size):
-    """(cells x 1,600 embeddings, the line's report) of one line's AnnData."""
+def mapped_counts(genes, model_id, adata):
+    """(the counts of the line's cells on its genes of Stack's list, their positions
+    in the list)."""
     symbols = adata.var[symbol_column(adata.var)].astype(str)
     target, source = gene_columns(symbols, genes)
     if len(target) < len(genes) / 20:  # a near-zero mapping: wrong symbols
         raise ValueError(f"{model_id}: {len(target)} of {len(genes)} genes mapped")
-    x = sparse.csr_matrix(adata.X)[:, source]
+    return sparse.csr_matrix(adata.X)[:, source], target
+
+
+def write_counts(root: Path, genes, model_id, adata) -> dict:
+    """``<root>/<ModelID>/counts.npz``: the counts of the line's cells on Stack's gene
+    list (a gene that the line lacks is 0), what ``embed_sets`` gives the model. Returns
+    the line's report."""
+    x, target = mapped_counts(genes, model_id, adata)
+    place = sparse.csr_matrix(
+        (np.ones(len(target), np.float32), (np.arange(len(target)), target)),
+        shape=(len(target), len(genes)),
+    )
+    counts = (x.astype(np.float32) @ place).tocsr()
+    path = root / model_id / "counts.npz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name("counts.partial.npz")
+    sparse.save_npz(partial, counts, compressed=False)
+    partial.replace(path)
+    return {
+        "cells": adata.n_obs,
+        "input_genes": adata.n_vars,
+        "mapped_genes": len(target),
+        "gene_list": len(genes),
+        "gene_list_sha256": hashlib.sha256("\n".join(genes).encode()).hexdigest(),
+        "stored_values": int(counts.nnz),
+    }
+
+
+def embed_line(model, genes, model_id, adata, device, batch_size):
+    """(cells x 1,600 embeddings, the line's report) of one line's AnnData."""
+    x, target = mapped_counts(genes, model_id, adata)
     sets = line_sets(adata.n_obs, line_rng(model_id, 0, "stack_set_fill"))
     rows = embed_sets(model, x, sets, target, device, batch_size).reshape(-1, WIDTH)
     ids = sets.ravel()
@@ -176,8 +192,10 @@ def main() -> int:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--batch-size", type=int, default=16, help="sets per pass")
     parser.add_argument("--bulk", action="store_true", help="the pseudo-cells")
+    parser.add_argument(
+        "--counts", action="store_true", help="write the counts, no embedding"
+    )
     args = parser.parse_args()
-    from stack.model_loading import load_model_from_checkpoint
 
     from src.data.tx1_cache import read_basal_source
     from src.experiments.sl import gene_in_line
@@ -191,7 +209,8 @@ def main() -> int:
     else:
         shard = sorted(p.name for p in args.lines_from.iterdir() if p.is_dir())
         shard = shard[index::count]
-    todo = [m for m in shard if not (root / m / "embeddings.npy").is_file()]
+    written = "counts.npz" if args.counts else "embeddings.npy"
+    todo = [m for m in shard if not (root / m / written).is_file()]
     if args.bulk:
         items = gene_in_line.bulk_pseudo_lines(config, "tpm", todo, bulk)
     else:
@@ -200,10 +219,15 @@ def main() -> int:
                                   var_ensembl_col="ensembl_id"))
             for m in todo
         )  # fmt: skip
-    device = torch.device(args.device)
-    model = load_model_from_checkpoint(str(args.model_dir / CHECKPOINT), device=device)
     with open(args.model_dir / GENE_LIST, "rb") as handle:
         genes = [str(gene) for gene in pickle.load(handle)]
+    if not args.counts:
+        from stack.model_loading import load_model_from_checkpoint
+
+        device = torch.device(args.device)
+        model = load_model_from_checkpoint(
+            str(args.model_dir / CHECKPOINT), device=device
+        )
     for model_id, adata in items:
         if not args.bulk:
             tx1 = np.load(args.lines_from / model_id / "embeddings.npy", mmap_mode="r")
@@ -211,6 +235,15 @@ def main() -> int:
                 raise ValueError(
                     f"{model_id}: {adata.n_obs} cells, the Tx1 cache {tx1.shape[0]}"
                 )
+        if args.counts:
+            report = write_counts(root, genes, model_id, adata)
+            write_json(root / model_id / "report.json", report)
+            print(
+                f"{model_id}: {adata.n_obs} cells, {report['stored_values']} values, "
+                f"{report['mapped_genes']} of {report['input_genes']} genes mapped",
+                flush=True,
+            )
+            continue
         start = time.monotonic()
         embeddings, report = embed_line(
             model, genes, model_id, adata, device, args.batch_size
@@ -224,6 +257,9 @@ def main() -> int:
             f"{adata.n_obs / seconds:.0f} cells/s",
             flush=True,
         )
+    if args.counts:
+        print("STACK_COUNTS_SHARD_DONE", flush=True)
+        return 0
     if args.bulk and all((root / m / "embeddings.npy").is_file() for m in lines):
         bulk_report(args.out, config, lines, check)
     peak = torch.cuda.max_memory_allocated() / 2**30 if device.type == "cuda" else 0

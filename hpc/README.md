@@ -1003,6 +1003,25 @@ for h in centered decoupled; do .venv-pie/bin/python -m src.experiments.sl.late_
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decoupled.yaml --run-id encoder_stack_decoupled_seed0
 ```
 
+Stack-Large as a module of the SL model that trains (SL protocol §21; `encoder` in the config,
+`src/model/stack_encoder.py`, `src/experiments/sl/live_encoder.py`). The run reads the raw counts of each line's cells on
+Stack's 15,012 genes from a counts cache (`<out>/{real,bulk}/<ModelID>/counts.npz`, the lines and the cell order of
+the embedding cache; no GPU), and holds them in memory. A run uses every visible GPU for the encoder (the sets of a step
+are split between them); the SL model stays on the first. Stack's package must be on the path.
+
+```bash
+# the counts cache, once: 8 processes for the real cells, then the pseudo-cells of the bulk-only lines
+for i in 0 1 2 3 4 5 6 7; do PYTHONPATH=data/models/stack/site:. .venv-tx1/bin/python hpc/stack/embed_lines.py \
+  --counts --out data/stack_basal_counts/v1 --shard $i/8 > outputs/launches/stack_counts_$i.log 2>&1 & done; wait
+for i in 0 1 2 3 4 5 6 7; do PYTHONPATH=data/models/stack/site:. .venv-tx1/bin/python hpc/stack/embed_lines.py \
+  --counts --bulk --out data/stack_basal_counts/v1 --shard $i/8 > outputs/launches/stack_counts_bulk_$i.log 2>&1 & done; wait
+# the two arms at seed 0, two GPUs each: a LoRA on the attention layers, and every weight of the embedding path
+PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0,1 hpc/run.sh sl-embedding \
+  configs/sl/encoder_stack_live_lora.yaml --run-id encoder_stack_live_lora_seed0
+PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=2,3 hpc/run.sh sl-embedding \
+  configs/sl/encoder_stack_live_full.yaml --run-id encoder_stack_live_full_seed0
+```
+
 ### Second-order pair channels
 
 `sl-second-order` (`src.experiments.sl.second_order`, `configs/sl/second_order.yaml`) writes the channel caches that

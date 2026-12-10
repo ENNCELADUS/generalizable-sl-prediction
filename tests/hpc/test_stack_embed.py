@@ -89,6 +89,22 @@ def test_embed_line_gives_one_row_for_each_real_cell():
         )
 
 
+def test_the_counts_of_a_line_are_what_the_model_reads_of_it(tmp_path):
+    counts = np.arange(7 * 3, dtype=np.int64).reshape(7, 3) % 5
+    var = pd.DataFrame({"gene_name": ["a", "b", "zz"]})
+    adata = ad.AnnData(sparse.csr_matrix(counts), var=var)
+    report = stack.write_counts(tmp_path, ["B", "C", "A", "D"], "ACH-1", adata)
+    stored = sparse.load_npz(tmp_path / "ACH-1" / "counts.npz")
+    assert stored.shape == (7, 4) and stored.dtype == np.float32
+    # the line's genes at their places in the list, a gene it lacks at 0
+    expected = np.zeros((7, 4), np.float32)
+    expected[:, 2], expected[:, 0] = counts[:, 0], counts[:, 1]
+    assert np.array_equal(stored.toarray(), expected)
+    assert report["cells"] == 7 and report["mapped_genes"] == 2
+    assert report["stored_values"] == stored.nnz
+    assert not (tmp_path / "ACH-1" / "counts.partial.npz").exists()
+
+
 def test_bulk_report_compares_the_bulk_and_real_caches(tmp_path):
     rng = np.random.default_rng(0)
     for kind, n in [("bulk", 32), ("real", 50)]:

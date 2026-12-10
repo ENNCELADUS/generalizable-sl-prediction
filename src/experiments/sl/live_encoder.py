@@ -1,0 +1,134 @@
+"""The cells of each line as a Stack-Large that trains gives them (SL protocol §21;
+``src/model/stack_encoder.py``): what the gene-knowledge, cell-set model reads in
+place of a row of the frozen cache when ``encoder`` is set in its config
+(``src/experiments/sl/embedding.py``).
+
+``Data.cells`` holds one row for each line, its mean cell embedding less a centre.
+In a training step of the whole-model phase of stage two each line's row is
+``rows``: one set of 256 of its cells from the raw counts, through the encoder, with
+gradient. Before a scoring ``refresh`` writes the rows of ``Data.cells`` again from
+the encoder's present weights: every cell of the line, in the sets of the frozen
+cache.
+
+The encoder runs over every visible GPU: the sets of a call do not read each other,
+so they are split between the GPUs and the gradient returns to the one copy of the
+weights on the first.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+from scipy import sparse
+from torch import Tensor, nn
+from torch.nn import functional as F
+
+from src.data.ladder_cells import line_rng
+from src.model.stack_encoder import SET_SIZE, first_copies, line_sets
+
+#: The sets of one pass of ``refresh`` on each GPU (the frozen cache's batch).
+SETS_PER_PASS = 16
+
+
+def embed(encoder: nn.Module, counts: np.ndarray) -> Tensor:
+    """The encoder's output for ``counts`` (sets, 256, genes), on its device."""
+    device = next(encoder.parameters()).device
+    x = torch.from_numpy(counts).to(device)
+    gpus = torch.cuda.device_count() if device.type == "cuda" else 0
+    if gpus > 1 and len(x) > 1:
+        return nn.parallel.data_parallel(encoder, x, list(range(gpus)))
+    return encoder(x)
+
+
+@dataclass
+class LiveCells:
+    """``counts``: the raw counts of each line that reads cells (cells x the encoder's
+    genes), in the order of ``Data.lines``; ``names``: their ModelIDs; ``centres``
+    (lines, width): what the frozen cache subtracts from a line's mean cell
+    (``read_cells``; for a bulk-only line, ``bulk_cell_centre``); ``cache``: the rows of
+    ``Data.cells`` from the frozen cache. ``active``: the training steps read
+    ``rows`` (the whole-model phase of stage two)."""
+
+    counts: list[Any]
+    names: list[str]
+    centres: Tensor
+    cache: Tensor
+    active: bool = False
+
+    def rows(
+        self, encoder: nn.Module, lines: Tensor, generator: torch.Generator | None
+    ) -> Tensor:
+        """The row of each line of ``lines`` (lines, width), with gradient: one set of
+        256 of its cells drawn without replacement (a smaller line: its cells, then
+        draws with replacement from them), the mean over the set's different cells,
+        less the line's centre."""
+        sets, different = [], []
+        for line in lines.tolist():
+            x = self.counts[line]
+            n = x.shape[0]
+            if n >= SET_SIZE:
+                ids = torch.randperm(n, generator=generator)[:SET_SIZE].numpy()
+            else:
+                fill = torch.randint(n, (SET_SIZE - n,), generator=generator)
+                ids = np.concatenate([np.arange(n), fill.numpy()])
+            sets.append(x[ids].toarray().astype(np.float32, copy=False))
+            different.append(min(n, SET_SIZE))
+        out = embed(encoder, np.stack(sets))
+        means = torch.stack([row[:k].mean(dim=0) for row, k in zip(out, different)])
+        return means - self.centres[lines.to(self.centres.device)]
+
+    @torch.no_grad()
+    def refresh(self, encoder: nn.Module, data: Any, lines: Sequence[int]) -> None:
+        """Writes the row of ``Data.cells`` of each line of ``lines`` again from the
+        encoder's present weights, as the frozen cache computes it: every cell of the
+        line in the sets of ``line_sets``, the first copy of a cell, the mean over the
+        cells, less the line's centre."""
+        gpus = max(1, torch.cuda.device_count() if data.cells.is_cuda else 1)
+        for line in lines:
+            x = self.counts[line]
+            n = x.shape[0]
+            sets = line_sets(n, line_rng(self.names[line], 0, "stack_set_fill"))
+            rows = []
+            for first in range(0, len(sets), SETS_PER_PASS * gpus):
+                ids = sets[first : first + SETS_PER_PASS * gpus]
+                dense = x[ids.ravel()].toarray().astype(np.float32, copy=False)
+                out = embed(encoder, dense.reshape(len(ids), SET_SIZE, -1))
+                rows.append(out.reshape(-1, out.shape[-1]).cpu().numpy())
+            mean = first_copies(np.concatenate(rows), sets.ravel(), n).mean(axis=0)
+            row = torch.from_numpy(mean).to(self.centres.device) - self.centres[line]
+            data.cells[int(data.offsets[line])] = row.to(data.cells.dtype)
+
+    def cache_cosine(self, data: Any, lines: Sequence[int]) -> np.ndarray:
+        """The cosine of each line's row of ``Data.cells`` with its row of the frozen
+        cache."""
+        at = data.offsets[torch.as_tensor(lines)].to(data.cells.device)
+        return (
+            F.cosine_similarity(data.cells[at].float(), self.cache[at].float(), dim=1)
+            .cpu()
+            .numpy()
+        )
+
+
+def read_counts(root: Path, lines: Sequence[str], cells: np.ndarray) -> list[Any]:
+    """The counts cache of ``lines`` (``<root>/<ModelID>/counts.npz``, written by
+    ``hpc/stack/embed_lines.py --counts``); each must hold the ``cells`` of the line
+    in the embedding cache."""
+    missing = [m for m in lines if not (Path(root) / m / "counts.npz").is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"{len(missing)} lines have no counts in {root}: {missing[:10]}"
+        )
+    out = []
+    for model_id, n in zip(lines, cells.tolist()):
+        x = sparse.load_npz(Path(root) / model_id / "counts.npz").tocsr()
+        if x.shape[0] != n:
+            raise ValueError(
+                f"{model_id}: {x.shape[0]} cells of counts, the embedding cache {n}"
+            )
+        out.append(x)
+    return out

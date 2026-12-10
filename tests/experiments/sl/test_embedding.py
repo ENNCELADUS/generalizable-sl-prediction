@@ -45,6 +45,7 @@ CONFIG = {
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
+    "encoder": None,
 }  # fmt: skip
 SIDES = {"train": 8, "val": 4, "test": 4}
 LINE_CONFIG = CONFIG | {
@@ -205,7 +206,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
         "sl_line_term": None, "line_term": None,
         "stage_one_no_context": None, "knowledge_history": None,
         "basal_history": None,
-        "stage_one_by_input": None, "alignment": None,
+        "stage_one_by_input": None, "alignment": None, "encoder": None,
         "line_dependence": {s: {"lines": 4, "spearman": 0.9, "equal_lines": 0}
                             for s in ("val", "test")},
     }  # fmt: skip

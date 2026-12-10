@@ -683,6 +683,10 @@ class GeneLineModel(nn.Module):
         # eps = 1: the identity near a zero state, a bounded state far from it
         self.state_norm = nn.RMSNorm(WIDTH, eps=1.0) if state_norm else nn.Identity()
         self.pair_term = _zero_term(PAIR_WIDTH) if pair_features else None
+        # the encoder of the cells when it trains with the model (its weights are in
+        # the model's state): set by the experiment, read by no method of the model
+        # (``src/model/stack_encoder.py``; SL protocol §21)
+        self.encoder: nn.Module | None = None
         self.pair_channel_terms = nn.ModuleDict(
             {name: _zero_term(width) for name, width in (pair_channels or {}).items()}
         )
@@ -707,9 +711,12 @@ class GeneLineModel(nn.Module):
 
     def backbone(self) -> list[nn.Parameter]:
         """Every parameter but those of the pair head (``head_parameters``), the line
-        head and the gene-in-line maps: what stage one trains."""
+        head, the gene-in-line maps and the cell encoder (``encoder``): what stage one
+        trains."""
         heads = {id(p) for p in self.head_parameters()}
         heads |= {id(p) for p in self.line_parameters()}
+        if self.encoder is not None:
+            heads |= {id(p) for p in self.encoder.parameters()}
         return [p for p in self.parameters() if id(p) not in heads]
 
     def basal_parameters(self) -> list[nn.Parameter]:

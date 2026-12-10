@@ -222,6 +222,25 @@ features (``src.model.sl_embedding.pair_in_line``), from the line's wide express
 model's reference and the model's own predicted dependency of each gene in the line (no
 gradient).
 
+``encoder`` (``null`` for none: the model reads the frozen cache alone; SL protocol
+§21) makes Stack-Large a module of the model that trains
+(``src/model/stack_encoder.py``, ``src/experiments/sl/live_encoder.py``):
+``weights``, the folder of ``bc_large.ckpt``; ``counts``, the counts cache
+(``hpc/stack/embed_lines.py --counts``; ``real`` and ``bulk``, as the embedding
+caches); ``train``, ``lora`` (with ``rank``) or ``full``; ``learning_rate``. It needs
+the two embedding caches, ``cells.subgroups.count: 1`` and ``cells.components:
+null``: each line is one row, its mean cell embedding. Stage one and the first
+phase of stage two read the frozen cache. In the whole-model phase the encoder is
+one more trained part: each line of a training step (the lines of the pair loss
+and the fit lines of the GeneEffect loss) is one random set of 256 of its cells
+through the encoder, and both losses reach the encoder. Each validation scoring
+reads the validation lines through the encoder's present weights, and after the
+phase is chosen every row is written again from the chosen encoder, so the scores,
+the controls and the report read one encoder. Before stage two the run checks that
+the pretrained encoder gives the rows of the frozen cache for the SL lines
+(``live_record``); ``metrics.json`` holds that cosine and the cosine for the chosen
+encoder (``encoder``). The encoder's weights are in ``best.pt``.
+
 Outputs: ``scores/embedding.parquet`` for the benchmark harness (``extra_scores``);
 the basal-input controls ``scores/embedding_mean_input.parquet`` (the fit lines' mean
 input), ``scores/embedding_other_line.parquet`` (another line's input; with
@@ -266,6 +285,7 @@ from src.experiments.sl.benchmark_baselines import (
     METRICS,
     sl_metrics,
 )
+from src.experiments.sl.live_encoder import LiveCells, read_counts
 from src.experiments.sl.conditional import (
     KEYS,
     soft_weights,
@@ -292,6 +312,7 @@ from src.model.sl_embedding import (
     Line,
     pair_in_line,
 )
+from src.model.stack_encoder import TRAIN, load_stack
 from src.training.stage_one_trainer import masked_mse
 
 #: The validation metric that selects the epoch and the phase (SL protocol §3).
@@ -327,6 +348,8 @@ NEAR_MISS = 0.9
 WIDE = "wide_expression"
 #: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
 SUBGROUP_CELLS = 25
+#: The keys of ``encoder``: Stack-Large as a module of the model that trains.
+ENCODER = {"weights", "counts", "train", "rank", "learning_rate"}
 LINE_TERM = {"reference_lines", "max_epochs", "patience", "learning_rate",
              "own_expression", "gene_in_line", "joint", "input",
              "cross_line", "pair_in_line"}  # fmt: skip
@@ -338,7 +361,7 @@ def load_config(path: Path) -> dict[str, Any]:
         config,
         {"kind", "seed", "output_root", "task", "linear_model", "labels", "split",
          "gene_sources", "cell_embeddings", "bulk_cell_embeddings", "top_k",
-         "line_term", "alignment",
+         "line_term", "alignment", "encoder",
          "space_measured_share", "bulk_training_lines", *SECTIONS},
         "config",
     )  # fmt: skip
@@ -501,6 +524,24 @@ def load_config(path: Path) -> dict[str, Any]:
             "stage_two.soft_target and stage_two.mining need line_term: null (the "
             "line term has a loss of its own)"
         )
+    encoder = config["encoder"]
+    if encoder is not None:
+        require_keys(encoder, ENCODER, "encoder")
+        if encoder["train"] not in TRAIN:
+            raise ValueError(f"encoder.train: one of {TRAIN}")
+        subgroups = config["cells"]["subgroups"]
+        if (
+            config["cell_embeddings"] is None
+            or config["bulk_cell_embeddings"] is None
+            or subgroups is None
+            or int(subgroups["count"]) != 1
+            or config["cells"]["components"] is not None
+        ):
+            raise ValueError(
+                "encoder: the model reads one mean cell embedding of each line "
+                "(cell_embeddings, bulk_cell_embeddings, cells.subgroups.count: 1, "
+                "cells.components: null)"
+            )
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
@@ -728,6 +769,7 @@ class Data:
     paired_held: Tensor | None = None
     paired_check: Tensor | None = None
     bulk_stop: Tensor | None = None
+    live: LiveCells | None = None
 
     @property
     def device(self) -> torch.device:
@@ -743,7 +785,7 @@ class Data:
 
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
     term, knowledge = config["line_term"], config["model"]["knowledge_context"]
-    return GeneLineModel(
+    model = GeneLineModel(
         data.sources,
         expression_dim=data.expression.shape[1],
         cell_dim=data.cells.shape[1],
@@ -784,6 +826,16 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
             int(config["cells"]["subgroups"]["heads"]),
         ),
     ).to(data.device)  # fmt: skip
+    encoder = config["encoder"]
+    if encoder is not None:
+        # the encoder's own draws (its first weights) leave the generator as it was:
+        # the model before the whole-model phase is the model of the run without it
+        with torch.random.fork_rng():
+            model.encoder = load_stack(
+                Path(encoder["weights"]), encoder["train"], encoder["rank"],
+                data.device,
+            )  # fmt: skip
+    return model
 
 
 def cell_batch(
@@ -907,11 +959,23 @@ def line_tokens(
     that is not linear, the mapped mean changes with the spread). ``with_cells``
     false: the lines read no cell, and each keeps or loses its basal mean token as
     it does with its cells (a control). ``bulk_read``: the lines read no cell and
-    each keeps its basal mean token (the bulk read of a line with the two inputs)."""
+    each keeps its basal mean token (the bulk read of a line with the two inputs).
+    In a training step (``per_line`` is set) of the whole-model phase with the
+    config's ``encoder`` (``Data.live`` is active), the row of each line comes from
+    the encoder with gradient (``LiveCells.rows``), not from ``Data.cells``."""
     cells = mask = prior = kept = None
     if not bulk_read:
         cells, mask, prior = cell_batch(data, lines, per_line, generator, dropout)
         kept = mean_token_kept(mask, data.mean_token_dropout, generator)
+        live = data.live
+        training = live is not None and live.active and per_line is not None
+        if training and cells is not None:
+            # a training step of the whole-model phase: the row of each line that
+            # has one comes from the encoder, with gradient
+            has = mask[:, 0].cpu()
+            rows = live.rows(model.encoder, lines.cpu()[has], generator)
+            cells = torch.zeros(cells.shape, device=cells.device)
+            cells[has.to(cells.device), 0] = rows
     if not with_cells:
         cells = mask = prior = None
     if pooled and prior is not None:
@@ -2011,6 +2075,10 @@ def pair_groups(
         model, backbone, config["stage_one"]["basal_weight_decay"],
         lr=train["backbone_learning_rate"],
     )  # fmt: skip
+    if model.encoder is not None:
+        # no weight decay: it pulls a pretrained weight to zero
+        groups.append({"params": model.encoder.trained, "weight_decay": 0.0,
+                       "lr": float(config["encoder"]["learning_rate"])})  # fmt: skip
     return groups
 
 
@@ -2030,13 +2098,23 @@ def fit_pairs(
     line term trains with the pair head: the loss is ``line_term_loss`` with the
     gradient into ``f``, and validation reads ``line_term_scores``. Returns the
     weights, validation ``SELECT`` metric and history of the best epoch; the
-    model is left at its last epoch."""
+    model is left at its last epoch. With the config's ``encoder``, the encoder's
+    ``trained`` weights train in the whole-model phase at ``encoder.learning_rate``:
+    the lines of a step read ``LiveCells.rows``, and each validation scoring first
+    writes the rows of the validation lines again from the encoder
+    (``LiveCells.refresh``)."""
     train, one = config["stage_two"], config["stage_one"]
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
         parameter.requires_grad_(joint)
     if model.head_form in CENTERED:
         model.head[1].weight.requires_grad_(joint)
+    # the encoder trains in the whole-model phase alone, and only its ``trained``
+    live = data.live if joint else None
+    if model.encoder is not None:
+        trained = {id(p) for p in model.encoder.trained}
+        for parameter in model.encoder.parameters():
+            parameter.requires_grad_(joint and id(parameter) in trained)
     optimizer = torch.optim.AdamW(
         pair_groups(model, config, joint, with_line_term),
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
@@ -2062,13 +2140,26 @@ def fit_pairs(
         return loss
 
     scores = line_term_scores if with_line_term else pair_scores
-    state, best, history = fit_epochs(
-        model, data, config, optimizer, step,
-        lambda val: scores(model, data, pairs, val, config),
-        epoch_steps(pairs, config), int(train["max_epochs"]), int(train["patience"]),
-        f"stage two, {'whole model' if joint else 'frozen stage one'}"
-        + (" with the line term" if with_line_term else ""),
-    )  # fmt: skip
+
+    def validation(val: np.ndarray) -> np.ndarray:
+        if live is not None:  # the rows of the validation lines, from the encoder
+            lines = sorted(set(data.rows["line"].iloc[val].tolist()))
+            live.refresh(model.encoder, data, lines)
+        return scores(model, data, pairs, val, config)
+
+    if live is not None:
+        live.active = True
+    try:
+        state, best, history = fit_epochs(
+            model, data, config, optimizer, step, validation,
+            epoch_steps(pairs, config), int(train["max_epochs"]),
+            int(train["patience"]),
+            f"stage two, {'whole model' if joint else 'frozen stage one'}"
+            + (" with the line term" if with_line_term else ""),
+        )  # fmt: skip
+    finally:
+        if live is not None:
+            live.active = False
     per_epoch = epoch_steps(pairs, config) * int(train["lines_per_step"])
     for at, entry in enumerate(history if telemetry else []):
         entry.update(
@@ -2312,6 +2403,34 @@ def fit_line_term(
     )  # fmt: skip
 
 
+#: The live encoder with its pretrained weights gives the rows of the frozen cache: a
+#: cosine below this is another input (other genes, cells or centres), not rounding.
+LIVE_COSINE = 0.99
+
+
+def live_record(
+    model: GeneLineModel, data: Data, refresh: bool = True
+) -> dict[str, float]:
+    """The cosine of each SL line's row of ``Data.cells`` with its row of the frozen
+    cache (the least and the median over the lines). With ``refresh``, the check of
+    the live encoder before it trains: the rows are first written from the encoder,
+    the run stops when a cosine is below ``LIVE_COSINE``, and the rows of the cache
+    are put back (the phases before the whole-model phase read the cache)."""
+    lines = sorted(set(data.rows["line"].tolist()))
+    if refresh:
+        data.live.refresh(model.encoder, data, lines)
+    cosine = data.live.cache_cosine(data, lines)
+    if refresh:
+        data.cells.copy_(data.live.cache)
+        if cosine.min() < LIVE_COSINE:
+            raise ValueError(
+                f"the pretrained encoder gives another row than the frozen cache for "
+                f"{data.lines[lines[int(cosine.argmin())]]}: cosine {cosine.min():.4f}"
+            )
+    return {"lines": len(lines), "least_cosine": float(cosine.min()),
+            "median_cosine": float(np.median(cosine))}  # fmt: skip
+
+
 def choose_phase(phases: Sequence[Mapping[str, Any]]) -> int:
     """The phase with the highest validation ``SELECT`` metric (the normalized
     AUPRC); the earlier phase wins a tie."""
@@ -2364,6 +2483,7 @@ def train(
             model, data, config, generator(1), second,
             float(knowledge["weight_decay"]),
         )  # fmt: skip
+    encoder = None if data.live is None else {"pretrained": live_record(model, data)}
     phases = []
     frozen, score, history = fit_pairs(model, data, pairs, config, generator(2), None)
     model.load_state_dict(frozen)
@@ -2381,8 +2501,13 @@ def train(
         states.append(state)
     chosen = choose_phase(phases)
     model.load_state_dict(states[chosen])
+    if encoder is not None:
+        # every row from the chosen encoder: the scores, the controls and the report
+        data.live.refresh(model.encoder, data, range(len(data.live.counts)))
+        encoder["chosen"] = live_record(model, data, refresh=False)
     every = np.arange(len(data.rows))
     result = {
+        "encoder": encoder,
         "stage_one": stage_one,
         "knowledge_history": knowledge_history,
         "basal_history": basal_history,
@@ -2473,6 +2598,18 @@ def read_sources(
     return out
 
 
+def fit_centre(
+    parts: Sequence[np.ndarray], lines: Sequence[str], fit: set[str]
+) -> np.ndarray:
+    """The mean over the fit lines of each line's mean cell embedding (``parts``: the
+    cell embeddings of ``lines``)."""
+    return np.mean(
+        [np.asarray(part, dtype=np.float32).mean(axis=0)
+         for m, part in zip(lines, parts) if m in fit],
+        axis=0,
+    )  # fmt: skip
+
+
 def read_cells(
     cache: Path | None,
     lines: Sequence[str],
@@ -2493,11 +2630,7 @@ def read_cells(
         )
     parts = [np.load(Path(cache) / m / "embeddings.npy", mmap_mode="r") for m in lines]
     if centre is None:
-        centre = np.mean(
-            [np.asarray(part, dtype=np.float32).mean(axis=0)
-             for m, part in zip(lines, parts) if m in fit],
-            axis=0,
-        )  # fmt: skip
+        centre = fit_centre(parts, lines, fit)
     cells = np.concatenate(
         [(np.asarray(part, dtype=np.float32) - centre).astype(np.float16)
          for part in parts]
@@ -2955,8 +3088,16 @@ def load_data(
         ((labelled - target_centre) / target_sd).to_numpy(np.float32)
     )
     cache = config["cell_embeddings"]
+    cell_centre = None
+    if config["encoder"] is not None:
+        # the live encoder subtracts the centres that the frozen cache subtracts
+        cell_centre = fit_centre(
+            [np.load(Path(cache) / m / "embeddings.npy", mmap_mode="r")
+             for m in cell_lines],
+            cell_lines, set(fit),
+        )  # fmt: skip
     cells, counts = read_cells(
-        None if cache is None else Path(cache), cell_lines, set(fit)
+        None if cache is None else Path(cache), cell_lines, set(fit), cell_centre
     )
     bulk_cache = config["bulk_cell_embeddings"]
     token_lines, both_inputs = cell_lines, 0
@@ -2975,6 +3116,17 @@ def load_data(
             np.concatenate([counts, more_counts]),
         )
     total = int(counts.sum())
+    live_counts = live_centres = None
+    if config["encoder"] is not None:
+        real, root = len(cell_lines), Path(config["encoder"]["counts"])
+        live_counts = [
+            *read_counts(root / "real", cell_lines, counts[:real]),
+            *read_counts(root / "bulk", token_lines[real:], counts[real:]),
+        ]
+        live_centres = np.concatenate(
+            [np.tile(cell_centre, (real, 1)),
+             np.tile(centre, (len(token_lines) - real, 1))]
+        )  # fmt: skip
     subgroups, prior, tokens = config["cells"]["subgroups"], None, counts
     if subgroups is not None:
         cells, prior, tokens, sharp = subgroup_tokens(
@@ -3203,6 +3355,15 @@ def load_data(
     }
     if channel_counts:
         counts_record["pair_channels"] = channel_counts
+    if live_counts is not None:
+        if len(data.cells) != len(token_lines):
+            raise ValueError("encoder: a line does not have one row of cells")
+        data.live = LiveCells(
+            counts=live_counts,
+            names=list(token_lines),
+            centres=torch.from_numpy(live_centres).to(device),
+            cache=data.cells.clone(),
+        )
     return data, base, counts_record
 
 
@@ -3355,6 +3516,9 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "phases": result["phases"],
         "chosen_phase": result["chosen"],
         "head_parts": head_parts(model),
+        # with ``encoder``: the cosine of the SL lines' rows with the frozen cache,
+        # for the pretrained encoder (the check) and for the chosen one
+        "encoder": result["encoder"],
     }
     write_json(run_dir / "metrics.json", jsonable(metrics))
     write_text(run_dir / "results.md", results_markdown(metrics))
@@ -3516,6 +3680,18 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         )
         + ".",
         "",
+        *([] if metrics["encoder"] is None else [
+            "The cell encoder trains in the whole-model phase of stage two. Cosine "
+            "of an SL line's row with its row of the frozen cache, the least / the "
+            "median over the lines: the pretrained encoder "
+            + " / ".join(f"{metrics['encoder']['pretrained'][k]:.4f}"
+                         for k in ("least_cosine", "median_cosine"))
+            + ", the chosen encoder "
+            + " / ".join(f"{metrics['encoder']['chosen'][k]:.4f}"
+                         for k in ("least_cosine", "median_cosine"))
+            + ".",
+            "",
+        ]),
         f"Stage-one fit lines: {counts['fit_lines']:,} "
         f"({counts['fit_lines_with_cells']:,} with cells); left out: "
         f"{counts['sl_lines_left_out']} lines with an SL label and "
