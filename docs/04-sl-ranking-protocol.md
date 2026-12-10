@@ -2300,7 +2300,7 @@ has `max_epochs: 300` and `patience: 50`, the limits of the base in steps. Needs
 
 **Runs** (`configs/sl/objective_soft_target_full_same_line_distinct_{line_mean,root,line_pass}.yaml`, `--tag distinct`, three
 seeds each; H20 ports 30838 and 30757; code `4a58019`, and `7707ea6` for the pass; the first launch of the pass arm failed on a
-read of the step count as a number, fixed in `7707ea6`). Record `results/sl_rootcause_w1/line_weight_*`. No Codex review (two
+read of the step count as a number, fixed in `7707ea6`). Record `results/sl_rootcause_w1/pass10_*`. No Codex review (two
 small changes).
 
 **Table 20.10.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the base with a 95%
