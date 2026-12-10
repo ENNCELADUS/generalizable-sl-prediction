@@ -2287,7 +2287,7 @@ scores hold from that view, then learns the components. Base of every arm: the f
 
 ### 21.1 The first-order share of the labels and of the score (no training)
 
-`src.experiments.sl.first_order` on the harness run `benchmark_objective_distinct_seeds012` (code `0aec48e`, branch
+`src.experiments.sl.first_order` on the harness run `benchmark_objective_distinct_seeds012` (code `81855ba`, branch
 `feat/gi-definition`; H20 port 30838; record `results/sl_gi_definition/first_order/`). It ranks each genetic screen by
 a score that holds only single-gene effects (minus the sum over the two genes of the pair) and compares it with the
 base model (three seeds, each line's metrics, the mean over the runs). Training and validation lines only; the test
@@ -2305,7 +2305,7 @@ model's score with the row's score inside a screen, averaged as the metrics are.
 | Measured GeneEffect of the line, sum of the pair (a diagnostic) | 12 | 0.419 | 0.144 | 0.736 | 0.425 | 0.371 | +0.335 |
 
 On the 12 validation lines with measured GeneEffect the three single-gene scores are 0.418 (stage one), 0.416 (training
-mean) and 0.419 (measured). By screen design: on the combinatorial screens (16 lines) the model has 0.550 and stage
+mean) and 0.419 (measured), and the model has 0.579. By screen design: on the combinatorial screens (16 lines) the model has 0.550 and stage
 one's sum 0.374; on the anchor screens (4 lines) 0.443 and 0.409.
 
 **Table 21.2.** Validation lines by study: mean of the four metrics of the base model and of stage one's sum, and
