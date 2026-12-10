@@ -187,7 +187,10 @@ are still those of all its studies). ``stage_two.row_draw``: ``replacement``, th
 rows of a drawn line at the benchmark's rates with replacement; ``distinct``, a
 quota of different rows of each class of each screen, with no copy of a row in a
 visit, and the loss of a step the mean over every row of its lines
-(``distinct_rows``; needs ``mining: null`` and ``line_term: null``).
+(``distinct_rows``; needs ``mining: null`` and ``line_term: null``);
+``distinct_line_mean`` and ``distinct_root``, the same rows with each line equal
+in the loss of a step, or with a line's weight the square root of its row count
+(``LINE_WEIGHT``).
 ``stage_two.focal_gamma`` (``null`` for none): the
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
@@ -459,11 +462,11 @@ def load_config(path: Path) -> dict[str, Any]:
             )
     if two["line_draw"] not in ("line", "study"):
         raise ValueError("stage_two.line_draw: line or study")
-    if two["row_draw"] not in ("replacement", "distinct"):
-        raise ValueError("stage_two.row_draw: replacement or distinct")
-    if two["row_draw"] == "distinct" and (mining is not None or term is not None):
+    if two["row_draw"] not in ("replacement", *LINE_WEIGHT):
+        raise ValueError(f"stage_two.row_draw: replacement or one of {[*LINE_WEIGHT]}")
+    if two["row_draw"] in LINE_WEIGHT and (mining is not None or term is not None):
         raise ValueError(
-            "stage_two.row_draw: distinct needs stage_two.mining: null and "
+            "stage_two.row_draw: a distinct draw needs stage_two.mining: null and "
             "line_term: null"
         )
     gamma = two["focal_gamma"]
@@ -1341,6 +1344,11 @@ class MiningRows:
     studies: list[str]
 
 
+#: The distinct forms of ``stage_two.row_draw``: the power of a line's row count
+#: that is its weight in the loss of a step (1: each row equal; 0: each line equal).
+LINE_WEIGHT = {"distinct": 1.0, "distinct_line_mean": 0.0, "distinct_root": 0.5}
+
+
 @dataclass
 class ClassOrder:
     """The training rows of one class of one screen in a line, for
@@ -1406,7 +1414,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
     }
     two, spec = config["stage_two"], config["model"]["pair_lookup"]
     target = lookup = line_rates = mining = orders = None
-    if two["row_draw"] == "distinct":
+    if two["row_draw"] in LINE_WEIGHT:
         # the quota of a screen: its share of rows_per_line at the benchmark's rates
         orders = {}
         for line, part in chosen.assign(at=np.flatnonzero(keep)).groupby("line"):
@@ -1614,9 +1622,9 @@ def pair_loss(
     step: int = 0,
     telemetry: list[dict[str, Any]] | None = None,
 ) -> Tensor:
-    """Binary cross-entropy of one step (``step_rows``), each line equal (with
-    ``stage_two.row_draw: distinct``, each row equal: the mean of the lines' losses
-    weighted by their row counts), on the
+    """Binary cross-entropy of one step (``step_rows``), each line equal (with a
+    distinct ``stage_two.row_draw``, the mean of the lines' losses weighted by their
+    row counts to the power ``LINE_WEIGHT``: 1, each row equal), on the
     label or, with ``stage_two.soft_target``, on ``pairs.target``; with
     ``stage_two.focal_gamma``, the focal form of ``target_loss``. With
     ``stage_two.mining``, the rows of each line are those of ``mined_rows`` at the
@@ -1665,8 +1673,9 @@ def pair_loss(
             losses.append(target_loss(scores, target[at], train["focal_gamma"]))
             if telemetry is not None:
                 telemetry.append(mining_record(pairs, mined.to(data.device), target))
-    if train["row_draw"] == "distinct":
+    if train["row_draw"] in LINE_WEIGHT:
         rows = torch.tensor(counts, dtype=losses[0].dtype, device=losses[0].device)
+        rows = rows ** LINE_WEIGHT[train["row_draw"]]
         loss = (torch.stack(losses) * rows).sum() / rows.sum()
     else:
         loss = torch.stack(losses).mean()

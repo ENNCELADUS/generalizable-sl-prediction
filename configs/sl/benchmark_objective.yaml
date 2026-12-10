@@ -3,7 +3,7 @@
 # same seed. Its summary gives each arm on the new pairs and on the pairs whose label differs from the training lines.
 # With the arms of the full soft target (SL protocol §20.4 and §20.5, `--tag soft_full`), each also minus the calibrated soft target
 # (the arm with the knots of the same-line reference: minus the full soft target of §20.4).
-#   hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_distinct_seeds012  (CPU)
+#   hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_line_weight_seeds012  (CPU)
 kind: sl_benchmark_baselines
 seed: 0
 output_root: outputs/sl
@@ -44,6 +44,12 @@ extra_scores:
   objective_soft_target_full_same_line_distinct_s0: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_seed0_distinct/scores/embedding.parquet
   objective_soft_target_full_same_line_distinct_s1: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_seed1_distinct/scores/embedding.parquet
   objective_soft_target_full_same_line_distinct_s2: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_seed2_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_line_mean_s0: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_seed0_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_line_mean_s1: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_seed1_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_line_mean_s2: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_seed2_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_root_s0: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_root_s1: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed1_distinct/scores/embedding.parquet
+  objective_soft_target_full_same_line_distinct_root_s2: outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed2_distinct/scores/embedding.parquet
 top_k: 20
 bootstrap: 1000
 paired_differences:
@@ -95,6 +101,12 @@ paired_differences:
   - [objective_soft_target_full_same_line_distinct_s0, objective_soft_target_full_same_line_s0]
   - [objective_soft_target_full_same_line_distinct_s1, objective_soft_target_full_same_line_s1]
   - [objective_soft_target_full_same_line_distinct_s2, objective_soft_target_full_same_line_s2]
+  - [objective_soft_target_full_same_line_distinct_line_mean_s0, objective_soft_target_full_same_line_s0]
+  - [objective_soft_target_full_same_line_distinct_line_mean_s1, objective_soft_target_full_same_line_s1]
+  - [objective_soft_target_full_same_line_distinct_line_mean_s2, objective_soft_target_full_same_line_s2]
+  - [objective_soft_target_full_same_line_distinct_root_s0, objective_soft_target_full_same_line_s0]
+  - [objective_soft_target_full_same_line_distinct_root_s1, objective_soft_target_full_same_line_s1]
+  - [objective_soft_target_full_same_line_distinct_root_s2, objective_soft_target_full_same_line_s2]
 scorer_means: {}
 cross_line_ordering: []
 bulk_training_lines: true

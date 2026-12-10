@@ -3007,9 +3007,10 @@ def test_the_distinct_draw_uses_every_row_of_a_class_once_before_a_repeat():
             assert sorted(stream[start : start + 5].tolist()) == list(range(10, 15))
 
 
-def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch):
+@pytest.mark.parametrize("draw", ["distinct", "distinct_line_mean", "distinct_root"])
+def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch, draw):
     data = distinct_world()
-    config = stage_two(row_draw="distinct")
+    config = stage_two(row_draw=draw)
     torch.manual_seed(0)
     model = embedding.build_model(config, data)
     pairs = embedding.pair_rows(data, config)
@@ -3026,8 +3027,9 @@ def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch):
     losses, counts = map(np.array, zip(*parts))
     assert len(set(counts)) > 1  # the lines have different row counts
     value = float(loss.detach())
-    assert value == pytest.approx((losses * counts).sum() / counts.sum())
-    assert value != pytest.approx(losses.mean())
+    weights = counts ** embedding.LINE_WEIGHT[draw]
+    assert value == pytest.approx((losses * weights).sum() / weights.sum())
+    assert (value == pytest.approx(losses.mean())) == (draw == "distinct_line_mean")
     loss.backward()
     assert torch.isfinite(loss)
     assert any(
