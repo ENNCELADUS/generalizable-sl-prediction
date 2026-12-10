@@ -28,7 +28,7 @@ Running the pipeline needs the raw single-cell data, DepMap labels and model wei
 
 ## Where things are
 
-- [`docs/01-blueprint.md`](docs/01-blueprint.md): the research statement (start here). [`docs/02-literature-review.md`](docs/02-literature-review.md): related work; [`docs/notes/2026-11-26-sl-baseline-literature-review.md`](docs/notes/2026-11-26-sl-baseline-literature-review.md): net-new 2023–2026 SL baseline audit; `docs/notes/2026-12-10-gi-definition-related-work.md` (local only): work that learns SL from the genetic-interaction definition.
+- [`docs/01-blueprint.md`](docs/01-blueprint.md): the research statement (start here). [`docs/02-literature-review.md`](docs/02-literature-review.md): related work; [`docs/notes/2026-11-26-sl-baseline-literature-review.md`](docs/notes/2026-11-26-sl-baseline-literature-review.md): net-new 2023–2026 SL baseline audit; work that learns SL from the genetic-interaction definition is in §2.1 of the literature review (each citation checked; the search report and the check are in `docs/notes/2026-12-10-gi-definition-*.md`, local only).
 - [`docs/03-geneeffect-protocol.md`](docs/03-geneeffect-protocol.md) (rules §5) and [`docs/04-sl-ranking-protocol.md`](docs/04-sl-ranking-protocol.md) (rules §3): the active executable protocols and their rules. `docs/specs/` (local only, not tracked): live designs/plans (`history/` for completed designs); `docs/notes/` (local only): active literature & encoder reviews.
 - [`docs/data/`](docs/data/): one card per dataset; read it before using the data.
 - [`src/README.md`](src/README.md): one line per module. [`hpc/README.md`](hpc/README.md): every command, run on the H20 host.
