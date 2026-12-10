@@ -2334,3 +2334,46 @@ test lines without measured GeneEffect decide nothing.
   validation runs after every 20 steps; one frozen phase ended at the limit of 300 epochs.
 - **The new pairs do not order the arms**: the mean moves from 0.365 to 0.436 on test and from 0.386 to 0.492 on validation
   with no pattern (7 and 9 lines; by seed the difference to the base goes from −0.062 to +0.154).
+
+### 20.8 Validation after several passes over the lines (2026-12-10)
+
+**The user's direction.** Validate less often, so that a run with the epoch as a pass takes the time of the base; and the
+square-root line weight as a candidate.
+
+**Config.** `stage_two.steps_per_epoch: {passes: n}` replaces `pass` of §20.7 (`{passes: 1}` is the old `pass`): the lines of a
+step come from a shuffled order of every training line without replacement, and a validation check follows every `n` passes.
+An epoch of the loop (`fit_epochs`) is the interval between two checks, so `max_epochs` and `patience` count checks. With
+`{passes: 10}`, `max_epochs: 30` and `patience: 5` a run has the steps of the base (200 between checks, at most 6,000). In
+words: an epoch is one visit of every training line; validation after every 10 epochs; stop after 5 checks without a gain.
+
+**Runs** (`configs/sl/objective_soft_target_full_same_line_distinct_{line_mean,root}_pass10.yaml`, `--tag distinct`, three seeds
+each; H20 ports 30838 and 30757, code `8539d3e`; no failure). Record `results/sl_rootcause_w1/pass10_*`. No Codex review (a
+small change).
+
+**Table 20.12.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the base with a 95%
+bootstrap interval over lines; the same mean on the training lines; the rank correlation of the scores of two seeds in a line
+(validation / test); the minutes of a run. Higher is better. The 5 test lines without measured GeneEffect decide nothing.
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the base, validation | Minus the base, test (16) | Training lines | Two seeds agree | Minutes of a run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base (draw with copies, each line equal, 200 steps) | 0.546 | **0.533** | 0.501 | — | — | 0.746 | 0.699 / 0.760 | 7 to 9 |
+| Distinct rows, each line equal, 200 steps | 0.546 | 0.532 | 0.496 | +0.000 [−0.006, +0.008] | −0.002 [−0.006, +0.003] | 0.730 | 0.710 / 0.753 | 7 to 9 |
+| Distinct rows, each line equal, validation after every 10 passes | 0.545 | 0.530 | 0.500 | −0.000 [−0.005, +0.004] | −0.004 [−0.010, +0.005] | 0.714 | 0.709 / 0.758 | 8 to 11 |
+| Distinct rows, square-root line weight, 200 steps | **0.551** | **0.533** | **0.503** | +0.005 [−0.002, +0.013] | −0.001 [−0.008, +0.009] | 0.722 | 0.692 / 0.732 | 7 to 9 |
+| Distinct rows, square-root line weight, validation after every 10 passes | 0.549 | 0.531 | 0.495 | +0.003 [−0.003, +0.009] | −0.002 [−0.008, +0.005] | 0.716 | 0.727 / 0.758 | 8 to 10 |
+
+**Table 20.13.** Every metric on the 16 test lines, then on the 5 test lines without measured GeneEffect.
+
+| Model | nAUPRC (16) | AUROC (16) | Recall (16) | NDCG (16) | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base (draw with copies, each line equal, 200 steps) | 0.319 | 0.798 | **0.534** | **0.482** | 0.310 | 0.782 | **0.470** | **0.441** |
+| Distinct rows, each line equal, 200 steps | **0.323** | 0.798 | 0.526 | 0.480 | 0.313 | 0.778 | 0.456 | 0.437 |
+| Distinct rows, each line equal, validation after every 10 passes | 0.318 | **0.800** | 0.524 | 0.477 | 0.308 | 0.784 | 0.469 | 0.440 |
+| Distinct rows, square-root line weight, 200 steps | **0.323** | 0.799 | 0.527 | 0.481 | **0.316** | **0.791** | 0.468 | 0.437 |
+| Distinct rows, square-root line weight, validation after every 10 passes | 0.322 | 0.799 | 0.523 | 0.480 | 0.308 | 0.789 | 0.452 | 0.430 |
+
+- **The passes with validation after every 10 give the score of the 200 random steps, at the run time of the base**: by seed
+  against the same arm with 200 steps, −0.002 to −0.001 on test for each line equal and −0.003 to +0.000 for the square root.
+- **The square-root line weight is not above each line equal or the base**: +0.003 [−0.003, +0.009] on validation and
+  −0.002 [−0.008, +0.005] on test against the base; its first run (0.551 on validation) was inside the noise of the seeds.
+- **No sampler form of §20.6 to §20.8 changes the SL score.** The choice between them is a choice of the description.
