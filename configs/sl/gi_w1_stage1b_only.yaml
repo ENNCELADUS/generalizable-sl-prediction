@@ -85,6 +85,7 @@ stage_two:
   line_draw: line
   row_draw: replacement
   focal_gamma: null
+  screen_components: null
   # no stage one and no whole-model phase: the score is the second-order term alone
   geneeffect_weights: []
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

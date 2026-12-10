@@ -285,3 +285,62 @@ def cross_line_rank(high: Tensor, low: Tensor) -> Tensor:
     if high.numel() == 0:
         raise ValueError("cross_line_rank: no line pair (an empty mean is NaN)")
     return F.softplus(low - high).mean()
+
+
+#: The forms of ``ScreenComponents``.
+COMPONENT_FORMS = ("components", "residual")
+#: Where the SL tail of the scaled residual starts (``tail_huber``).
+RESIDUAL_TAU = 1.5
+
+
+class ScreenComponents(nn.Module):
+    """The components head of stage two (GI-definition design §5.6): an extra loss
+    that ties the SL logit ``e`` of a row to the single and double values of its
+    screen. Each screen ``s`` has its own scalars, so a screen keeps its own scale:
+    the pair term of a row is ``exp(log_k[s]) * e + offset[s]`` (positive is SL).
+
+    - ``residual``: ``tail_huber`` of the pair term against the row's scaled
+      additive residual ``F_A + F_B - F_AB``.
+    - ``components``: a Huber loss on ``F_A``, ``F_B`` and ``F_AB``, with
+      ``F_A_hat = a[s] * g(A) + b[s]`` (``g``: a linear readout of the gene's vector
+      in the line), ``F_B_hat`` likewise, and
+      ``F_AB_hat = F_A_hat + F_B_hat - pair term``.
+
+    ``values``: (rows, 4), the scaled ``F_A``, ``F_B``, ``F_AB`` and residual of each
+    training row; ``screen``: (rows,), the row's screen, -1 for a row without
+    components. The head scores nothing: the SL score stays the pair head's."""
+
+    def __init__(
+        self, values: Tensor, screen: Tensor, screens: int, form: str, width: int
+    ) -> None:
+        super().__init__()
+        if form not in COMPONENT_FORMS:
+            raise ValueError(f"screen components: form one of {COMPONENT_FORMS}")
+        self.form = form
+        self.register_buffer("values", values)
+        self.register_buffer("screen", screen)
+        self.log_k = nn.Parameter(torch.zeros(screens))
+        self.offset = nn.Parameter(torch.zeros(screens))
+        if form == "components":
+            self.a = nn.Parameter(torch.ones(screens))
+            self.b = nn.Parameter(torch.zeros(screens))
+            self.readout = nn.Linear(width, 1)
+
+    def loss(self, at: Tensor, e: Tensor, vectors) -> Tensor | None:
+        """The loss of the rows ``at`` with components (None without one). ``e``:
+        their SL logits; ``vectors``: of row positions, the vectors in the line of
+        gene A and of gene B (each (rows, width)); read by ``components`` only."""
+        screen = self.screen[at]
+        keep = screen >= 0
+        if not keep.any():
+            return None
+        screen, values = screen[keep], self.values[at[keep]]
+        pair = self.log_k[screen].exp() * e[keep] + self.offset[screen]
+        if self.form == "residual":
+            return tail_huber(pair, values[:, 3], tau=RESIDUAL_TAU)
+        single = [
+            self.a[screen] * self.readout(v).squeeze(-1) + self.b[screen]
+            for v in vectors(at[keep])
+        ]
+        predicted = torch.stack([*single, single[0] + single[1] - pair], dim=1)
+        return F.huber_loss(predicted, values[:, :3])

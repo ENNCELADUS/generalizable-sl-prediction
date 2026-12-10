@@ -43,6 +43,7 @@ CONFIG = {
                   "soft_target": None, "mining": None, "line_draw": "line",
                   "row_draw": "replacement",
                   "focal_gamma": None,
+                  "screen_components": None,
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
@@ -3612,3 +3613,72 @@ def test_the_row_draw_key_is_checked(tmp_path):
         path.write_text(text.replace(old, new))
         with pytest.raises(ValueError, match="row_draw"):
             embedding.load_config(path)
+
+
+def components_table(data: embedding.Data, tmp_path: Path, config: dict) -> Path:
+    """A components table of every training row of ``data``, of the split of
+    ``config``."""
+    from src.experiments.sl.gi_pretrain import base_payload, write_manifest
+
+    rows = data.rows[embedding.training_rows(data.rows)]
+    rows = rows.drop_duplicates(["list_id", "gene_a", "gene_b"])
+    rng = np.random.default_rng(0)
+    single = rng.normal(size=(len(rows), 2))
+    table = rows[["study_id", "list_id", "model_id", "gene_a", "gene_b"]].assign(
+        f_a=single[:, 0],
+        f_b=single[:, 1],
+        f_ab=single.sum(1) - 2 * rows["label"].to_numpy() + rng.normal(size=len(rows)),
+    )
+    root = tmp_path / "components"
+    root.mkdir()
+    table.to_parquet(root / "components.parquet")
+    write_manifest(root, base_payload(config, None))
+    return root
+
+
+@pytest.mark.parametrize("form", ["components", "residual"])
+def test_the_components_head_adds_a_loss_on_the_rows_of_the_table(tmp_path, form):
+    data = scored_world()
+    lines = sorted(set(data.rows["model_id"]))
+    split = {"val": lines[:1], "test": lines[1:2]}
+    (tmp_path / "split.json").write_text(json.dumps(split))
+    spec = {"table": None, "form": form, "weight": 0.3, "holdout_share": 0.25}
+    config = stage_two(screen_components=spec) | {"split": str(tmp_path / "split.json")}
+    spec["table"] = str(components_table(data, tmp_path, config))
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    head = pairs.components
+    # no row of a held-out line, of the lines kept out, or outside the training rows
+    with_loss = data.rows[(head.screen >= 0).numpy()]
+    training = data.rows[embedding.training_rows(data.rows)]
+    kept_out = embedding.components_holdout(training["model_id"], 0.25)
+    assert len(kept_out) == round(0.25 * training["model_id"].nunique())
+    assert set(with_loss["model_id"]) == set(training["model_id"]) - kept_out
+    assert (with_loss["split"] == "train").all()
+    plain = embedding.pair_rows(data, stage_two())
+    generator = torch.Generator().manual_seed(0)
+    loss = embedding.pair_loss(model, data, pairs, config, generator)
+    generator = torch.Generator().manual_seed(0)
+    without = embedding.pair_loss(model, data, plain, stage_two(), generator)
+    assert torch.isfinite(loss) and float(loss) > float(without)
+    loss.backward()
+    assert head.log_k.grad.abs().sum() > 0
+    assert (form == "components") == hasattr(head, "readout")
+    # the fit loop trains the scalars of the screens with the pair head
+    before = head.log_k.detach().clone()
+    short = config | {"stage_two": config["stage_two"] | {"max_epochs": 1}}
+    state, _, history = embedding.fit_pairs(
+        model, data, pairs, short, torch.Generator().manual_seed(1), None
+    )
+    assert history and not torch.equal(before, head.log_k.detach())
+    assert all(torch.isfinite(v).all() for v in state.values())
+    # a table of another split is refused
+    (tmp_path / "split.json").write_text(json.dumps({"val": [], "test": lines[:2]}))
+    with pytest.raises(ValueError, match="another"):
+        embedding.pair_rows(data, config)
+
+
+def test_the_components_configs_load():
+    for name in ("targets", "targets_w03", "residual", "residual_w03"):
+        config = embedding.load_config(Path(f"configs/sl/components_{name}.yaml"))
+        assert config["stage_two"]["screen_components"]["holdout_share"] == 0.2

@@ -220,6 +220,14 @@ shuffled order without replacement (``epoch_steps``; needs ``line_draw: line``,
 ``stage_two.focal_gamma`` (``null`` for none): the
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
+``stage_two.screen_components`` (``null`` for none; GI-definition design §5.6):
+``{table, form, weight, holdout_share}``, an extra loss of the pair loss at ``weight``
+on the training rows of the components table under ``table``
+(``src.experiments.sl.components``): ``form`` ``residual`` ties the SL logit to the
+row's additive residual, ``components`` fits the single and double values
+(``ScreenComponents``). The rows of a fixed ``holdout_share`` of the table's lines
+are kept out of this loss (``components_holdout``). Needs ``mining: null`` and
+``line_term: null``.
 
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
@@ -267,7 +275,7 @@ import itertools
 import json
 import logging
 import math
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -311,12 +319,15 @@ from src.model.sl_embedding import (
     KNOWLEDGE_FORMS,
     NO_HEAD,
     PAIR_WIDTH,
+    WIDTH,
     GeneLineModel,
     Line,
     pair_in_line,
 )
 from src.model.sl_second_order import (
+    COMPONENT_FORMS,
     GI_NODES,
+    ScreenComponents,
     PAIR_WIDTH as Z_PAIR_WIDTH,
     LocalNetworkContextEncoder,
     SecondOrderTerm,
@@ -341,6 +352,7 @@ SECTIONS = {
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "cross_line",
                   "soft_target", "mining", "line_draw", "row_draw", "focal_gamma",
+                  "screen_components",
                   "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
@@ -528,6 +540,25 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError("stage_two.focal_gamma: null or a number above 0")
     if gamma is not None and term is not None:
         raise ValueError("stage_two.focal_gamma needs model.line_term: null")
+    parts = two["screen_components"]
+    if parts is not None:
+        require_keys(
+            parts, {"table", "form", "weight", "holdout_share"},
+            "stage_two.screen_components",
+        )  # fmt: skip
+        if (
+            parts["form"] not in COMPONENT_FORMS
+            or not parts["weight"] > 0
+            or not 0 <= parts["holdout_share"] < 1
+        ):
+            raise ValueError(
+                f"stage_two.screen_components: form one of {COMPONENT_FORMS}, weight "
+                "above 0, holdout_share from 0 to below 1"
+            )
+        if mining is not None or term is not None:
+            raise ValueError(
+                "stage_two.screen_components needs mining: null and line_term: null"
+            )
     if term is not None and (soft is not None or mining is not None):
         raise ValueError(
             "stage_two.soft_target and stage_two.mining need line_term: null (the "
@@ -1561,7 +1592,71 @@ class PairRows:
     line_rates: Tensor | None = None
     mining: MiningRows | None = None
     orders: dict[int, list[ClassOrder]] | None = None
+    components: ScreenComponents | None = None  # stage_two.screen_components
     line_pass: list[int] = field(default_factory=list)
+
+
+#: The seed of the lines whose component rows are kept out of the extra loss.
+COMPONENTS_HOLDOUT_SEED = 0
+
+
+def components_holdout(lines: Iterable[str], share: float) -> set[str]:
+    """A fixed ``share`` of ``lines`` (the lines of the components table): the extra
+    loss of ``stage_two.screen_components`` does not read their rows, so they show
+    whether the SL logit follows a screen's residual in a line without that loss."""
+    lines = sorted(set(lines))
+    order = np.random.default_rng(COMPONENTS_HOLDOUT_SEED).permutation(len(lines))
+    return {lines[i] for i in order[: round(share * len(lines))]}
+
+
+def screen_components(
+    data: Data, config: Mapping[str, Any], keep: np.ndarray
+) -> ScreenComponents | None:
+    """``stage_two.screen_components``: the head on the rows ``keep`` (the training
+    rows) that the components table holds, without the lines of
+    ``components_holdout``. A screen's three values are divided by one scale (that of
+    its double values), so they stay additive; its residual ``F_A + F_B - F_AB`` is a
+    robust z, clipped at 8. The table must be of this run's split."""
+    spec = config["stage_two"]["screen_components"]
+    if spec is None:
+        return None
+    from src.data.builders.gi_sources.common import robust_z
+    from src.experiments.sl.gi_pretrain import base_payload, read_manifest
+
+    root = Path(spec["table"])
+    read_manifest(root, base_payload(config, None))
+    keys = ["list_id", "gene_a", "gene_b"]
+    rows = data.rows[keys].assign(position=np.arange(len(data.rows)))[keep]
+    table = pd.read_parquet(root / "components.parquet")
+    held = components_holdout(table["model_id"], float(spec["holdout_share"]))
+    table = table[~table["model_id"].isin(held)]
+    joined = rows.merge(table, on=keys, how="inner", validate="many_to_one")
+    if joined.empty:
+        raise ValueError(f"{root}: no training row has components")
+    by_screen = joined.groupby("list_id", sort=True)
+    scale = by_screen["f_ab"].transform(
+        lambda v: max(1.4826 * (v - v.median()).abs().median(), 1e-6)
+    )
+    residual = (joined["f_a"] + joined["f_b"] - joined["f_ab"]).groupby(
+        joined["list_id"]
+    )
+    residual = residual.transform(
+        lambda v: robust_z(v.to_numpy(), np.ones(len(v), bool), 8.0)
+    )
+    values = np.zeros((len(data.rows), 4), dtype=np.float32)
+    values[joined["position"]] = np.column_stack(
+        [joined[c] / scale for c in ("f_a", "f_b", "f_ab")] + [residual]
+    )
+    screen = np.full(len(data.rows), -1, dtype=np.int64)
+    screen[joined["position"]] = by_screen.ngroup().to_numpy()
+    log.info(
+        "screen components: %d rows of %d screens; %d lines kept out",
+        len(joined), by_screen.ngroups, len(held),
+    )  # fmt: skip
+    return ScreenComponents(
+        torch.from_numpy(values), torch.from_numpy(screen), by_screen.ngroups,
+        spec["form"], WIDTH,
+    ).to(data.device)  # fmt: skip
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1666,6 +1761,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         line_rates=line_rates,
         mining=mining,
         orders=orders,
+        components=screen_components(data, config, keep),
     )
 
 
@@ -1845,12 +1941,25 @@ def pair_loss(
             float(cells["dropout"]),
         )  # fmt: skip
 
-    losses, counts = [], []
+    losses, counts, extra = [], [], []
     if train["mining"] is None:
         for line, at in step_rows(data, pairs, config, generator):
-            scores = score(at, tokens_of(line))
+            tokens = tokens_of(line)
+            scores = score(at, tokens)
             losses.append(target_loss(scores, target[at], train["focal_gamma"]))
             counts.append(len(at))
+            if pairs.components is not None:
+
+                def vectors(rows: Tensor, tokens: Line = tokens) -> list[Tensor]:
+                    block = tokens.block()
+                    return [
+                        model.embed(u[g], block, block.of(g))[0]
+                        for g in (pairs.a[rows], pairs.b[rows])
+                    ]
+
+                part = pairs.components.loss(at, scores, vectors)
+                if part is not None:
+                    extra.append(part)
     else:
         beta = mining_beta(train["mining"], step // int(train["steps_per_epoch"]))
         chunk = int(config["eval"]["rows_per_chunk"])
@@ -1878,6 +1987,9 @@ def pair_loss(
         loss = (torch.stack(losses) * rows).sum() / rows.sum()
     else:
         loss = torch.stack(losses).mean()
+    if extra:  # the lines of the step with component rows, each equal
+        weight = float(train["screen_components"]["weight"])
+        loss = loss + weight * torch.stack(extra).mean()
     cross = train["cross_line"]
     if cross is None:
         return loss
@@ -2238,6 +2350,11 @@ def fit_pairs(
         pair_groups(model, config, joint, with_line_term),
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
     )  # fmt: skip
+    if pairs.components is not None:
+        # the scalars of each screen and the readout: no part of the model
+        optimizer.add_param_group(
+            {"params": list(pairs.components.parameters()), "weight_decay": 0.0}
+        )
     gi_weight = (
         0.0 if term is None else float(config["model"]["second_order"]["gi_weight"])
     )
