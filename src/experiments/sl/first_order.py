@@ -7,8 +7,10 @@ and the validation lines: the four ranking metrics of the harness's three scores
 that hold only single-gene effects (``FIRST_ORDER``) beside a model's (``--base``,
 the mean over its seed runs of each line's metrics), for every genetic screen, for the
 anchor and the combinatorial screens apart and for each study; and the Spearman
-correlation, inside a screen, of the model's score with each first-order score,
-averaged as the metrics are (a study's screens, a line's studies, a split's lines).
+correlation, inside a screen with both classes, of the model's score with each
+first-order score, averaged as the metrics are (a study's screens, a line's studies, a
+split's lines). The measured GeneEffect covers a part of the lines, so every score is
+also given on those lines alone (``metrics_measured_lines``).
 The harness's score table holds the held-out rows only, so the correlation is of the
 validation lines. The test lines are not read. A report only: nothing here chooses
 a model."""
@@ -39,6 +41,7 @@ FIRST_ORDER = {
 #: the sides that are read; the test lines are the result of a model, not of this report
 SIDES = ("train", "val")
 BASE = "base"
+MEASURED = "measured_geneeffect"
 DESIGNS = ("all", "anchor", "combinatorial")
 PAIR = ["gene_a", "gene_b"]
 #: a screen with fewer rows has no rank correlation
@@ -79,6 +82,8 @@ def score_agreement(
             raise ValueError(f"{name}: a screen holds a gene pair twice")
     records = []
     for other in others:
+        if other not in tables:  # a score that no row of the score table has
+            continue
         for seed in seeds:
             both = pd.concat(
                 {"base": tables[seed], "other": tables[other]}, axis=1
@@ -132,6 +137,11 @@ def report(run_dir: Path, base: str) -> dict:
         ],
     )
     agreement = score_agreement(scores, seeds, others)
+    # the screens that have metrics: those with both classes
+    agreement = agreement.merge(lists[LIST_KEYS].drop_duplicates(), on=LIST_KEYS)
+    # a score that only a part of the lines has is compared on those lines
+    measured = lists.loc[lists["scorer"] == MEASURED, "model_id"].unique()
+    on_measured = lists[lists["model_id"].isin(measured)]
 
     def records(frame: pd.DataFrame) -> list[dict]:
         return frame.to_dict(orient="records")
@@ -148,6 +158,7 @@ def report(run_dir: Path, base: str) -> dict:
             design: records(metric_means(part, seeds))
             for design, part in by_design(lists).items()
         },
+        "metrics_measured_lines": records(metric_means(on_measured, seeds)),
         "agreement": {
             design: records(agreement_means(part))
             for design, part in by_design(agreement).items()
@@ -199,8 +210,28 @@ def markdown(result: dict) -> str:
                     + " | ".join(f"{row[m]:.3f}" for m in METRICS)
                     + (f" | {agree['spearman']:+.3f} |" if agree else " | |")
                 )
+    rows = {(r["split"], r["scorer"]): r for r in result["metrics_measured_lines"]}
+    for split in SIDES:
+        out += [
+            "",
+            f"## all screens, {split}, the lines with measured GeneEffect",
+            "",
+            "| Score | Lines | Mean of four | nAUPRC | AUROC | Recall | NDCG |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        out += [
+            f"| {names[scorer]} | {rows[split, scorer]['lines']} | "
+            f"{rows[split, scorer][MEAN_OF_FOUR]:.3f} | "
+            + " | ".join(f"{rows[split, scorer][m]:.3f}" for m in METRICS)
+            + " |"
+            for scorer in scorers
+            if (split, scorer) in rows
+        ]
     studies = pd.DataFrame(result["studies"])
-    agree = pd.DataFrame(result["study_agreement"])
+    agree = pd.DataFrame(
+        result["study_agreement"],
+        columns=["study_id", "split", "scorer", "spearman", "lines"],
+    )
     for split in SIDES:
         part = studies[studies["split"] == split]
         wide = part.pivot(

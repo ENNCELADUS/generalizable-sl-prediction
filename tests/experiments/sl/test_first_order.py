@@ -70,6 +70,19 @@ def test_report_reads_a_harness_run_without_its_test_lines(tmp_path):
     assert result["first_order"] == ["stage_one"]
     assert {row["split"] for row in result["metrics"]["all"]} == {"train", "val"}
     assert result["metrics"]["anchor"] == []
+    # no line has the measured score here: that table is empty
+    assert result["metrics_measured_lines"] == []
+    # the measured score on the validation line only: every score on that line
+    part = scores[(scores["scorer"] == "stage_one") & (scores["split"] == "val")]
+    scores = pd.concat([scores, part.assign(scorer="measured_geneeffect")])
+    list_records(scores, 10).to_csv(tmp_path / "lists.csv", index=False)
+    scores.assign(stratum="all").to_parquet(tmp_path / "scores.parquet")
+    rows = first_order.report(tmp_path, "model")["metrics_measured_lines"]
+    assert {(r["split"], r["scorer"]) for r in rows} == {
+        ("val", "base"),
+        ("val", "stage_one"),
+        ("val", "measured_geneeffect"),
+    }
     text = first_order.markdown(result)
     assert (
         "## By study, val: mean of four" in text and "| S | combinatorial | 1 |" in text
