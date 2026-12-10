@@ -2389,3 +2389,45 @@ top 10% 0.527 / 0.468, NDCG 0.481 / 0.437 (Tables 20.10 to 20.13). The earlier d
 −0.011 [−0.023, +0.001] on validation and +0.004 [−0.006, +0.013] on the 16 test lines, so the two are equal within the
 intervals; the choice is one of the objective and the sampler, not of the score. `configs/sl/late_fusion_soft_target_full.yaml`
 takes this default as its reference (record `results/sl_rootcause_w1/default_late_fusion/`).
+
+## 21. Stack-Large as a module of the SL model that trains (2026-12-10)
+
+**Question.** The encoder is frozen: its cache is written once. Does the SL score rise when Stack-Large trains as a
+part of the SL model? The user's decisions (2026-12-10): the encoder trains inside the SL model, not apart from it on
+GeneEffect of the fit lines; one seed of two arms; two GPUs for each arm. Design:
+`docs/specs/2026-12-10-sl-encoder-finetune-design.md` (local). Record: `results/sl_encoder_finetune/`.
+
+**Method.** The config key `encoder` (`null` in every other config) loads the embedding path of Stack-Large
+(`src/model/stack_encoder.py`; no output MLP) into the model as `model.encoder`. Stage one and the pair-head phase read
+the frozen cache. In the whole-model phase each line of a step (the lines of the pair loss and the fit lines of the
+GeneEffect loss) gets its row from one random set of 256 of its raw cells through the encoder, with gradient: the mean
+cell embedding less the line's centre of the frozen cache (`src/experiments/sl/live_encoder.py`). Both losses reach the
+encoder. Before each validation scoring, and after the chosen state is loaded, the rows of the lines are written again
+from the encoder over every cell of the line, as the cache computes them. The raw counts come from a counts cache
+(`hpc/stack/embed_lines.py --counts`, `data/stack_basal_counts/v1`, 12 GB). The encoder runs in fp32 over the visible
+GPUs (`data_parallel`), with no weight decay. At the start, the run stops if a row of the pretrained encoder differs from
+its cache row (cosine below 0.99); on the H20 the least cosine was 0.99999988 over the 123 SL lines.
+
+| Arm | What trains | Learning rate | Config |
+| --- | --- | --- | --- |
+| LoRA | Rank 8 on `qkv` and `proj` of the cell and gene attention of the nine layers (0.7M weights) | 1e-4 | `configs/sl/encoder_stack_live_lora.yaml` |
+| Every weight | The 116M weights of the embedding path | 1e-5 | `configs/sl/encoder_stack_live_full.yaml` |
+
+Base: the full soft target with the same-line reference (§20.5), seed 0 (`objective_soft_target_full_same_line_seed0_soft_full`).
+Report: `configs/sl/late_fusion_encoder_live.yaml`. A whole-model epoch takes about 3 minutes on two H20 GPUs.
+
+**Result: no arm is above the base.** Mean of the four metrics, validation / 16 test lines / 5 test lines without
+measured GeneEffect, seed 0: base 0.552 / 0.527 / 0.500; LoRA 0.549 / 0.532 / 0.504; every weight 0.540 / 0.519 / 0.500.
+Arm minus base: LoRA −0.004 [−0.011, +0.004] on validation and +0.006 [−0.002, +0.013] on test; every weight
+−0.013 [−0.023, −0.003] and −0.008 [−0.019, +0.005].
+
+- The trained encoder moves the rows (median cosine with the cache 0.95 for LoRA, 0.88 for every weight), but the model
+  does not use its own line more: own line minus four other lines, arm minus base, −0.005 [−0.014, +0.003] (LoRA) and
+  −0.011 [−0.019, −0.003] (every weight) on validation.
+- The LoRA arm fits the training lines better (mean of four 0.775 against 0.745) and keeps the held-out score: the extra
+  fit is a memory of the training lines, as in §17. The arm with every weight stops at its second epoch and fits less
+  (0.674).
+- With §18 (other frozen encoders): neither a different frozen encoder nor a trained one moves the SL score at seed 0.
+  The trained rows change, but the head does not read the change as a property of the line; this points to a limit in
+  what the model reads of a line, not in the encoder weights (an inference). No seeds 1 and 2 are run, because no arm is above the base on
+  validation (the user's rule of §3).
