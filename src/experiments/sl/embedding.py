@@ -2061,7 +2061,7 @@ def fit_pairs(
         f"stage two, {'whole model' if joint else 'frozen stage one'}"
         + (" with the line term" if with_line_term else ""),
     )  # fmt: skip
-    per_epoch = int(train["steps_per_epoch"]) * int(train["lines_per_step"])
+    per_epoch = epoch_steps(pairs, config) * int(train["lines_per_step"])
     for at, entry in enumerate(history if telemetry else []):
         entry.update(
             mining_telemetry(

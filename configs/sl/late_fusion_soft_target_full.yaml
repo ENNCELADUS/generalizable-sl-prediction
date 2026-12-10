@@ -1,7 +1,7 @@
 # Root-cause improvement plan, the full soft target (SL protocol §20.4): the default, the calibrated soft target and the
 # three arms with a graded target (`--tag soft_full`), the mean of seeds 0 to 2, each against the base (the full soft
 # target with the knots of the same-line reference). No model is trained.
-# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_line_weight_seeds012` (CPU)
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_line_pass_seeds012` (CPU)
 kind: sl_late_fusion
 seed: 0
 output_root: outputs/sl

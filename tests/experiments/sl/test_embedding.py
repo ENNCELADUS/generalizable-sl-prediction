@@ -3068,6 +3068,11 @@ def test_an_epoch_as_a_pass_visits_every_training_line_once(tmp_path):
         orders.append(sum(epoch, []))
         assert sorted(orders[-1]) == lines
     assert len({tuple(order) for order in orders}) > 1
+    torch.manual_seed(0)
+    config = stage_two(steps_per_epoch="pass", max_epochs=2, patience=2)
+    model = embedding.build_model(config, data)
+    _, _, history = embedding.fit_pairs(model, data, pairs, config, generator, None)
+    assert len(history) == 2
     name = "configs/sl/objective_soft_target_full_same_line_distinct_line_pass.yaml"
     assert embedding.load_config(Path(name))["stage_two"]["steps_per_epoch"] == "pass"
     text = Path(name).read_text()
