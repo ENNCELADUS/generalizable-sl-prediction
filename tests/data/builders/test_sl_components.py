@@ -69,10 +69,12 @@ def test_values_follow_the_rows_gene_a_and_only_training_lines_are_kept(
         }
     )
     monkeypatch.setattr(sl_components, "READERS", {"S": lambda raw: values})
+    monkeypatch.setattr(sl_components, "NULL_MODEL", {"S": "none"})
     args = [tmp_path / n for n in ("raw", "split.json", "Model.csv", "ids.csv")]
     table, report = sl_components.components(labels, *args)
     assert report["S"] == {
         "training_lines": 1, "labelled_rows": 2, "rows": 2, "lines": 1,
+        "null_model": "none",
     }  # fmt: skip
     by_pair = table.set_index(["gene_a", "gene_b"])[sl_components.VALUES]
     assert by_pair.loc[("X2", "X1")].tolist() == [-2.0, -1.0, -9.0]  # Z is gene_a

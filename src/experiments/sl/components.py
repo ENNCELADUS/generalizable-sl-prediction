@@ -97,7 +97,8 @@ def screens(table: pd.DataFrame, lines: Mapping[str, pd.DataFrame]) -> pd.DataFr
                 else None
             )
         if set(REPLICATES) <= set(part.columns) and part[REPLICATES[0]].notna().any():
-            one, two = (part[c].to_numpy() for c in REPLICATES)
+            both = part[REPLICATES].dropna()
+            one, two = (both[c].to_numpy() for c in REPLICATES)
             tail = (one + two) <= np.quantile(one + two, TAIL)
             record["replicates"] = rank_correlation(one, two)
             # of the tail rows of one replicate, the share in the tail of the other
@@ -159,11 +160,17 @@ def run(config: Mapping[str, Any], raw: Path, stage_one: Path, out: Path) -> dic
         "double": -table["f_ab"].to_numpy(),
         "residual": -(table["f_ab"] - table["f_a"] - table["f_b"]).to_numpy(),
     } | {name: -line_values(values, table) for name, values in lines.items()}
+    own = {name: scores[name] for name in ("single", "double", "residual")}
+    # the rows that every score ranks: the lines with a stage-one prediction
+    common = np.logical_and.reduce([np.isfinite(score) for score in scores.values()])
     result = {
         "rows": len(table),
         "studies": studies,
         "screens": screens(table, lines).to_dict("records"),
-        "label_ranking": label_ranking(table, scores).to_dict("records"),
+        "label_ranking": label_ranking(table, own).to_dict("records"),
+        "label_ranking_common_rows": label_ranking(
+            table[common], {name: score[common] for name, score in scores.items()}
+        ).to_dict("records"),
     }
     write_json(out / "components.json", result)
     write_text(out / "components.md", markdown(result))
@@ -188,6 +195,8 @@ def markdown(result: Mapping[str, Any]) -> str:
             f"| {study} | {r['training_lines']} | {r['labelled_rows']} | {r['rows']} "
             f"| {r['lines']} |"
         )
+    out += ["", "The score of each study:", ""]
+    out += [f"- {study}: {r['null_model']}." for study, r in result["studies"].items()]
     table = pd.DataFrame(result["screens"])
     numeric = [c for c in table.columns if c not in ("study_id", "list_id", "model_id")]
     out += [
@@ -207,22 +216,23 @@ def markdown(result: Mapping[str, Any]) -> str:
             for c in numeric
         ]
         out.append(f"| {study} | {len(part)} | " + " | ".join(cells) + " |")
-    out += [
-        "",
-        "## How each score ranks the labels of the screens (training rows)",
-        "",
-        "Mean over the lines; higher is better.",
-        "",
-        "| Study | Score | Lines | Mean of the four | " + " | ".join(METRICS) + " |",
-        "| --- | --- | ---: | ---: | " + " | ".join("---:" for _ in METRICS) + " |",
-    ]
-    for r in result["label_ranking"]:
-        out.append(
-            f"| {r['study']} | {SCORES[r['score']]} | {r['lines']} | "
-            f"{r[MEAN_OF_FOUR]:.3f} | "
-            + " | ".join(f"{r[m]:.3f}" for m in METRICS)
-            + " |"
-        )
+    titles = {
+        "label_ranking": "How the screen's own values rank its labels (training rows)",
+        "label_ranking_common_rows": "The same beside the GeneEffect scores, on the "
+        "rows that every score ranks",
+    }
+    head = "| Study | Score | Lines | Mean of the four | " + " | ".join(METRICS) + " |"
+    rule = "| --- | --- | ---: | ---: | " + " | ".join("---:" for _ in METRICS) + " |"
+    for key, title in titles.items():
+        out += ["", f"## {title}", "", "Mean over the lines; higher is better.", ""]
+        out += [head, rule]
+        for r in result[key]:
+            out.append(
+                f"| {r['study']} | {SCORES[r['score']]} | {r['lines']} | "
+                f"{r[MEAN_OF_FOUR]:.3f} | "
+                + " | ".join(f"{r[m]:.3f}" for m in METRICS)
+                + " |"
+            )
     return "\n".join(out) + "\n"
 
 
