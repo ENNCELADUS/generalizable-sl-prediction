@@ -1,6 +1,6 @@
 # Root-cause improvement plan, an epoch as one pass over the training lines (SL protocol §20.7):
 # configs/sl/objective_soft_target_full_same_line_distinct_line_mean.yaml (distinct rows, each line equal in the loss) with
-# `steps_per_epoch: pass`: an epoch is one visit of every training line in a shuffled order without replacement (20 steps),
+# `steps_per_epoch: {passes: 1}`: an epoch is one visit of every training line in a shuffled order without replacement (20 steps),
 # in place of 200 steps with the lines drawn with replacement; `max_epochs: 300` and `patience: 50` keep the limits in steps.
 # `for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag distinct configs/sl/objective_soft_target_full_same_line_distinct_line_pass.yaml; done`
 kind: sl_embedding
@@ -63,7 +63,7 @@ stage_one:
 stage_two:
   max_epochs: 300
   patience: 50
-  steps_per_epoch: pass
+  steps_per_epoch: {passes: 1}
   lines_per_step: 4
   rows_per_line: 1024
   learning_rate: 1.0e-3

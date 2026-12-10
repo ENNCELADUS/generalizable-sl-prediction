@@ -3055,12 +3055,14 @@ def test_the_replacement_draw_is_the_draw_with_copies_at_the_rates():
 
 def test_an_epoch_as_a_pass_visits_every_training_line_once(tmp_path):
     data = distinct_world()
-    config = stage_two(steps_per_epoch="pass", lines_per_step=3)
+    config = stage_two(steps_per_epoch={"passes": 1}, lines_per_step=3)
     pairs = embedding.pair_rows(data, config)
     lines, generator = sorted(pairs.draws), torch.Generator().manual_seed(0)
     steps = embedding.epoch_steps(pairs, config)
     assert steps == -(-len(lines) // 3)
     assert embedding.epoch_steps(pairs, TWO_PART_CONFIG) == 30
+    several = stage_two(steps_per_epoch={"passes": 4}, lines_per_step=3)
+    assert embedding.epoch_steps(pairs, several) == 4 * steps
     orders = []
     for _ in range(3):  # three epochs: each a pass, in an order of its own
         epoch = [embedding.step_lines(pairs, config, generator) for _ in range(steps)]
@@ -3069,16 +3071,19 @@ def test_an_epoch_as_a_pass_visits_every_training_line_once(tmp_path):
         assert sorted(orders[-1]) == lines
     assert len({tuple(order) for order in orders}) > 1
     torch.manual_seed(0)
-    config = stage_two(steps_per_epoch="pass", max_epochs=2, patience=2)
+    config = stage_two(steps_per_epoch={"passes": 2}, max_epochs=2, patience=2)
     model = embedding.build_model(config, data)
     _, _, history = embedding.fit_pairs(model, data, pairs, config, generator, None)
     assert len(history) == 2
     name = "configs/sl/objective_soft_target_full_same_line_distinct_line_pass.yaml"
-    assert embedding.load_config(Path(name))["stage_two"]["steps_per_epoch"] == "pass"
+    loaded = embedding.load_config(Path(name))["stage_two"]["steps_per_epoch"]
+    assert loaded == {"passes": 1}
     text = Path(name).read_text()
     for old, new in [
-        ("  steps_per_epoch: pass\n", "  steps_per_epoch: all\n"),
-        ("  steps_per_epoch: pass\n", "  steps_per_epoch: 2.5\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: pass\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: {passes: 0}\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: {epochs: 1}\n"),
+        ("  steps_per_epoch: {passes: 1}\n", "  steps_per_epoch: 2.5\n"),
         ("  line_draw: line\n", "  line_draw: study\n"),
     ]:
         assert old in text

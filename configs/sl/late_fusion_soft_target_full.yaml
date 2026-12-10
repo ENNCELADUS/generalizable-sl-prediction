@@ -1,7 +1,7 @@
 # Root-cause improvement plan, the full soft target (SL protocol §20.4): the default, the calibrated soft target and the
 # three arms with a graded target (`--tag soft_full`), the mean of seeds 0 to 2, each against the base (the full soft
 # target with the knots of the same-line reference). No model is trained.
-# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_line_pass_seeds012` (CPU)
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_pass10_seeds012` (CPU)
 kind: sl_late_fusion
 seed: 0
 output_root: outputs/sl
@@ -49,3 +49,11 @@ runs:
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed0_distinct/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed1_distinct/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_pass_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, each line equal, validation after every 10 passes:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_pass10_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_pass10_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_line_mean_pass10_seed2_distinct/scores/embedding.parquet
+  Distinct row draw, square-root line weight, validation after every 10 passes:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_pass10_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_pass10_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_pass10_seed2_distinct/scores/embedding.parquet

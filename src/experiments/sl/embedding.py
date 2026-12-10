@@ -190,10 +190,11 @@ visit, and the loss of a step the mean over every row of its lines
 (``distinct_rows``; needs ``mining: null`` and ``line_term: null``);
 ``distinct_line_mean`` and ``distinct_root``, the same rows with each line equal
 in the loss of a step, or with a line's weight the square root of its row count
-(``LINE_WEIGHT``). ``stage_two.steps_per_epoch``: a number of steps, or ``pass``:
-an epoch is one visit of every training line, in a shuffled order without
-replacement (``epoch_steps``; needs ``line_draw: line``, ``mining: null`` and
-``line_term: null``).
+(``LINE_WEIGHT``). ``stage_two.steps_per_epoch``, the steps between two validation
+checks (an epoch of ``fit_epochs``, which ``max_epochs`` and ``patience`` count): a
+number, or ``{passes: n}``: ``n`` passes, each one visit of every training line in a
+shuffled order without replacement (``epoch_steps``; needs ``line_draw: line``,
+``mining: null`` and ``line_term: null``).
 ``stage_two.focal_gamma`` (``null`` for none): the
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
@@ -466,15 +467,18 @@ def load_config(path: Path) -> dict[str, Any]:
     if two["line_draw"] not in ("line", "study"):
         raise ValueError("stage_two.line_draw: line or study")
     steps = two["steps_per_epoch"]
-    if isinstance(steps, bool) or not (isinstance(steps, int) or steps == "pass"):
-        raise ValueError("stage_two.steps_per_epoch: a number of steps or pass")
-    if steps == "pass" and (
-        two["line_draw"] != "line" or two["mining"] is not None or term is not None
-    ):
-        raise ValueError(
-            "stage_two.steps_per_epoch: pass needs stage_two.line_draw: line, "
-            "mining: null and line_term: null"
-        )
+    if isinstance(steps, Mapping):
+        require_keys(steps, {"passes"}, "stage_two.steps_per_epoch")
+        count = steps["passes"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("stage_two.steps_per_epoch.passes: a whole number >= 1")
+        if two["line_draw"] != "line" or two["mining"] is not None or term is not None:
+            raise ValueError(
+                "stage_two.steps_per_epoch: passes need stage_two.line_draw: line, "
+                "mining: null and line_term: null"
+            )
+    elif isinstance(steps, bool) or not isinstance(steps, int):
+        raise ValueError("stage_two.steps_per_epoch: a number of steps or {passes: n}")
     if two["row_draw"] not in ("replacement", *LINE_WEIGHT):
         raise ValueError(f"stage_two.row_draw: replacement or one of {[*LINE_WEIGHT]}")
     if two["row_draw"] in LINE_WEIGHT and (mining is not None or term is not None):
@@ -1384,7 +1388,8 @@ class PairRows:
     of ``draws`` in sorted order (None: every line equal). ``mining``:
     ``MiningRows``. ``orders``: with ``stage_two.row_draw: distinct``, the
     ``ClassOrder`` of each class of each screen of each line (None: the draw at
-    ``draws``). ``line_pass``: with ``stage_two.steps_per_epoch: pass``, the lines
+    ``draws``). ``line_pass``: with ``stage_two.steps_per_epoch: {passes: n}``, the
+    lines
     of the current pass not visited yet."""
 
     line: Tensor
@@ -1510,11 +1515,12 @@ def step_lines(
 ) -> list[int]:
     """The ``lines_per_step`` training lines of one step: drawn evenly, or at
     ``pairs.line_rates`` (``stage_two.line_draw: study``); with
-    ``stage_two.steps_per_epoch: pass``, the next lines of a shuffled order of every
+    ``stage_two.steps_per_epoch: {passes: n}``, the next lines of a shuffled order of
+    every
     line (the last step of a pass has the lines that are left)."""
     lines = sorted(pairs.draws)
     count = int(config["stage_two"]["lines_per_step"])
-    if config["stage_two"]["steps_per_epoch"] == "pass":
+    if isinstance(config["stage_two"]["steps_per_epoch"], Mapping):
         if not pairs.line_pass:
             order = torch.randperm(len(lines), generator=generator).tolist()
             pairs.line_pass = [lines[at] for at in order]
@@ -1530,12 +1536,14 @@ def step_lines(
 
 
 def epoch_steps(pairs: PairRows, config: Mapping[str, Any]) -> int:
-    """The steps of one epoch: ``stage_two.steps_per_epoch``, or with ``pass`` the
-    steps of one visit of every training line."""
-    train = config["stage_two"]
-    if train["steps_per_epoch"] == "pass":
-        return -(-len(pairs.draws) // int(train["lines_per_step"]))
-    return int(train["steps_per_epoch"])
+    """The steps of one epoch (the steps between two validation checks):
+    ``stage_two.steps_per_epoch``, or with ``{passes: n}`` the steps of ``n`` visits
+    of every training line."""
+    train, steps = config["stage_two"], config["stage_two"]["steps_per_epoch"]
+    if isinstance(steps, Mapping):
+        one_pass = -(-len(pairs.draws) // int(train["lines_per_step"]))
+        return int(steps["passes"]) * one_pass
+    return int(steps)
 
 
 def step_rows(
