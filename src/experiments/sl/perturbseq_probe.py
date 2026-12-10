@@ -73,6 +73,11 @@ MODELS = {
         "response_gene",
         "response_pair",
     ),
+    "+ response profile of another gene (control)": (
+        "genes",
+        "relations",
+        "shuffled_gene",
+    ),
     "+ response, profiles of other genes (control)": (
         "genes",
         "relations",
@@ -267,14 +272,17 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
     table = table[(table["study"] == STUDY) & (table["model_id"] == K562)]
     map_genes = sorted(set(table["gene_a"]) | set(table["gene_b"]))
     stored = out / "profiles.npz"
+    profiles = None
     if stored.is_file():
         with np.load(stored, allow_pickle=False) as held:
             profiles = {name: held[name] for name in held.files}
-    else:
+    # the stored profiles of another file (or of before the source was stored)
+    if profiles is None or str(profiles.get("source")) != h5ad.name:
         mapper = human_mapper(
             Path(paths["hgnc"]), gene_axis(Path(paths["gene_effect"]))
         )
         profiles = read_profiles(h5ad, mapper, map_genes)
+        profiles["source"] = np.array(h5ad.name)
         out.mkdir(parents=True, exist_ok=True)
         np.savez(stored, **profiles)
     at = pd.Index(profiles["perturbations"].astype(str))
@@ -314,9 +322,10 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
     blocks["fitness"] = symmetric(
         effect.fillna(effect.mean()).to_numpy()[:, None], a, b
     )
+    # the control: each gene has every response feature of another gene
     other = np.random.default_rng(SEED).permutation(len(at))
     blocks["shuffled_gene"], blocks["shuffled_pair"] = response_features(
-        values[other], own, a, b
+        values, own, other[a], other[b]
     )
     y, tail = rows["y"].to_numpy(), float(gi["loss"]["tau_static"])
     result = {
