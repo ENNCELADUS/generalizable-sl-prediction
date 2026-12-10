@@ -406,8 +406,6 @@ NAMES |= {
          "soft target with the calibrated ramp, focal loss"),
         ("objective_focal_hard_labels", "0/1 target, focal loss"),
         ("objective_soft_target_full", "soft target on every row of both classes"),
-        ("objective_soft_target_full_not_called",
-         "soft target on every not-called row, the called rows at 1"),
         ("objective_soft_target_graded_calls",
          "soft target, ramp from the 80th percentile to 0.2, graded called rows"),
     )

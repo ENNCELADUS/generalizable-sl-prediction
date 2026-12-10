@@ -1,7 +1,7 @@
 # Root-cause improvement plan, the objective after the first wave (SL protocol §20.2): the default, the soft target of the
 # first wave and the four new objective arms at seeds 0 to 2, with each arm minus the default and minus the soft target at the
 # same seed. Its summary gives each arm on the new pairs and on the pairs whose label differs from the training lines.
-# With the three arms of the full soft target (SL protocol §20.4, `--tag soft_full`), each also minus the calibrated soft target.
+# With the two arms of the full soft target (SL protocol §20.4, `--tag soft_full`), each also minus the calibrated soft target.
 #   hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_soft_full_seeds012  (CPU)
 kind: sl_benchmark_baselines
 seed: 0
@@ -34,9 +34,6 @@ extra_scores:
   objective_soft_target_full_s0: outputs/sl/embedding/objective_soft_target_full_seed0_soft_full/scores/embedding.parquet
   objective_soft_target_full_s1: outputs/sl/embedding/objective_soft_target_full_seed1_soft_full/scores/embedding.parquet
   objective_soft_target_full_s2: outputs/sl/embedding/objective_soft_target_full_seed2_soft_full/scores/embedding.parquet
-  objective_soft_target_full_not_called_s0: outputs/sl/embedding/objective_soft_target_full_not_called_seed0_soft_full/scores/embedding.parquet
-  objective_soft_target_full_not_called_s1: outputs/sl/embedding/objective_soft_target_full_not_called_seed1_soft_full/scores/embedding.parquet
-  objective_soft_target_full_not_called_s2: outputs/sl/embedding/objective_soft_target_full_not_called_seed2_soft_full/scores/embedding.parquet
   objective_soft_target_graded_calls_s0: outputs/sl/embedding/objective_soft_target_graded_calls_seed0_soft_full/scores/embedding.parquet
   objective_soft_target_graded_calls_s1: outputs/sl/embedding/objective_soft_target_graded_calls_seed1_soft_full/scores/embedding.parquet
   objective_soft_target_graded_calls_s2: outputs/sl/embedding/objective_soft_target_graded_calls_seed2_soft_full/scores/embedding.parquet
@@ -73,18 +70,12 @@ paired_differences:
   - [objective_soft_target_full_s0, encoder_stack_decoupled_s0]
   - [objective_soft_target_full_s1, encoder_stack_decoupled_s1]
   - [objective_soft_target_full_s2, encoder_stack_decoupled_s2]
-  - [objective_soft_target_full_not_called_s0, encoder_stack_decoupled_s0]
-  - [objective_soft_target_full_not_called_s1, encoder_stack_decoupled_s1]
-  - [objective_soft_target_full_not_called_s2, encoder_stack_decoupled_s2]
   - [objective_soft_target_graded_calls_s0, encoder_stack_decoupled_s0]
   - [objective_soft_target_graded_calls_s1, encoder_stack_decoupled_s1]
   - [objective_soft_target_graded_calls_s2, encoder_stack_decoupled_s2]
   - [objective_soft_target_full_s0, objective_soft_target_calibrated_s0]
   - [objective_soft_target_full_s1, objective_soft_target_calibrated_s1]
   - [objective_soft_target_full_s2, objective_soft_target_calibrated_s2]
-  - [objective_soft_target_full_not_called_s0, objective_soft_target_calibrated_s0]
-  - [objective_soft_target_full_not_called_s1, objective_soft_target_calibrated_s1]
-  - [objective_soft_target_full_not_called_s2, objective_soft_target_calibrated_s2]
   - [objective_soft_target_graded_calls_s0, objective_soft_target_calibrated_s0]
   - [objective_soft_target_graded_calls_s1, objective_soft_target_calibrated_s1]
   - [objective_soft_target_graded_calls_s2, objective_soft_target_calibrated_s2]

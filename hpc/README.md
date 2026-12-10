@@ -1058,11 +1058,11 @@ hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_o
 ```
 
 The full soft target (SL protocol §20.4): a target from the continuous score on every training row of both classes
-(`stage_two.soft_target: {not_called, called}`, the knots of each class's map), three arms against the calibrated soft
+(`stage_two.soft_target: {not_called, called}`, the knots of each class's map), two arms against the calibrated soft
 target. The harness config is the one above, with the new arms.
 
 ```bash
-for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag soft_full configs/sl/objective_soft_target_full*.yaml configs/sl/objective_soft_target_graded_calls.yaml; done
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag soft_full configs/sl/objective_soft_target_{full,graded_calls}.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_full_seeds012
 hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_soft_full_seeds012
 ```
