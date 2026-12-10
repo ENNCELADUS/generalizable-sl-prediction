@@ -241,8 +241,11 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
     at = pd.Index(profiles["perturbations"].astype(str))
     rows = table[table["gene_a"].isin(at) & table["gene_b"].isin(at)]
     a, b = at.get_indexer(rows["gene_a"]), at.get_indexer(rows["gene_b"])
-    # two expression columns can have one mapped symbol: a gene's own column is the first
-    measured = pd.Index(profiles["measured"].astype(str))
+    # a z-score is not finite where a gem group's control cells have no variance
+    finite = np.isfinite(profiles["profiles"]).all(0)
+    values = profiles["profiles"][:, finite]
+    # two expression columns can have one symbol: a gene's own column is the first
+    measured = pd.Index(profiles["measured"].astype(str)[finite])
     first = np.flatnonzero(~measured.duplicated())
     found = measured[first].get_indexer(at)
     own = np.where(found >= 0, first[found], -1)
@@ -264,11 +267,11 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
         "relations": np.asarray(relations[at_key], dtype=np.float32),
     }
     blocks["response_gene"], blocks["response_pair"] = response_features(
-        profiles["profiles"], own, a, b
+        values, own, a, b
     )
     other = np.random.default_rng(SEED).permutation(len(at))
     blocks["shuffled_gene"], blocks["shuffled_pair"] = response_features(
-        profiles["profiles"][other], own, a, b
+        values[other], own, a, b
     )
     y, tail = rows["y"].to_numpy(), float(gi["loss"]["tau_static"])
     result = {
@@ -280,6 +283,8 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
         "rows": len(rows),
         "genes": len(at),
         "cells_per_gene_median": float(np.median(profiles["cells"])),
+        "expression_columns": int(finite.sum()),
+        "columns_not_finite": int((~finite).sum()),
         "tail": tail,
         "features": {name: int(block.shape[1]) for name, block in blocks.items()},
         "holdouts": probe(blocks, y, y >= tail, a, b, len(at)),
