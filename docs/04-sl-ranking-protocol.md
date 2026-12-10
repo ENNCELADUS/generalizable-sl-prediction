@@ -2639,3 +2639,80 @@ over the training lines of the study. The last two columns are on the lines with
   Not changed: Klingbeil rows with two symbols (48 rows); the order of the Flister values (the block's "Gene A"
   columns are values: Expected_A is that value plus one constant); repeated Klingbeil constructs (the table has
   none); a screen's genes without a labelled pair (the labelled rows are the screen's pairs).
+
+### 21.5 The components head: a screen's single and double values as extra training targets
+
+Design §5.6. `stage_two.screen_components` (`b0c1aef`; `ScreenComponents` in `src/model/sl_second_order.py`): an
+extra loss of the pair loss on the training rows of the components table (§21.4). The SL score stays the pair head's
+logit `e`, trained by the soft target on every row as before. Each screen `s` has its own scale and offset, so the
+pair term of a row is `exp(k_s) e + c_s`. Two forms:
+
+- **Residual as a target** (`form: residual`): a tail-weighted Huber loss (`tail_huber`) of the pair term against the
+  row's additive residual F_A + F_B − F_AB, as a robust z of its screen (positive is SL).
+- **Components as targets** (`form: components`): a Huber loss on F_A, F_B and F_AB with
+  `F_A_hat = a_s g(A, c) + b_s` and `F_AB_hat = F_A_hat + F_B_hat − pair term`; `g` is a linear readout of the gene's
+  vector in the line (§21.4: stage one follows a screen's single values weakly). The values of a screen are divided
+  by one scale.
+
+The base is the default of §20.9 (`objective_soft_target_full_same_line_distinct_root.yaml`). The rows of a fixed 20%
+of the table's lines (9 of 44 screens) are kept out of the extra loss. Configs `configs/sl/components_{targets,residual}{,_w03}.yaml`,
+runs `components_*_seed{0,1,2}_gi_definition`; record `results/sl_gi_definition/components_head/`.
+
+**The weight, at seed 0** (validation / 16 test lines; the default at seed 0 is 0.556 / 0.535): residual as a target
+0.555 / 0.534 at 0.1 and 0.516 / 0.513 at 0.3; components as targets 0.553 / 0.525 at 0.1 and 0.557 / 0.532 at 0.3.
+Validation chooses 0.1 for the residual and 0.3 for the components.
+
+**Table 21.9.** Mean of the four metrics, mean of three seeds, and the arm minus the default with a 95% interval
+from a paired bootstrap of the lines (`late_fusion_gi_components_seeds012`). Higher is better; best in bold.
+
+| Model | Validation (17 lines) | Test (16 lines) | Test lines without measured GeneEffect (5) |
+| --- | ---: | ---: | ---: |
+| Default (§20.9) | **0.551** | **0.533** | **0.503** |
+| + residual of a screen as an extra target (weight 0.1) | 0.540 | 0.524 | 0.488 |
+| + single and double values of a screen as extra targets (weight 0.3) | 0.548 | 0.532 | 0.499 |
+| Residual arm minus the default | −0.010 [−0.019, −0.002] | −0.009 [−0.017, +0.002] | −0.015 [−0.028, −0.000] |
+| Components arm minus the default | −0.003 [−0.008, +0.003] | −0.000 [−0.009, +0.009] | −0.004 [−0.018, +0.011] |
+
+**Table 21.10.** Every metric on the two test sets, mean of three seeds (all 16 test lines / the 5 without measured
+GeneEffect).
+
+| Model | Normalized AUPRC | AUROC | Recall in the top 10% | NDCG in the top 10% |
+| --- | ---: | ---: | ---: | ---: |
+| Default (§20.9) | **0.323** / **0.316** | 0.799 / **0.791** | 0.527 / 0.468 | **0.481** / **0.437** |
+| + residual as an extra target | 0.311 / 0.304 | 0.796 / 0.780 | 0.519 / 0.448 | 0.470 / 0.421 |
+| + components as extra targets | 0.314 / 0.302 | **0.803** / 0.790 | **0.534** / **0.473** | 0.479 / 0.433 |
+
+**Table 21.11.** By group of studies and on the new pairs: mean of the four metrics, mean of three seeds, validation /
+test (harness `benchmark_gi_components_seeds012`; the lines of each group in brackets).
+
+| Rows | Default | Residual arm | Components arm |
+| --- | ---: | ---: | ---: |
+| Studies of the components table (6 / 7 lines) | 0.691 / 0.552 | 0.670 / 0.532 | 0.690 / 0.546 |
+| of them, Ito2021 and Klingbeil2024 (5 / 3) | 0.685 / 0.695 | 0.658 / 0.645 | 0.682 / 0.679 |
+| of them, the other three (2 / 5) | 0.710 / 0.484 | 0.700 / 0.480 | 0.709 / 0.483 |
+| Studies without components (13 / 14) | 0.506 / 0.500 | 0.500 / 0.494 | 0.502 / 0.500 |
+| New pairs (7 / 9) | 0.447 / 0.411 | 0.447 / 0.473 | 0.386 / 0.406 |
+
+**Table 21.12.** Does the SL score follow a screen's own values? Mean over the screens of the components table and
+over three seeds (`src.experiments.sl.components_agreement`; training rows): the Spearman correlation of the score
+with the additive residual, and the Pearson correlation inside the residual's SL tail (z at or above 1.5).
+
+| Model | Lines with the extra loss (35 screens): Spearman | in the tail | Lines kept out (9 screens): Spearman | in the tail |
+| --- | ---: | ---: | ---: | ---: |
+| Default (§20.9) | 0.106 | 0.387 | 0.064 | 0.410 |
+| + residual as an extra target | 0.166 | 0.446 | 0.087 | 0.447 |
+| + components as extra targets | 0.156 | 0.418 | 0.070 | 0.439 |
+
+- **No arm is above the default.** The residual arm is below it on validation (the interval is below 0) and at a
+  weight of 0.3 it loses 0.040 at seed 0. The components arm is within the noise of the seeds.
+- **The loss does what it says and the SL score does not gain.** The score follows the additive residual a little
+  more, also in the lines kept out of the loss (0.064 to 0.087; in the tail 0.410 to 0.447). The cost is largest in
+  Ito 2021 and Klingbeil 2024 (−0.027 on validation, −0.050 on test), whose labels are not the additive residual
+  (§21.4), and the gain in the three studies whose label is the residual is absent (−0.010, −0.004).
+- **New pairs**: the residual arm equals the default on validation (0.447) and is above it on test in the mean (0.473
+  against 0.411; by seed 0.423, 0.476, 0.520 against 0.366, 0.490, 0.377). The components arm is below on validation
+  (0.386). With 7 and 9 lines this does not order the arms (§20.6).
+- **Reading.** The default's score has a low rank correlation with the additive residual of the screens it trains on
+  (0.11), and a loss that raises it does not raise the SL score. The benchmark's labels mix two quantities (§21.4),
+  so one pair term cannot follow both the label and the residual in every study.
+- **Not done**: the share of the fit of F_AB that the single terms give (the head's scalars are not stored).
