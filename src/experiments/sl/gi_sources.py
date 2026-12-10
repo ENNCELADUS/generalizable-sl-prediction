@@ -227,4 +227,5 @@ def s1_tables(config: Mapping[str, Any]) -> None:
     for name, table in tables.items():
         by_study = table.groupby("study").size().to_dict()
         records[name] = _write(root, name, table) | {"rows_by_study": _plain(by_study)}
-    write_json(root / "s1_tables.json", records)
+    # the split of these tables: the static step refuses another (gi_static)
+    write_json(root / "s1_tables.json", base_payload(config, None) | records)

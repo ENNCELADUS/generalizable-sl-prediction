@@ -74,7 +74,11 @@ def read_billmann(
         )
         rows = pd.MultiIndex.from_arrays([long[ARRAY].astype(str), long["screen"]])
         is_called = rows.isin(pd.MultiIndex.from_frame(calls[CALL_COLUMNS]))
-        if calls.duplicated().any() or is_called.sum() != len(calls):
+        if (
+            rows.has_duplicates
+            or calls.duplicated().any()
+            or is_called.sum() != len(calls)
+        ):
             raise ValueError(
                 f"{FILE}: {len(calls)} rows in {CALLS!r}, {int(is_called.sum())} of "
                 f"them a distinct finite row of {SHEET!r}"

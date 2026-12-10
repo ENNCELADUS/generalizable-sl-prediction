@@ -10,7 +10,8 @@ the target 0 unless the study calls a GI) and three groups of rows (every row, t
 HAP1 rows, the rows of the other studies) it reports the Spearman and Pearson
 correlation and the AUPRC of the SL tail (``y >= loss.tau_static``), as
 ``gi_static.telemetry`` does for the encoder. The SL model trained on the labels of
-the single-line benchmark studies, so only the HAP1 rows are new to it.
+the single-line benchmark studies, so only the HAP1 rows are new to it. Every row
+is scored as a combinatorial pair (an anchor row of another study too).
 
 ``python -m src.experiments.sl.gi_base_check RUN_DIR CONFIG GI_CONFIG --out FILE.json``
 (``CONFIG``: the run's ``sl_embedding`` config file as the current code reads it; the
@@ -76,6 +77,22 @@ def reference_scores(
     return torch.cat(parts).numpy().astype(np.float64)
 
 
+def different(stored: Any, current: Any, at: str = "") -> list[str]:
+    """The keys of the run's stored config whose value in the current config file
+    is another (a key that only the current file has is a later addition)."""
+    if isinstance(stored, Mapping) and isinstance(current, Mapping):
+        return [
+            where
+            for key, value in stored.items()
+            for where in (
+                different(value, current[key], f"{at}.{key}")
+                if key in current
+                else [f"{at}.{key}"]
+            )
+        ]
+    return [] if stored == current else [at]
+
+
 def measured(score: np.ndarray, y: np.ndarray, tail: float) -> dict[str, float]:
     is_tail = y >= tail
     return {
@@ -98,6 +115,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     saved = torch.load(args.run_dir / "best.pt", map_location="cpu")
     config = embedding.load_config(args.config)
     config["seed"] = saved["config"]["seed"]
+    differs = different(saved["config"], config)
+    if differs:
+        raise ValueError(f"{args.config} is not the config of the run: {differs}")
     if config["model"]["second_order"] is not None or config["model"]["pair_channels"]:
         raise ValueError(f"{args.run_dir}: a model with pair inputs has no such score")
     data, _, _ = embedding.load_data(config, torch.device(args.device))

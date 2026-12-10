@@ -216,6 +216,26 @@ def test_refit_reads_epoch_count(tmp_path):
         gi_static.run(config, 2, "max", "cpu", holdout=False)
 
 
+def test_a_derived_table_of_another_split_is_refused(tmp_path):
+    config = world(tmp_path, heads=["S1"])
+    config["s1_tables"]["s1"] = "S1_called"
+    src = Path(config["paths"]["out"]) / "gi_sources"
+    (src / "S1_called.parquet").write_bytes((src / "S1.parquet").read_bytes())
+    record = base_payload(config, None)
+    (src / "s1_tables.json").write_text(json.dumps(record | {"split_sha256": "x"}))
+    with pytest.raises(ValueError, match="another split"):
+        gi_static.run(config, 0, "s1", "cpu", holdout=True)
+    (src / "s1_tables.json").write_text(json.dumps(record))
+    gi_static.run(config, 0, "s1", "cpu", holdout=True)
+    # an epoch count of before the holdout of pairs is refused at the refit
+    path = Path(config["paths"]["out"]) / "static" / "s1" / "manifest.json"
+    manifest = json.loads(path.read_text())
+    del manifest["gene_holdout"]
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="gene holdout"):
+        gi_static.run(config, 0, "s1", "cpu", holdout=False)
+
+
 def test_s1_variant_ignores_other_heads(tmp_path):
     # the S2-S4 tables do not exist: opening one would fail
     config = world(tmp_path, heads=["S1"])

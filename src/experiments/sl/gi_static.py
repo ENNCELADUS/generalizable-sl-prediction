@@ -420,6 +420,11 @@ def run(
             raise ValueError(
                 f"{root}: epochs.json of heads {held_manifest['heads']}, not {heads}"
             )
+        if "gene_holdout" not in held_manifest:
+            raise ValueError(
+                f"{root}: epochs.json of the gene holdout, from before the holdout of "
+                "pairs (run the seed-0 --holdout step again)"
+            )
         epochs = int(read_json(root / "epochs.json")["epochs"])
 
     torch.manual_seed(seed)
@@ -430,6 +435,13 @@ def run(
     if len(relations) != len(keys):
         raise ValueError(f"{rel_root}: relations.npy and keys.parquet differ")
     lookup = key_lookup(keys)
+    if config["s1_tables"][variant] != "S1":
+        # a table of the s1_tables step: written under this split, as S1.parquet
+        derived = read_json(src / "s1_tables.json")
+        if any(
+            derived[key] != shared[key] for key in ("split_sha256", "excluded_lines")
+        ):
+            raise ValueError(f"{src}/s1_tables.json was written under another split")
     holdout_genes = frozenset(sources_manifest["holdout_genes"]) if holdout else None
     tables, held = read_heads(
         src,
