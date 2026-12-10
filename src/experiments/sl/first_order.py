@@ -9,7 +9,9 @@ the mean over its seed runs of each line's metrics), for every genetic screen, f
 anchor and the combinatorial screens apart and for each study; and the Spearman
 correlation, inside a screen, of the model's score with each first-order score,
 averaged as the metrics are (a study's screens, a line's studies, a split's lines).
-The test lines are not read. A report only: nothing here chooses a model."""
+The harness's score table holds the held-out rows only, so the correlation is of the
+validation lines. The test lines are not read. A report only: nothing here chooses
+a model."""
 
 from __future__ import annotations
 

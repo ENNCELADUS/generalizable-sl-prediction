@@ -2278,3 +2278,71 @@ GeneEffect decide nothing.
 - **Cost:** the lines with few called rows have less weight than in the metric's average, and a step has a third of the
   rows. The run time is the same (7 to 9 minutes).
 
+## 21. SL from the genetic-interaction definition (2026-12-10)
+
+Design (local): `docs/specs/2026-12-10-sl-gi-definition-design.md`. SL is a strongly negative genetic interaction: the
+double-knockout fitness minus the two single-knockout fitness values. The design measures what the labels and the
+scores hold from that view, then learns the components. Base of every arm: the full soft target of §20.5. Record:
+`results/sl_gi_definition/`.
+
+### 21.1 The first-order share of the labels and of the score (no training)
+
+`src.experiments.sl.first_order` on the harness run `benchmark_objective_distinct_seeds012` (code `0aec48e`, branch
+`feat/gi-definition`; H20 port 30838; record `results/sl_gi_definition/first_order/`). It ranks each genetic screen by
+a score that holds only single-gene effects (minus the sum over the two genes of the pair) and compares it with the
+base model (three seeds, each line's metrics, the mean over the runs). Training and validation lines only; the test
+lines are not read.
+
+**Table 21.1.** Validation lines, genetic screens with both classes. A random ranking scores 0.170 (the harness's
+seeded random score, `benchmark_objective_soft_full_seeds012`). The last column is the Spearman correlation of the
+model's score with the row's score inside a screen, averaged as the metrics are.
+
+| Score | Lines | Mean of four | nAUPRC | AUROC | Recall | NDCG | Spearman with the model |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The base model (full soft target, same-line reference) | 17 | **0.546** | 0.308 | 0.815 | 0.557 | 0.503 | |
+| Predicted GeneEffect of stage one, sum of the pair | 17 | 0.389 | 0.123 | 0.730 | 0.381 | 0.322 | +0.446 |
+| Mean GeneEffect over the training lines, sum of the pair (the same in every line) | 17 | 0.387 | 0.118 | 0.728 | 0.380 | 0.320 | +0.448 |
+| Measured GeneEffect of the line, sum of the pair (a diagnostic) | 12 | 0.419 | 0.144 | 0.736 | 0.425 | 0.371 | +0.335 |
+
+On the 12 validation lines with measured GeneEffect the three single-gene scores are 0.418 (stage one), 0.416 (training
+mean) and 0.419 (measured). By screen design: on the combinatorial screens (16 lines) the model has 0.550 and stage
+one's sum 0.374; on the anchor screens (4 lines) 0.443 and 0.409.
+
+**Table 21.2.** Validation lines by study: mean of the four metrics of the base model and of stage one's sum, and
+their rank correlation inside a screen. Most studies have one validation line; no interval.
+
+| Study | Design | Lines | The base model | Stage one's sum | Model minus the sum | Spearman |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Harle2025 | combinatorial | 4 | 0.879 | 0.306 | +0.573 | +0.485 |
+| Zhang2026 | anchor/combinatorial | 1 | 0.517 | 0.211 | +0.306 | +0.310 |
+| Flister2025_hybrid | combinatorial | 2 | 0.673 | 0.401 | +0.272 | +0.297 |
+| Parrish2021 | combinatorial | 2 | 0.591 | 0.335 | +0.256 | +0.460 |
+| Klingbeil2024 | combinatorial | 4 | 0.703 | 0.508 | +0.195 | +0.487 |
+| Mengwasser2019 | anchor | 1 | 0.399 | 0.266 | +0.133 | +0.466 |
+| Flister2025_genomewide | combinatorial | 1 | 0.457 | 0.328 | +0.129 | +0.286 |
+| Rosenbluh2016 | combinatorial | 1 | 0.302 | 0.273 | +0.029 | +0.276 |
+| Ito2021 | combinatorial | 1 | 0.650 | 0.630 | +0.020 | +0.446 |
+| Fong2024 | combinatorial | 2 | 0.198 | 0.189 | +0.009 | +0.269 |
+| Fielden2025 | combinatorial | 1 | 0.152 | 0.148 | +0.004 | +0.284 |
+| Ebright2026 | combinatorial | 2 | 0.461 | 0.465 | −0.004 | +0.621 |
+| Zhao2018 | combinatorial | 1 | 0.423 | 0.433 | −0.010 | +0.685 |
+| Ku2020 | combinatorial | 1 | 0.156 | 0.237 | −0.081 | +0.560 |
+| Shen2017 | combinatorial | 1 | 0.275 | 0.391 | −0.116 | +0.447 |
+| Dhoonmoon2020 | anchor | 1 | 0.423 | 0.549 | −0.126 | +0.402 |
+| Baxter2023 | anchor | 1 | 0.433 | 0.611 | −0.178 | +0.400 |
+
+- **Single-gene effects alone rank the labels well above a random ranking.** 0.387 to 0.419 against 0.170, and
+  0.546 for the model: the sum of stage one's two predictions covers 58% of the model's distance above a random
+  ranking ((0.389 − 0.170) / (0.546 − 0.170)).
+- **This part does not come from the line.** The mean GeneEffect over the training lines, the same in every line,
+  ranks as well as stage one's prediction for the line and as the line's measured GeneEffect (0.416, 0.418, 0.419 on
+  the same 12 lines). The labels favour pairs of genes that are essential in general.
+- **The model's score follows the single-gene score** at a rank correlation of +0.45 inside a screen.
+- **The model's lead is in a few studies.** In 9 of the 17 validation studies the model is at most 0.02 above the sum
+  of two single-gene predictions, and in 4 of them it is 0.08 to 0.18 below. Its lead is in Harle2025,
+  Flister2025_hybrid, Klingbeil2024 and Parrish2021 (paralog libraries, most with many training lines), Zhang2026,
+  Mengwasser2019 and Flister2025_genomewide.
+- **On the training lines in sample** the model has 0.746 and the single-gene scores 0.334 to 0.356.
+- **Reading for the design.** A score can rise through single-gene essentiality alone. Every arm of this design is
+  reported for these two groups of studies apart, and the components head (design §5.6) must show its gain in the
+  pair term, not in the single terms.
