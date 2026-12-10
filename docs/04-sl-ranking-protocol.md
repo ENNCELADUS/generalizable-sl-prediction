@@ -2346,3 +2346,77 @@ their rank correlation inside a screen. Most studies have one validation line; n
 - **Reading for the design.** A score can rise through single-gene essentiality alone. Every arm of this design is
   reported for these two groups of studies apart, and the components head (design §5.6) must show its gain in the
   pair term, not in the single terms.
+
+### 21.2 The static pair encoder on the study's own HAP1 calls, with a holdout of pairs
+
+Design §5.3. Code: the GI pretraining code of §20.3 merged into the branch `feat/gi-definition`, with three changes
+(`3663439`, `401045d`): the step `s1_tables` writes two more tables of Head S1; the static `--holdout` run chooses
+the epoch count on a fixed 10% of Head S1's pairs (each with its rows of every study), and the gene holdout stays as
+telemetry; the check `src.experiments.sl.gi_base_check`. Record: `results/sl_gi_definition/static_called_rows/`.
+
+**The called target.** Data S4 of Billmann 2026 lists the study's own GI calls at its standard rule (|qGI| > 0.3
+and FDR < 0.1): 131,680 screen rows of 5.3 million. The table `S1_called` keeps every measured HAP1 pair (3,679,513)
+and gives the target 0 to a pair that no screen calls; 110,913 pairs are called (3.0%), 58,287 of them in the SL
+direction. A table of the called rows alone has no pair without an interaction, so it was not used (the builder's
+reading of the design). The target of a called pair is the mean of all its screens: on the called pairs it agrees
+with the mean of the called screens alone at a correlation of 0.944, and 1,423 pairs (1.2%) change sign. `S1_no_hap1`
+has the 516,635 rows of the other 30 studies (Diehl 2021 and the single-line benchmark studies).
+
+**Check before training: the base does not hold the HAP1 map.** The pair head of the seed-0 base on the reference
+input, on the Head S1 rows that touch one of the 1,779 holdout genes: on the 612,042 HAP1 rows its score has a Spearman
+correlation of 0.001 with the GI score and a tail AUPRC of 0.089 against a tail share of 0.080 (called target: 0.017
+against 0.011). On the 107,069 rows of the other studies, whose labels it trained on: 0.193 against 0.154.
+
+**Table 21.3.** The static pair encoder on held rows of Head S1 (seed 0): AUPRC of the SL tail (target >= 1.5) beside
+the share of tail rows, and the correlations. The rows of every study are pooled; the HAP1 rows alone were not
+measured for the encoder.
+
+| Head S1's table | Held rows | Epochs | Rows | Tail share | Tail AUPRC | Pearson | Spearman |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Every HAP1 score (§20.3) | a holdout gene | 1 | 719,111 | 0.091 | 0.193 | 0.334 | 0.044 |
+| Called HAP1 target | held pairs | 23 | 347,720 | 0.029 | 0.334 | 0.507 | 0.073 |
+| Called HAP1 target | a holdout gene | 23 | 719,111 | 0.032 | 0.260 | 0.432 | 0.035 |
+| No HAP1 row | held pairs | 5 | 41,022 | 0.154 | 0.503 | 0.542 | 0.247 |
+| No HAP1 row | a holdout gene | 5 | 107,069 | 0.154 | 0.421 | 0.490 | 0.168 |
+
+**Table 21.4.** The two arms: the base plus the static pair embedding alone (`model.second_order`, static term;
+`configs/sl/gi_static_{called,no_hap1}.yaml`, runs `gi_static_*_seed{0,1,2}_gi_definition`). Mean of the four
+metrics, mean of three seeds, and the arm minus the base with a 95% interval from a paired bootstrap of the lines
+(`late_fusion_gi_definition_seeds012`). Higher is better; best in bold.
+
+| Model | Validation (17 lines) | Test (16 lines) | Test lines without measured GeneEffect (5) |
+| --- | ---: | ---: | ---: |
+| Base: full soft target, same-line reference | **0.546** | 0.533 | 0.501 |
+| + static pair embedding, called HAP1 rows and the other studies | 0.536 | **0.535** | **0.508** |
+| + static pair embedding, the other studies, no HAP1 | 0.542 | 0.534 | **0.508** |
+| Called HAP1 arm minus the base | −0.009 [−0.019, −0.001] | +0.001 [−0.005, +0.009] | +0.007 [−0.006, +0.026] |
+| No-HAP1 arm minus the base | −0.004 [−0.010, +0.002] | +0.000 [−0.007, +0.009] | +0.007 [−0.006, +0.022] |
+
+**Table 21.5.** Every metric on the two test sets, mean of three seeds (all 16 test lines / the 5 without measured
+GeneEffect).
+
+| Model | Normalized AUPRC | AUROC | Recall in the top 10% | NDCG in the top 10% |
+| --- | ---: | ---: | ---: | ---: |
+| Base | 0.319 / 0.310 | 0.798 / 0.782 | **0.534** / 0.470 | 0.482 / 0.441 |
+| + static pair embedding, called HAP1 rows | 0.324 / 0.315 | 0.798 / 0.792 | **0.534** / **0.480** | 0.483 / 0.445 |
+| + static pair embedding, no HAP1 | **0.325** / **0.318** | **0.800** / **0.794** | 0.526 / 0.473 | **0.484** / **0.447** |
+
+- **No arm is above the base.** On validation the called HAP1 arm is below it (the interval is below 0); on the 16
+  test lines both differences are +0.000 to +0.001.
+- **The encoder itself is better with the called target**: it trains for 23 epochs in place of 1 and ranks the SL
+  tail of held pairs at 0.334 against a share of 0.029, and of held genes at 0.260 against 0.032. This does not reach
+  the SL score.
+- **New pairs** (harness `benchmark_gi_definition_seeds012`; 7 validation and 9 test lines): the called HAP1 arm is
+  below the base on validation at each seed (0.360, 0.346, 0.332 against 0.398, 0.377, 0.384) and above it on test
+  in the mean (0.429, 0.398, 0.490 against 0.401, 0.400, 0.347; one seed carries the difference). The arm without
+  HAP1: 0.360 against 0.386 on validation, 0.370 against 0.382 on test. On the pairs whose label agrees with the
+  training lines the called HAP1 arm has 0.709 / 0.767 against 0.689 / 0.755.
+- **Reading.** Regression on a study's own GI score, with all its rows or with its calls only, with or without the
+  HAP1 map, does not add to the SL model. With §20.3 this closes the static pair encoder as a source. The context
+  encoder was not run again.
+- **Codex review** (one run against design §5.3): four findings accepted (the split of the derived tables is recorded
+  and checked; a refit refuses an epoch count of the gene holdout; a repeated matrix row is refused; the check
+  compares the run's stored config with the config file). Not changed: the target of a called pair with an uncalled
+  replicate (measured above), the scale fitted before the pair holdout (a median over 3 million pairs), Diehl 2021
+  in both arms (equal in both), the draw of held pairs by gene position (the axis is fixed), the anchor flag of other
+  studies' rows in the check (the HAP1 rows are combinatorial).
