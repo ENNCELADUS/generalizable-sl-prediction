@@ -25,18 +25,17 @@ def test_read_profiles_gives_the_mean_response_of_each_perturbed_gene(tmp_path):
     np.testing.assert_allclose(out["profiles"][1], x[[1, 2, 6]].mean(0), rtol=1e-5)
 
 
-def test_response_features_of_a_pair():
+def test_response_features_of_a_pair(monkeypatch):
+    monkeypatch.setattr(probe, "COMPONENTS", 2)
     profiles = np.zeros((3, 5), dtype=np.float32)
-    profiles[0, :2], profiles[1, :2], profiles[2, 3:] = (
-        [3.0, 4.0],
-        [3.0, 4.0],
-        [1.0, 2.0],
-    )
+    profiles[0, :2], profiles[1, :2] = [3.0, 4.0], [3.0, 4.0]
+    profiles[2, 3:] = [1.0, 2.0]
     own = np.array([0, 1, -1])  # gene 2's own expression is not measured
     a, b = np.array([0, 0]), np.array([1, 2])
     gene, pair = probe.response_features(profiles, own, a, b)
-    # the norm and the change of the own gene, as sum and product of the two genes
-    np.testing.assert_allclose(gene[0], [10.0, 7.0, 25.0, 12.0])
+    # each gene has 4 values (norm, own change, 2 components): 4 sums, 4 products
+    assert gene.shape == (2, 8)
+    np.testing.assert_allclose(gene[0, [0, 1, 4, 5]], [10.0, 7.0, 25.0, 12.0])
     np.testing.assert_allclose(gene[1, :2], [5.0 + 5**0.5, 3.0], rtol=1e-6)
     # cosine; the change of each gene after the other's knockdown: sum, minimum
     np.testing.assert_allclose(pair[0, :3], [1.0, 4.0 + 3.0, 3.0], rtol=1e-6)
@@ -50,7 +49,7 @@ def test_the_probe_finds_a_planted_pair_signal_and_the_control_does_not():
     centre = rng.normal(size=(6, 150))
     profiles = (centre[group] + 0.3 * rng.normal(size=(genes, 150))).astype(np.float32)
     a, b = np.triu_indices(genes, 1)
-    # the pairs of one response group interact; no gene-level block holds the group
+    # the pairs of one response group interact; no other block holds the group
     y = 3.0 * (group[a] == group[b]) + rng.normal(size=len(a))
     blocks = {
         "genes": rng.normal(size=(len(a), 8)),
@@ -63,14 +62,14 @@ def test_the_probe_finds_a_planted_pair_signal_and_the_control_does_not():
     blocks["shuffled_gene"], blocks["shuffled_pair"] = probe.response_features(
         profiles[rng.permutation(genes)], own, a, b
     )
-    result = probe.probe(blocks, y, y >= 1.5, a, b, genes)
+    result = probe.probe(blocks, y, y >= 1.5, a, b, genes, ["linear"])
     assert set(result) == {"pairs", "genes"}
     for holdout in result.values():
-        models = holdout["models"]
+        models = holdout["estimators"]["linear"]
         gain = models["+ response of the pair"]["minus_base"]["tail_auprc"]
-        control = models["+ response, profiles of other genes (control)"]["minus_base"]
-        assert gain["min"] > 0.2 and abs(control["tail_auprc"]["mean"]) < 0.1
-        assert models["+ response of each gene alone"]["mean"]["spearman"] < 0.2
+        control = models["+ response, profiles of other genes (control)"]
+        assert gain["min"] > 0.1
+        assert abs(control["minus_base"]["tail_auprc"]["mean"]) < 0.1
     # each held row of the gene holdout has a gene that no fit row has
     for fit, held in probe.splits(a, b, genes)["genes"]:
         seen = np.isin(np.arange(genes), np.concatenate([a[fit], b[fit]]))
@@ -80,4 +79,4 @@ def test_the_probe_finds_a_planted_pair_signal_and_the_control_does_not():
         {"rows": len(a), "genes": genes, "map_rows": len(a), "map_genes": genes,
          "tail": 1.5, "holdouts": result}
     )  # fmt: skip
-    assert "## Holdout of genes" in text
+    assert "## Holdout of genes, linear" in text

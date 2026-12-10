@@ -11,16 +11,19 @@ Rows: the pairs of the map with a response profile for both genes. Feature block
   ``COMPONENTS`` principal components over the map's genes; of a pair, the sum and the
   product of the two genes' values (symmetric);
 - ``relations``: the 13 pair relations of the static pair encoder;
-- ``response_gene``: a property of each gene's profile alone (its norm, the change of
-  the target gene itself), as sum and product: first order;
+- ``response_gene``: each gene's profile alone: its norm, the change of the target
+  gene itself and the first ``COMPONENTS`` principal components of the profiles, as sum
+  and product (the profile as a measured gene embedding);
 - ``response_pair``: the cosine of the two profiles, the change of each gene's
   expression after the knockdown of the other (their sum and their minimum) and the
-  Jaccard overlap of the ``TOP`` genes that respond most: second order.
+  Jaccard overlap of the ``TOP`` genes that respond most.
 
-Models (``MODELS``): a ridge on ``y`` (Spearman on the held rows) and a logistic
-regression on the tail ``y >= loss.tau_static`` (its AUPRC), features scaled on the
-fit rows. Two holdouts, five folds each: of pairs, and of genes (the held rows touch
-a held gene; the fit rows have none). The control gives each gene the profile of
+Models (``MODELS``), with two estimators (``ESTIMATORS``): linear (a ridge on ``y``
+for the Spearman on the held rows, a logistic regression on the tail
+``y >= loss.tau_static`` for its AUPRC, features scaled on the fit rows) and boosted
+trees (the relation of a GI to the similarity of two responses need not be monotone).
+Two holdouts, five folds each: of pairs, and of genes (the held rows touch a held
+gene; the fit rows have none). The control gives each gene the profile of
 another gene (a fixed permutation). A report only.
 
 ``python -m src.experiments.sl.perturbseq_probe GI_CONFIG --h5ad FILE --out DIR``
@@ -38,6 +41,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 from sklearn.decomposition import PCA
+from sklearn.ensemble import HistGradientBoostingClassifier as TreeClassifier
+from sklearn.ensemble import HistGradientBoostingRegressor as TreeRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import average_precision_score
 from sklearn.preprocessing import StandardScaler
@@ -57,7 +62,7 @@ COMPONENTS, TOP, FOLDS, SEED = 16, 100, 5, 0
 #: Each model's feature blocks; ``shuffled``: the response blocks of the control.
 MODELS = {
     "Gene sources and pair relations": ("genes", "relations"),
-    "+ response of each gene alone": ("genes", "relations", "response_gene"),
+    "+ response profile of each gene": ("genes", "relations", "response_gene"),
     "+ response of the pair": (
         "genes",
         "relations",
@@ -70,9 +75,10 @@ MODELS = {
         "shuffled_gene",
         "shuffled_pair",
     ),
-    "Response of the pair alone": ("response_pair",),
+    "Response features alone": ("response_gene", "response_pair"),
 }
 BASE = "Gene sources and pair relations"
+ESTIMATORS = ("linear", "boosted trees")
 
 
 def symmetric(values: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -88,7 +94,8 @@ def response_features(
     (-1: not measured, its change is 0)."""
     norm = np.linalg.norm(profiles, axis=1)
     cross = np.where(own[None, :] >= 0, profiles[:, np.maximum(own, 0)], 0.0)
-    gene = np.column_stack([norm, np.diag(cross)])
+    components = PCA(COMPONENTS, random_state=SEED).fit_transform(profiles)
+    gene = np.column_stack([norm, np.diag(cross), components])
     unit = profiles / np.maximum(norm, 1e-12)[:, None]
     cosine = unit @ unit.T
     top = np.zeros(profiles.shape, dtype=np.float32)
@@ -133,16 +140,28 @@ def splits(a: np.ndarray, b: np.ndarray, genes: int) -> dict[str, list[tuple]]:
 
 
 def evaluate(
-    x: np.ndarray, y: np.ndarray, tail: np.ndarray, fit: np.ndarray, held: np.ndarray
+    x: np.ndarray,
+    y: np.ndarray,
+    tail: np.ndarray,
+    fit: np.ndarray,
+    held: np.ndarray,
+    estimator: str,
 ) -> dict[str, float]:
     scale = StandardScaler().fit(x[fit])
     x_fit, x_held = scale.transform(x[fit]), scale.transform(x[held])
-    ridge = Ridge(alpha=1.0).fit(x_fit, y[fit])
-    logistic = LogisticRegression(max_iter=1000).fit(x_fit, tail[fit])
+    if estimator == "linear":
+        value, call = Ridge(alpha=1.0), LogisticRegression(max_iter=1000)
+    else:
+        value, call = (
+            TreeRegressor(random_state=SEED),
+            TreeClassifier(random_state=SEED),
+        )
+    value.fit(x_fit, y[fit])
+    call.fit(x_fit, tail[fit])
     return {
-        "spearman": float(spearmanr(ridge.predict(x_held), y[held])[0]),
+        "spearman": float(spearmanr(value.predict(x_held), y[held])[0]),
         "tail_auprc": float(
-            average_precision_score(tail[held], logistic.decision_function(x_held))
+            average_precision_score(tail[held], call.decision_function(x_held))
         ),
     }
 
@@ -154,21 +173,25 @@ def probe(
     a: np.ndarray,
     b: np.ndarray,
     genes: int,
+    estimators: Sequence[str] = ESTIMATORS,
 ) -> dict[str, Any]:
-    """Per holdout and model: each fold's metrics, their mean, and the mean and the
-    range over folds of the model minus ``BASE``."""
+    """Per holdout, estimator and model: each fold's metrics, their mean, and the mean
+    and the range over folds of the model minus ``BASE``."""
     result = {}
     for holdout, folds in splits(a, b, genes).items():
-        rows = {}
-        for model, names in MODELS.items():
-            x = np.hstack([blocks[name] for name in names])
-            rows[model] = pd.DataFrame(
-                [evaluate(x, y, tail, fit, held) for fit, held in folds]
-            )
         result[holdout] = {
             "tail_share": float(np.mean([tail[held].mean() for _, held in folds])),
             "held_rows": [len(held) for _, held in folds],
-            "models": {
+            "estimators": {},
+        }
+        for estimator in estimators:
+            rows = {}
+            for model, names in MODELS.items():
+                x = np.hstack([blocks[name] for name in names])
+                rows[model] = pd.DataFrame(
+                    [evaluate(x, y, tail, fit, held, estimator) for fit, held in folds]
+                )
+            result[holdout]["estimators"][estimator] = {
                 model: {
                     "folds": table.to_dict(orient="list"),
                     "mean": table.mean().to_dict(),
@@ -182,8 +205,7 @@ def probe(
                     },
                 }
                 for model, table in rows.items()
-            },
-        }
+            }
     return result
 
 
@@ -194,28 +216,30 @@ def markdown(result: Mapping[str, Any]) -> str:
         "",
         f"{result['rows']} pairs of {result['genes']} genes with a response profile"
         f" (of {result['map_rows']} pairs and {result['map_genes']} genes of the map)."
-        " Spearman: a ridge on the GI score. Tail AUPRC: a logistic regression on the"
+        " Spearman: a regression on the GI score. Tail AUPRC: a classifier of the"
         f" rows with y >= {result['tail']}. Mean of {FOLDS} folds; the difference to"
         " the first row with its range over the folds.",
     ]
     for holdout, record in result["holdouts"].items():
-        out += [
-            "",
-            f"## Holdout of {holdout} (tail share {record['tail_share']:.3f})",
-            "",
-            "| Model | Spearman | minus the first row | Tail AUPRC"
-            " | minus the first row |",
-            "| --- | ---: | ---: | ---: | ---: |",
-        ]
-        for model, row in record["models"].items():
-            cells = []
-            for metric in ("spearman", "tail_auprc"):
-                d = row["minus_base"][metric]
-                cells += [
-                    f"{row['mean'][metric]:.3f}",
-                    f"{d['mean']:+.3f} [{d['min']:+.3f}, {d['max']:+.3f}]",
-                ]
-            out.append(f"| {model} | " + " | ".join(cells) + " |")
+        for estimator, models in record["estimators"].items():
+            out += [
+                "",
+                f"## Holdout of {holdout}, {estimator}"
+                f" (tail share {record['tail_share']:.3f})",
+                "",
+                "| Model | Spearman | minus the first row | Tail AUPRC"
+                " | minus the first row |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+            for model, row in models.items():
+                cells = []
+                for metric in ("spearman", "tail_auprc"):
+                    d = row["minus_base"][metric]
+                    cells += [
+                        f"{row['mean'][metric]:.3f}",
+                        f"{d['mean']:+.3f} [{d['min']:+.3f}, {d['max']:+.3f}]",
+                    ]
+                out.append(f"| {model} | " + " | ".join(cells) + " |")
     return "\n".join(out) + "\n"
 
 
