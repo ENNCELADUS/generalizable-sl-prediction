@@ -1121,6 +1121,8 @@ hpc/run.sh sl-gi-pretrain $C --steps s1_tables
 for V in called no_hap1; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed 0 --holdout --device cuda; done
 for V in called no_hap1; do for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed $N --device cuda; done; done
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag gi_definition configs/sl/gi_static_*.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_gi_definition.yaml --run-id late_fusion_gi_definition_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_gi_definition.yaml --run-id benchmark_gi_definition_seeds012
 ```
 
 The check before those arms (`src.experiments.sl.gi_base_check`, one GPU, no training): the held GI rows scored by the

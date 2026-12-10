@@ -431,6 +431,10 @@ NAMES |= {
          "calibrated soft target, context encoder of the pair in the line"),
         ("pair_embedding_full",
          "calibrated soft target, static pair embedding and context encoder"),
+        ("gi_static_called",
+         "base, static pair embedding from the called HAP1 rows"),
+        ("gi_static_no_hap1",
+         "base, static pair embedding without HAP1 rows"),
     )
     for seed in (0, 1, 2)
 }  # fmt: skip
