@@ -2587,3 +2587,55 @@ tail AUPRC of 0.151 / 0.129 and the response profile adds +0.012 / +0.005 (contr
   no control for the row with the profiles alone; the stored profiles had no record of their file). The numbers above
   are of the second run; the control moved from +0.000 to +0.003 on held pairs. Not changed: the components are
   fitted on every gene (no target is used); the overlap of the 100 genes (the profiles are dense).
+
+### 21.4 The components table: the single and double values of a screen
+
+Design §5.5. `data/sl_studies/components_v1/` on the H20 (`components.parquet`, a manifest with the split and the score
+of each study), built by `src.experiments.sl.components` from the readers of `src/data/builders/sl_components.py`
+(`84e9baa`); record `results/sl_gi_definition/components/`. One row is a labelled benchmark row of a training line
+with F_A, F_B and F_AB as the study publishes them; the benchmark files do not change. 263,759 rows, 44 screens
+(some lines have a screen in two studies), five studies. Not in the table: Diehl 2021 (SLKB holds the double LFC
+only) and Billmann 2026 (the query gene of a screen has no single value). In Klingbeil 2024, 2,106 rows have a gene
+without a cutting-control construct and 48 have a gene under two symbols.
+
+**Table 21.7.** The screens of the table, mean over a study's screens. R squared: F_AB by F_A + F_B. The other
+columns are Spearman correlations: the additive residual (F_AB − F_A − F_B) with the benchmark's score, and a
+screen's single values with stage one's predicted GeneEffect and with the measured GeneEffect of the line.
+
+| Study | Screens | Rows | The study's score | R squared | Residual with the score | Singles with stage one | Singles with measured GeneEffect |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Flister2025_hybrid | 15 | 76,740 | the additive residual, as a z | 0.061 | +1.000 | +0.390 | +0.410 |
+| EsmaeiliAnvar2024 | 3 | 8,522 | the additive residual | 0.656 | +1.000 | +0.357 | +0.352 |
+| Horlbeck2018 | 1 | 100,128 | deviation from a quadratic fit of the single values | 0.739 | +0.433 | +0.360 | +0.372 |
+| Ito2021 | 9 | 42,533 | GEMINI (higher is SL) | 0.577 | −0.544 | +0.364 | +0.337 |
+| Klingbeil2024 | 16 | 35,836 | GEMINI (higher is SL) | 0.544 | −0.395 | +0.305 | +0.280 |
+
+Horlbeck 2018 has two replicates: their additive residuals agree at a Spearman correlation of 0.839 over every pair,
+61% of the lowest tenth of one replicate is in the lowest tenth of the other, and inside that tail the order does not
+repeat (−0.024).
+
+**Table 21.8.** How a screen's own values rank its labels (the third score of §21.1): mean of the four metrics, mean
+over the training lines of the study. The last two columns are on the lines with a stage-one prediction (18 of 38).
+
+| Study | Lines | Minus the sum of the single values | Minus the double value | Minus the additive residual | Stage one's predicted GeneEffect | Measured GeneEffect |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Every study | 38 | 0.440 | 0.880 | 0.614 | 0.426 | 0.429 |
+| Flister2025_hybrid | 15 | 0.160 | 0.905 | 0.962 | 0.359 | 0.366 |
+| EsmaeiliAnvar2024 | 3 | 0.091 | 0.382 | 1.000 | 0.174 | 0.161 |
+| Horlbeck2018 | 1 | 0.124 | 0.416 | 0.663 | 0.144 | 0.145 |
+| Ito2021 | 9 | 0.701 | 0.899 | 0.216 | 0.523 | 0.556 |
+| Klingbeil2024 | 16 | 0.613 | 0.888 | 0.456 | 0.496 | 0.484 |
+
+- **The label is not one quantity.** In Flister 2025, Esmaeili Anvar 2024 and Horlbeck 2018 the label is the
+  additive residual or near it, and the single values rank it below a random ranking (0.09 to 0.16 against 0.17). In
+  Ito 2021 and Klingbeil 2024 (25 of the 38 lines) the label needs a low double LFC: the double value ranks it at
+  0.89, the sum of the two single values at 0.70 and 0.61, and the additive residual at 0.22 and 0.46.
+- **Stage one follows a screen's single values as well as the measured GeneEffect does**, and both follow them
+  weakly (Spearman 0.31 to 0.39 against 0.28 to 0.41). So the first-order term of the components head is a linear
+  readout of the gene's vector in the line, not stage one's GeneEffect head (the choice the design leaves to this
+  result).
+- **Codex review** (one run against design §5.5): three findings accepted (the score of each study in the manifest;
+  the GeneEffect scores are compared on the rows that every score ranks; the replicates on jointly finite rows).
+  Not changed: Klingbeil rows with two symbols (48 rows); the order of the Flister values (the block's "Gene A"
+  columns are values: Expected_A is that value plus one constant); repeated Klingbeil constructs (the table has
+  none); a screen's genes without a labelled pair (the labelled rows are the screen's pairs).
