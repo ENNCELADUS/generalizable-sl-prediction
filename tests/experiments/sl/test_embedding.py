@@ -2861,7 +2861,7 @@ def test_stage_two_with_the_soft_target_and_mining_trains_and_reports_the_mined_
     data = scored_world()
     config = stage_two(
         max_epochs=2, steps_per_epoch=3,
-        soft_target={"ramp_start": 0.9, "cap": 0.5},
+        soft_target={"not_called": [[0.9, 0.0], [1.0, 0.5]], "called": [[0.0, 1.0]]},
         mining=MINING | {"beta": 1.0, "warmup_epochs": 1},
     )  # fmt: skip
     torch.manual_seed(0)
@@ -2898,8 +2898,12 @@ def test_the_root_cause_keys_are_checked(tmp_path):
     for old, new, match in [
         ("  mining: null\n", mining % (1, "not_called"), "pool"),
         ("  mining: null\n", mining % (8, "some"), "scope"),
-        ("  soft_target: null\n", "  soft_target: {ramp_start: 1.0, cap: 0.5}\n",
-         "ramp_start"),
+        ("  soft_target: null\n",
+         "  soft_target: {not_called: [[0.8, 0], [0.8, 0.2]], called: [[0, 1]]}\n",
+         "not_called"),
+        ("  soft_target: null\n",
+         "  soft_target: {not_called: [[0.8, 0], [1, 0.2]], called: [[0, 1.2]]}\n",
+         r"soft_target\.called"),
         ("  line_draw: line\n", "  line_draw: screen\n", "line_draw"),
         ("  pair_lookup: null\n", lookup % 1, "by_study"),
         ("  head: decoupled\n", "  head: linear\n", "decoupled"),
@@ -2933,7 +2937,13 @@ def test_the_focal_loss_weights_the_rows_the_model_does_not_fit():
 
 def test_stage_two_trains_with_the_focal_loss_and_the_key_is_checked(tmp_path):
     data = scored_world()
-    config = stage_two(soft_target={"ramp_start": 0.8, "cap": 0.2}, focal_gamma=2.0)
+    config = stage_two(
+        soft_target={
+            "not_called": [[0.25, 0.0], [1.0, 0.17]],
+            "called": [[0.0, 0.65], [1.0, 1.0]],
+        },
+        focal_gamma=2.0,
+    )
     model = embedding.build_model(config, data)
     pairs = embedding.pair_rows(data, config)
     generator = torch.Generator().manual_seed(0)

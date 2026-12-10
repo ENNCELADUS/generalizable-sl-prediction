@@ -1,6 +1,6 @@
 # Root-cause improvement plan, the objective after the first wave (SL protocol §20.2). The focal loss (gamma 2) on the 0/1 target (is the soft target needed with the focal loss?).
 # configs/sl/encoder_stack_decoupled.yaml with that change alone.
-# `for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag objective configs/sl/objective_*.yaml; done`
+# `for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag objective configs/sl/objective_{soft_target_calibrated,soft_target_focal,soft_target_calibrated_focal,focal_hard_labels}.yaml; done`
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl

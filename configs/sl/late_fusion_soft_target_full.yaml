@@ -1,0 +1,35 @@
+# Root-cause improvement plan, the full soft target (SL protocol §20.4): the default, the calibrated soft target and the
+# three arms with a target on every row (`--tag soft_full`), the mean of seeds 0 to 2, each against the calibrated soft
+# target. No model is trained.
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_full_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+other_lines: null
+reference: Soft target, calibrated ramp
+runs:
+  Stack-Large alone, head in two parts:
+    - outputs/sl/embedding/encoder_stack_decoupled_seed0_idgap_w1/scores/embedding.parquet
+    - outputs/sl/embedding/encoder_stack_decoupled_seed1_idgap_w1/scores/embedding.parquet
+    - outputs/sl/embedding/encoder_stack_decoupled_seed2_idgap_w1/scores/embedding.parquet
+  Soft target, calibrated ramp:
+    - outputs/sl/embedding/objective_soft_target_calibrated_seed0_objective/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_calibrated_seed1_objective/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_calibrated_seed2_objective/scores/embedding.parquet
+  Soft target on every row of both classes:
+    - outputs/sl/embedding/objective_soft_target_full_seed0_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_seed1_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_seed2_soft_full/scores/embedding.parquet
+  Soft target on every not-called row, called rows at 1:
+    - outputs/sl/embedding/objective_soft_target_full_not_called_seed0_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_not_called_seed1_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_not_called_seed2_soft_full/scores/embedding.parquet
+  Soft target, calibrated ramp, graded called rows:
+    - outputs/sl/embedding/objective_soft_target_graded_calls_seed0_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_graded_calls_seed1_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_graded_calls_seed2_soft_full/scores/embedding.parquet

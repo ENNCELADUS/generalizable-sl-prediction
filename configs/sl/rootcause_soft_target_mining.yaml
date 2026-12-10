@@ -70,7 +70,7 @@ stage_two:
   clip_norm: null
   ema_decay: null
   cross_line: null
-  soft_target: {ramp_start: 0.9, cap: 0.5}
+  soft_target: {not_called: [[0.9, 0.0], [1.0, 0.5]], called: [[0.0, 1.0]]}
   mining: {pool: 8, beta: 1.0, warmup_epochs: 3, scope: not_called}
   line_draw: line
   focal_gamma: null

@@ -172,11 +172,12 @@ fraction, its mean oriented continuous score and a flag, over every study; with
 ``by_study``, also over the row's own study, with weights of their own for each
 stratum (``second_order.key_strata``). A training row never reads its own line; the
 term is the same on every input of a line, so every control keeps it.
-``stage_two.soft_target`` (``null`` for none; ``ramp_start``, ``cap``): the target of
-the pair loss of a not-called training row is ``cap`` times the ramp of its oriented
-continuous score's percentile among the not-called rows of its screen, from
-``ramp_start`` to the top; the draws
-and the benchmark labels do not change. ``stage_two.mining`` (``null`` for none;
+``stage_two.soft_target`` (``null`` for none; ``not_called``, ``called``): the target
+of the pair loss of a training row is a piecewise-linear map of its oriented
+continuous score's percentile inside its class in its screen, with the knots
+(percentile, target) of each class (``row_values.soft_target``;
+``called: [[0.0, 1.0]]``: a called row keeps 1); the draws and the benchmark labels
+do not change. ``stage_two.mining`` (``null`` for none;
 ``pool``, ``beta``, ``warmup_epochs``, ``scope``): online hard example mining
 (``mined_rows``), with its telemetry in each epoch of the history
 (``mining_telemetry``); the warm-up starts again in each phase of stage two.
@@ -260,6 +261,7 @@ from src.experiments.sl.conditional import (
     write_scores,
 )
 from src.experiments.sl.row_values import (
+    KEEP_CALLS,
     lookup_width,
     other_line_values,
     pair_lookup,
@@ -419,11 +421,19 @@ def load_config(path: Path) -> dict[str, Any]:
             )
     soft, mining = two["soft_target"], two["mining"]
     if soft is not None:
-        require_keys(soft, {"ramp_start", "cap"}, "stage_two.soft_target")
-        if not (0 <= soft["ramp_start"] < 1 and 0 <= soft["cap"] <= 1):
-            raise ValueError(
-                "stage_two.soft_target: ramp_start in [0, 1), cap in [0, 1]"
-            )
+        require_keys(soft, {"not_called", "called"}, "stage_two.soft_target")
+        for side in ("not_called", "called"):
+            knots = np.asarray(soft[side], dtype=float)
+            if (
+                knots.ndim != 2
+                or knots.shape[1] != 2
+                or not ((knots >= 0) & (knots <= 1)).all()
+                or (np.diff(knots[:, 0]) <= 0).any()
+            ):
+                raise ValueError(
+                    f"stage_two.soft_target.{side}: knots [percentile, target] in "
+                    "[0, 1] with rising percentiles"
+                )
     if mining is not None:
         require_keys(
             mining, {"pool", "beta", "warmup_epochs", "scope"}, "stage_two.mining"
@@ -1373,8 +1383,8 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
     if two["soft_target"] is not None:
         target = torch.tensor(
             soft_target(
-                rows, keep, float(two["soft_target"]["ramp_start"]),
-                float(two["soft_target"]["cap"]),
+                rows, keep, two["soft_target"]["not_called"],
+                two["soft_target"]["called"],
             ).astype(np.float32),
             device=device,
         )  # fmt: skip
@@ -1395,7 +1405,8 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
     if two["mining"] is not None:
         called = torch.from_numpy(rows["label"].to_numpy() == 1)
         study, studies = pd.factorize(rows["study_id"])
-        near = (soft_target(rows, keep, NEAR_MISS, 1.0) > 0) & ~called.numpy()
+        ramp = soft_target(rows, keep, [[NEAR_MISS, 0.0], [1.0, 1.0]], KEEP_CALLS)
+        near = (ramp > 0) & ~called.numpy()
         mining = MiningRows(
             sides={
                 line: (at[called[at]], rates[called[at]],

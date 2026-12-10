@@ -40,7 +40,8 @@ def test_the_oriented_score_puts_the_called_rows_high_in_every_screen():
 
 def test_the_soft_target_keeps_the_calls_and_grades_the_near_misses():
     rows, training = frame()
-    target = row_values.soft_target(rows, training, 0.8, 0.5)
+    ramp = [[0.8, 0.0], [1.0, 0.5]]
+    target = row_values.soft_target(rows, training, ramp, row_values.KEEP_CALLS)
     label = rows["label"].to_numpy()
     assert (target[label == 1] == 1).all()
     assert (target[~training] == label[~training]).all()  # a held-out row: its label
@@ -49,6 +50,23 @@ def test_the_soft_target_keeps_the_calls_and_grades_the_near_misses():
     assert target[screen[0]] == pytest.approx(0.5)
     assert target[screen[1]] == pytest.approx(0.5 * (17 / 18 - 0.8) / 0.2)
     assert (target[screen[4:]] == 0).all()
+
+
+def test_the_soft_target_grades_every_row_of_both_classes():
+    rows, training = frame()
+    target = row_values.soft_target(
+        rows, training, [[0.0, 0.0], [1.0, 0.2]], [[0.0, 0.6], [1.0, 1.0]]
+    )
+    label = rows["label"].to_numpy()
+    assert (target[~training] == label[~training]).all()  # a held-out row: its label
+    for name in ("S:L1", "T:L1"):  # a low score is SL in S, a high score in T
+        screen = rows.index[rows["list_id"] == name]
+        # the stronger of the two calls has 1, the weaker the middle of the map
+        assert target[screen[:2]] == pytest.approx([1.0, 0.8])
+        # the 18 not-called rows fall from the top of their map to its lowest row
+        assert target[screen[2]] == pytest.approx(0.2)
+        assert (np.diff(target[screen[2:]]) < 0).all()
+        assert target[screen[-1]] == pytest.approx(0.2 / 18)
 
 
 def test_a_row_reads_the_other_training_lines_and_never_its_own():

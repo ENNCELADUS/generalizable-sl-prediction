@@ -10,6 +10,8 @@ it, so a validation or test label never enters a value.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import pandas as pd
 
@@ -20,6 +22,8 @@ BLOCK = 3
 STRATA = 3
 #: The clip of the robust z of ``oriented_z``.
 Z_LIMIT = 8.0
+#: The ``called`` knots of ``soft_target`` with which a called row keeps 1.
+KEEP_CALLS = ((0.0, 1.0),)
 
 
 def lookup_width(by_study: bool) -> int:
@@ -55,17 +59,26 @@ def oriented_z(rows: pd.DataFrame, training: np.ndarray) -> np.ndarray:
 
 
 def soft_target(
-    rows: pd.DataFrame, training: np.ndarray, ramp_start: float, cap: float
+    rows: pd.DataFrame,
+    training: np.ndarray,
+    not_called: Sequence[Sequence[float]],
+    called: Sequence[Sequence[float]],
 ) -> np.ndarray:
-    """The target of the pair loss for each row: 1 for a called SL row; for another
-    training row, ``cap`` times the ramp of the percentile of its oriented score
-    among the not-called rows of its screen (0 at ``ramp_start`` and below, 1 at the
-    top), so a screen has near misses at every share of called rows. A row without
-    an oriented score and a row outside ``training`` keep their label."""
-    z = pd.Series(oriented_z(rows, training)).where(rows["label"].to_numpy() == 0)
-    rank = z.groupby(rows["list_id"].to_numpy()).rank(pct=True)
-    ramp = ((rank - ramp_start) / (1 - ramp_start)).clip(0, 1).fillna(0).to_numpy()
-    return np.where(rows["label"].to_numpy() == 1, 1.0, cap * ramp)
+    """The target of the pair loss for each row: a piecewise-linear map of the
+    percentile of its oriented score inside its class (called SL, not called) in its
+    screen, so a screen has graded rows at every share of called rows.
+    ``not_called`` and ``called``: the knots of each class's map, (percentile,
+    target) with rising percentiles; outside the knots the target is that of the
+    nearest knot (``KEEP_CALLS``: a called row keeps 1). A row without an oriented
+    score and a row outside ``training`` keep their label."""
+    label = rows["label"].to_numpy(float)
+    z = pd.Series(oriented_z(rows, training))
+    rank = z.groupby([rows["list_id"].to_numpy(), label]).rank(pct=True).to_numpy()
+    out = label.copy()
+    for value, knots in ((0, not_called), (1, called)):
+        at = (label == value) & np.isfinite(rank)
+        out[at] = np.interp(rank[at], *np.asarray(knots, dtype=float).T)
+    return out
 
 
 def other_line_values(
