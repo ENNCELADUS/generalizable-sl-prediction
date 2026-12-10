@@ -27,6 +27,7 @@ def world(tmp: Path, *, heads: list[str]) -> dict:
         "labels": str(tmp / "labels.parquet"),
         "paths": {"out": str(tmp / "out"), "reporters": str(tmp / "reporters.npz")},
         "static_variants": {"s1": ["S1"], "max": HEADS},
+        "s1_tables": {"s1": "S1", "max": "S1"},
         "loss": {
             "delta": 1.0,
             "tau_static": 1.5,
@@ -48,6 +49,7 @@ def world(tmp: Path, *, heads: list[str]) -> dict:
             "dropout": 0.1,
             "s4_dropout": 0.3,
             "width": 64,
+            "pair_holdout_share": 0.2,
         },
     }
     np.savez(tmp / "reporters.npz", genes=np.array(GENES))
@@ -148,16 +150,31 @@ def test_holdout_is_gene_disjoint(tmp_path):
     config = world(tmp_path, heads=HEADS)
     out = Path(config["paths"]["out"])
     keys = pd.read_parquet(out / "pair_relations" / "keys.parquet")
+    s1 = pd.read_parquet(out / "gi_sources" / "S1.parquet")
+    # a second study of the first 100 pairs: a pair is held with all its rows
+    twice = pd.concat([s1, s1.head(100).assign(study="other")], ignore_index=True)
+    twice.to_parquet(out / "gi_sources" / "S1_twice.parquet")
     tables, held = gi_static.read_heads(
-        out / "gi_sources", HEADS, GENES, gi_static.key_lookup(keys), frozenset(HOLDOUT)
+        out / "gi_sources",
+        HEADS,
+        GENES,
+        gi_static.key_lookup(keys),
+        frozenset(HOLDOUT),
+        "S1_twice",
+        0.2,
     )
     is_held = np.isin(GENES, HOLDOUT)
+    by_genes, by_pairs = held["genes"], held["pairs"]
+    held_pairs = set(zip(by_pairs.a, by_pairs.b))
     for head, rows in tables.items():
         assert len(rows.y) > 0
         assert not (is_held[rows.a] | is_held[rows.b]).any(), head
-    assert (is_held[held.a] | is_held[held.b]).all()
-    s1 = pd.read_parquet(out / "gi_sources" / "S1.parquet")
-    assert len(held.y) + len(tables["S1"].y) == len(s1)
+        assert not held_pairs & set(zip(rows.a, rows.b)), head
+    assert (is_held[by_genes.a] | is_held[by_genes.b]).all()
+    assert not (is_held[by_pairs.a] | is_held[by_pairs.b]).any()
+    assert len(by_genes.y) + len(by_pairs.y) + len(tables["S1"].y) == len(twice)
+    free = ~(s1["gene_a"].isin(HOLDOUT) | s1["gene_b"].isin(HOLDOUT))
+    assert len(held_pairs) == round(0.2 * free.sum())
     # a GI key without relations is refused
     with pytest.raises(ValueError, match="not in pair_relations"):
         gi_static.key_lookup(keys.iloc[1:])(s1.assign(combinatorial=True).head(3), "S1")
@@ -219,6 +236,7 @@ def test_planted_static_signal(tmp_path):
     assert record["spearman"] > 0.5
     assert record["shuffled_pair_control"] < record["spearman"]
     assert set(record) >= {"pearson", "tail_auprc", "holdout_rows", "history"}
+    assert set(record["gene_holdout"]) >= {"spearman", "tail_auprc", "rows", "genes"}
 
 
 def test_gene_in_no_source_is_refused(tmp_path):

@@ -5,6 +5,8 @@ the manifest that every cache and checkpoint writes, and the command line.
 
 Steps, in order (``hpc/run.sh sl-gi-pretrain CONFIG --steps STEP``):
   sources     the GI tables of every source (``gi_sources``)
+  s1_tables   two more tables of Head S1 from the written one: without HAP1, and
+              HAP1 with the study's own GI calls (``gi_sources.s1_tables``)
   relations   the pair relations and local neighbourhoods (``pair_relations``)
   node_tables the gene-level line inputs of one seed's stage one (``gi_node_tables``)
   static      the static pair encoder; ``--holdout`` (seed 0) finds the epoch count,
@@ -25,7 +27,7 @@ from typing import Any
 from src.data.io import read_json, write_json
 from src.experiments.config import read_yaml, require_keys
 
-STEPS = ("sources", "relations", "node_tables", "static", "context")
+STEPS = ("sources", "s1_tables", "relations", "node_tables", "static", "context")
 #: Steps that read one seed's stage one or write one seed's encoder.
 SEEDED = ("node_tables", "static", "context")
 HEADS = ("S1", "S2a", "S2b", "S3", "S4")
@@ -86,6 +88,7 @@ TRAIN_KEYS = {
     "string_min_score",
     "z_clip",
     "gene_holdout_share",
+    "pair_holdout_share",
     "line_holdout_share",
 }
 
@@ -105,6 +108,7 @@ def load_config(path: Path) -> dict[str, Any]:
             "labels",
             "paths",
             "static_variants",
+            "s1_tables",
             "context_variants",
             "loss",
             "train",
@@ -118,10 +122,13 @@ def load_config(path: Path) -> dict[str, Any]:
     require_keys(config["train"], TRAIN_KEYS, "train")
     require_keys(config["train"]["head_ratio"], {"S1", "S2", "S3", "S4"}, "head_ratio")
     static = config["static_variants"]
-    require_keys(static, {"s1", "max"}, "static_variants")
+    if not {"s1", "max"} <= static.keys():
+        raise ValueError("static_variants: s1 and max (the context variants read them)")
     for name, heads in static.items():
         if not isinstance(heads, list) or "S1" not in heads or set(heads) - set(HEADS):
             raise ValueError(f"static_variants.{name}: a list of {HEADS} with S1")
+    # Head S1's table of each variant, a file of gi_sources without ".parquet"
+    require_keys(config["s1_tables"], set(static), "s1_tables")
     context = config["context_variants"]
     require_keys(context, set(CONTEXT_VARIANTS), "context_variants")
     for name, variant in context.items():
@@ -212,6 +219,10 @@ def run_step(
         from src.experiments.sl.gi_sources import build
 
         build(config)
+    elif step == "s1_tables":
+        from src.experiments.sl.gi_sources import s1_tables
+
+        s1_tables(config)
     elif step == "relations":
         from src.experiments.sl.pair_relations import build
 

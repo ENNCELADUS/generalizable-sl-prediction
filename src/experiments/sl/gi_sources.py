@@ -10,7 +10,13 @@ holdout, written to ``<paths.out>/gi_sources/``:
 - ``C1.parquet``: the multi-line training studies (benchmark orientation, with
   ``list_id`` and ``combinatorial``); ``C2.parquet``: the multi-line extra studies;
 - ``manifest.json``: ``base_payload`` (no seed), the holdout genes, the 80 training
-  lines and every reader's provenance and counts."""
+  lines and every reader's provenance and counts.
+
+The ``s1_tables`` step (``s1_tables``; GI-definition design
+``docs/specs/2026-12-10-sl-gi-definition-design.md`` §5.3, local) adds two tables of
+Head S1 beside a written ``S1.parquet``: ``S1_no_hap1.parquet`` (no HAP1 row) and
+``S1_called.parquet`` (the HAP1 rows with the target 0 where the study calls no GI),
+with their counts in ``s1_tables.json``."""
 
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from src.data.builders.build_sl_screen_benchmark import (
     geneeffect_namer,
     symbol_mapper,
 )
+from src.data.builders.gi_sources.billmann2026 import STUDY as HAP1_STUDY
 from src.data.builders.gi_sources.billmann2026 import read_billmann
 from src.data.builders.gi_sources.biogrid_synleth import read_curated
 from src.data.builders.gi_sources.comb_perturbseq import K562, read_comb_perturbseq
@@ -38,8 +45,8 @@ from src.data.builders.gi_sources.extra_human import read_extra_human
 from src.data.builders.gi_sources.train_continuous import train_continuous
 from src.data.builders.gi_sources.yeast_orthologs import read_yeast
 from src.data.depmap import depmap_symbol
-from src.data.io import write_npy, write_parquet
-from src.experiments.sl.gi_pretrain import base_payload, write_manifest
+from src.data.io import write_json, write_npy, write_parquet
+from src.experiments.sl.gi_pretrain import base_payload, read_manifest, write_manifest
 
 #: The fixed gene holdout of Heads S1 and S2 is one set for every seed.
 HOLDOUT_SEED = 0
@@ -186,3 +193,38 @@ def build(config: Mapping[str, Any]) -> None:
             "tables": records,
         },
     )
+
+
+def s1_tables(config: Mapping[str, Any]) -> None:
+    """Write ``S1_no_hap1.parquet`` and ``S1_called.parquet`` beside the ``S1.parquet``
+    of the ``sources`` step (same genes, mapper and holdout genes)."""
+    paths = config["paths"]
+    root = Path(paths["out"]) / "gi_sources"
+    manifest = read_manifest(root, base_payload(config, None))
+    s1 = pd.read_parquet(root / "S1.parquet")
+    is_hap1 = (s1["study"] == HAP1_STUDY).to_numpy()
+    called = read_billmann(
+        Path(paths["billmann"]),
+        human_mapper(Path(paths["hgnc"]), gene_axis(Path(paths["gene_effect"]))),
+        stage_one_axis(Path(paths["reporters"])),
+        frozenset(manifest["holdout_genes"]),
+        Path(config["split"]),
+        Path(paths["model"]),
+        Path(config["identities"]),
+        called=True,
+    )
+    pair = ["gene_a", "gene_b"]
+    # the same pairs, in the same order, as the HAP1 rows that S1.parquet holds
+    if not called[pair].equals(s1.loc[is_hap1, pair].reset_index(drop=True)):
+        raise ValueError(f"{root}: the HAP1 pairs differ from those of S1.parquet")
+    rest = s1[~is_hap1]
+    tables = {
+        "S1_no_hap1": rest.reset_index(drop=True),
+        "S1_called": pd.concat([called, rest], ignore_index=True),
+    }
+    tables["S1_called"].attrs = {HAP1_STUDY: called.attrs}
+    records = {}
+    for name, table in tables.items():
+        by_study = table.groupby("study").size().to_dict()
+        records[name] = _write(root, name, table) | {"rows_by_study": _plain(by_study)}
+    write_json(root / "s1_tables.json", records)

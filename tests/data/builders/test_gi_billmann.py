@@ -188,3 +188,30 @@ def test_billmann_refuses_unknown_column(tmp_path, lines):
     root = _billmann(tmp_path, {"G00_001_min": np.zeros(9), "notes": np.zeros(9)})
     with pytest.raises(ValueError, match="no query screen"):
         read_billmann(root, _alias, _genes(8), frozenset(), *lines)
+
+
+def test_billmann_called_keeps_the_score_of_the_study_s_calls_only(tmp_path, lines):
+    qgi = np.linspace(-0.2, 0.2, 9)
+    qgi[5], qgi[6] = -3.0, -2.0  # G00 x G05 and G00 x G06: strong negative GI
+    frame = pd.DataFrame({billmann2026.ARRAY: [*_genes(8), "OLD1"], "G00_001_min": qgi})
+    calls = pd.DataFrame({"library_gene": ["G05"], "query_screen": ["G00_001_min"]})
+
+    def write(calls):
+        with pd.ExcelWriter(tmp_path / billmann2026.FILE) as book:
+            frame.to_excel(book, sheet_name=billmann2026.SHEET, index=False)
+            calls.to_excel(book, sheet_name=billmann2026.CALLS, index=False)
+
+    write(calls)
+    every = read_billmann(tmp_path, _alias, _genes(8), frozenset(), *lines)
+    out = read_billmann(tmp_path, _alias, _genes(8), frozenset(), *lines, called=True)
+    assert out[["gene_a", "gene_b"]].equals(every[["gene_a", "gene_b"]])
+    y, full = (t.set_index(["gene_a", "gene_b"])["y"] for t in (out, every))
+    # the called pair keeps its score; the uncalled strong pair has the target 0
+    assert y[("G00", "G05")] == full[("G00", "G05")] > 0
+    assert full[("G00", "G06")] > 0 and (y.drop(("G00", "G05")) == 0).all()
+    assert (out["weight"] == 1.0).all() and (every["weight"] == 1.0).all()
+    assert out.attrs["called_screen_rows"] == 1 and out.attrs["called_pairs_sl"] == 1
+    # a call that is no row of the qGI matrix is refused
+    write(pd.concat([calls, calls.assign(library_gene="G99")]))
+    with pytest.raises(ValueError, match="2 rows in"):
+        read_billmann(tmp_path, _alias, _genes(8), frozenset(), *lines, called=True)

@@ -1,10 +1,11 @@
 # Second-order GI pretraining, Wave 1 (design docs/specs/2026-12-08-sl-second-order-pretraining-design.md, plan
 # docs/specs/2026-12-09-sl-second-order-pretraining-plan.md; both local). Steps, in order, on the H20:
 #   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps sources
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps s1_tables   (for the variants called and no_hap1)
 #   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps relations
 #   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps node_tables --seed N --device cuda
-#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps static --variant s1|max --seed 0 --holdout --device cuda
-#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps static --variant s1|max --seed N --device cuda
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps static --variant s1|max|called|no_hap1 --seed 0 --holdout --device cuda
+#   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps static --variant s1|max|called|no_hap1 --seed N --device cuda
 #   hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps context --variant stage1b_only|no_static|s1|max --seed N --device cuda
 kind: sl_gi_pretrain
 # stage one (node_tables) runs this config's fit_dependency; its seed is replaced by --seed
@@ -48,6 +49,12 @@ paths:
 static_variants:
   s1: [S1]
   max: [S1, S2a, S2b, S3, S4]
+  # GI-definition design §5.3 (docs/specs/2026-12-10-sl-gi-definition-design.md, local), after --steps s1_tables
+  called: [S1]
+  no_hap1: [S1]
+# Head S1's table of each variant in gi_sources: S1 (every row), S1_called (a HAP1 pair has the target 0 unless
+# the study calls a GI at its standard rule, |qGI| > 0.3 and FDR < 0.1), S1_no_hap1 (no HAP1 row)
+s1_tables: {s1: S1, max: S1, called: S1_called, no_hap1: S1_no_hap1}
 # the context encoder per variant: the static pair table its query reads (null: none), and whether the node tokens read
 # stage one's outputs (D_hat_stack, V_1A); stage1b_only reads expression and the silenced flag only, with STRING reporter slots
 context_variants:
@@ -84,4 +91,6 @@ train:
   string_min_score: 700
   z_clip: 8.0
   gene_holdout_share: 0.1
+  # the share of Head S1's pairs (no holdout gene) whose loss chooses the static encoder's epoch count
+  pair_holdout_share: 0.1
   line_holdout_share: 0.1

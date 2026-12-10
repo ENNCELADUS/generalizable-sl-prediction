@@ -4,7 +4,13 @@ matrices of 17,804 TKOv3 library genes x 298 query screens (222 query knockout l
 50 of them with 2 to 8 replicate screens). A qGI score below zero is a negative GI
 (less double-mutant fitness than expected), so ``y = -qGI`` is positive for SL. The
 replicate screens of a query, the two orientations of a pair measured both ways and the
-aliases of one gene become one row (``canonical_pairs``)."""
+aliases of one gene become one row (``canonical_pairs``).
+
+``called`` (GI-definition design ``docs/specs/2026-12-10-sl-gi-definition-design.md``
+§5.3, local) keeps the score of a pair only where the study itself calls a GI: the sheet
+``CALLS`` lists the 131,680 screen rows that pass its standard rule (|qGI| > 0.3 and
+FDR < 0.1), of 5.3 million. A pair with no called screen row has the target 0, because
+a table of the called rows alone has no pair without an interaction."""
 
 from __future__ import annotations
 
@@ -25,6 +31,9 @@ FILE = "Data_S4_HAP1_genetic_interaction_dataset.xlsx"
 #: sheet "qGI_FDR" has the same layout; the data have no P-value table.
 SHEET = "qGI_scores"
 ARRAY = "Gene.symbol"
+#: The study's own GI calls at its standard rule, one row per library gene and screen.
+CALLS = "pairwise GI_Complete dataset"
+CALL_COLUMNS = ["library_gene", "query_screen"]
 #: A query screen column: "<query gene>_<screen number>_<min|rich medium>".
 QUERY = re.compile(r"^(?P<gene>.+)_\d{3}_(?:min|rich)$")
 MODEL_ID = "ACH-002475"  # HAP1, a training line of the SL split
@@ -39,10 +48,13 @@ def read_billmann(
     split_path: Path,
     models_path: Path,
     identities_path: Path,
+    called: bool = False,
 ) -> pd.DataFrame:
     """The HAP1 GI table (source ``S1``): ``y = -qGI``, robust-scaled on the pairs
     without a ``holdout`` gene. ``attrs`` adds the file, the screen and query counts
-    and the raw row count to those of ``canonical_pairs``."""
+    and the raw row count to those of ``canonical_pairs``. With ``called``, ``y`` is 0
+    for a pair that no screen calls at the study's standard rule (``attrs``: the
+    called screen rows and pairs, the called pairs with ``y`` above 0)."""
     guard_lines([MODEL_ID], split_path, models_path, identities_path)
     matrix = pd.read_excel(Path(root) / FILE, sheet_name=SHEET)
     if matrix.columns[0] != ARRAY:
@@ -55,13 +67,26 @@ def read_billmann(
         raise ValueError(f"{FILE}: {len(bad)} columns are no query screen: {bad[:5]}")
     long = matrix.melt(id_vars=ARRAY, var_name="screen", value_name="qgi")
     long = long[np.isfinite(pd.to_numeric(long["qgi"], errors="coerce"))]
+    is_called = np.ones(len(long), dtype=bool)
+    if called:
+        calls = pd.read_excel(
+            Path(root) / FILE, sheet_name=CALLS, usecols=CALL_COLUMNS, dtype=str
+        )
+        rows = pd.MultiIndex.from_arrays([long[ARRAY].astype(str), long["screen"]])
+        is_called = rows.isin(pd.MultiIndex.from_frame(calls[CALL_COLUMNS]))
+        if calls.duplicated().any() or is_called.sum() != len(calls):
+            raise ValueError(
+                f"{FILE}: {len(calls)} rows in {CALLS!r}, {int(is_called.sum())} of "
+                f"them a distinct finite row of {SHEET!r}"
+            )
     query = {c: QUERY.match(str(c))["gene"] for c in screens}
     frame = pd.DataFrame(
         {
             "gene_a": long["screen"].map(query),
             "gene_b": long[ARRAY].astype(str),
             "y": -long["qgi"].astype(float),
-            "weight": 1.0,
+            # the share of a pair's screen rows that the study calls (1 without called)
+            "weight": is_called.astype(float),
             "source": "S1",
             "study": STUDY,
             "model_id": MODEL_ID,
@@ -71,6 +96,15 @@ def read_billmann(
     held = set(holdout)
     fit = ~(out["gene_a"].isin(held) | out["gene_b"].isin(held))
     out["y"] = robust_z(out["y"].to_numpy(), fit.to_numpy(), None)
+    if called:
+        kept = out["weight"] > 0
+        out["y"] = out["y"].where(kept, 0.0)
+        out.attrs.update(
+            called_screen_rows=int(is_called.sum()),
+            called_pairs=int(kept.sum()),
+            called_pairs_sl=int((kept & (out["y"] > 0)).sum()),
+        )
+    out["weight"] = 1.0
     out.attrs.update(
         file=FILE,
         sheet=SHEET,

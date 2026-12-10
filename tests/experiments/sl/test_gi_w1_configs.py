@@ -4,7 +4,12 @@ import pytest
 
 from src.experiments.sl import embedding
 
-CONFIGS = sorted(Path("configs/sl").glob("gi_w1_*.yaml"))
+CONFIGS = sorted(
+    [
+        *Path("configs/sl").glob("gi_w1_*.yaml"),
+        *Path("configs/sl").glob("gi_static_*.yaml"),
+    ]
+)
 
 
 def test_every_wave_1_arm_is_there():
@@ -17,6 +22,9 @@ def test_every_wave_1_arm_is_there():
         "gi_w1_decoupled_context",
         "gi_w1_decoupled_full",
         "gi_w1_decoupled_full_max",
+        # GI-definition design §5.3: the base plus the static term alone
+        "gi_static_called",
+        "gi_static_no_hap1",
     }
 
 

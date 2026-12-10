@@ -11,9 +11,14 @@ cross entropy (``neg_gi``, ``bg``, ``pos_gi``; its table holds the degree-matche
 background rows) times ``lambda_s3``; S4 MSE on the 64 response PCs times ``lambda_s4``.
 
 - ``--holdout`` (seed 0): train on the rows with neither gene in the fixed holdout genes
-  of the sources step (every head), early-stop on Head S1's loss over its rows that
-  touch a holdout gene, and write ``static/<variant>/{epochs.json, manifest.json}``:
-  the epoch count ``E*`` and the telemetry of the best epoch on those rows.
+  of the sources step and with no pair of the pair holdout (every head), early-stop on
+  Head S1's loss over the rows of the pair holdout, and write
+  ``static/<variant>/{epochs.json, manifest.json}``: the epoch count ``E*`` and the
+  telemetry of the best epoch on those rows, and on the rows that touch a holdout gene
+  (``gene_holdout``). The pair holdout (GI-definition design
+  ``docs/specs/2026-12-10-sl-gi-definition-design.md`` §5.3, local) is a fixed
+  ``train.pair_holdout_share`` of Head S1's pairs without a holdout gene, each with
+  its rows of every study: both genes of such a pair have training rows.
 - otherwise: train on every row for ``E*`` epochs and write
   ``static/<variant>/seed{s}/{keys.parquet, z_pair.npy, encoder.pt, manifest.json}``
   for the benchmark keys and the keys of sources C1 and C2.
@@ -48,7 +53,7 @@ from src.experiments.sl.gi_pretrain import (
     read_manifest,
     write_manifest,
 )
-from src.experiments.sl.gi_sources import stage_one_axis
+from src.experiments.sl.gi_sources import HOLDOUT_SEED, stage_one_axis
 from src.experiments.sl.second_order import KEY_COLUMNS, pair_keys
 from src.model.sl_second_order import PAIR_WIDTH, StaticPairEncoder, tail_huber
 
@@ -112,10 +117,13 @@ def read_heads(
     genes: Sequence[str],
     lookup: Callable[[pd.DataFrame, str], np.ndarray],
     holdout: frozenset[str] | None,
-) -> tuple[dict[str, Rows], Rows | None]:
-    """The training rows of each head (only its tables are opened) and, with a
-    ``holdout``, Head S1's rows that touch a holdout gene (every head's training rows
-    then have neither gene in it)."""
+    s1_table: str = "S1",
+    pair_share: float | None = None,
+) -> tuple[dict[str, Rows], dict[str, Rows] | None]:
+    """The training rows of each head (only its tables are opened; Head S1's is
+    ``s1_table``) and, with a ``holdout``, Head S1's held rows: ``genes``, those that
+    touch a holdout gene, and ``pairs``, those of a fixed ``pair_share`` of the other
+    pairs (every head's training rows then have no holdout gene and no such pair)."""
     at = pd.Index(genes)
     tables = {}
     for head in heads:
@@ -128,8 +136,9 @@ def read_heads(
                 raise ValueError(f"{root}: S4_residuals.npy and S4_keys.parquet differ")
             weight = np.ones(len(frame), dtype=np.float32)
         else:
+            table = s1_table if head == "S1" else head
             frame = pd.read_parquet(
-                root / f"{head}.parquet", columns=["gene_a", "gene_b", "y", "weight"]
+                root / f"{table}.parquet", columns=["gene_a", "gene_b", "y", "weight"]
             )
             weight = frame["weight"].to_numpy(dtype=np.float32)
             y = frame["y"].to_numpy(dtype=np.float32)
@@ -147,11 +156,23 @@ def read_heads(
     held = None
     if holdout is not None:
         is_held = np.isin(np.asarray(genes), sorted(holdout))
+        held = {}
         for head, rows in tables.items():
             touch = is_held[rows.a] | is_held[rows.b]
             if head == "S1":
-                held = rows.take(touch)
+                held["genes"] = rows.take(touch)
             tables[head] = rows.take(~touch)
+        pairs = np.unique(tables["S1"].a * len(genes) + tables["S1"].b)
+        chosen = np.random.default_rng(HOLDOUT_SEED).choice(
+            pairs, round(pair_share * len(pairs)), replace=False
+        )
+        for head, rows in tables.items():
+            inside = np.isin(rows.a * len(genes) + rows.b, chosen)
+            if head == "S1":
+                held["pairs"] = rows.take(inside)
+            tables[head] = rows.take(~inside)
+        if not all(len(rows.y) for rows in held.values()):
+            raise ValueError(f"{root}: a holdout of Head S1 without a row")
     empty = [head for head, rows in tables.items() if len(rows.y) == 0]
     if empty:
         raise ValueError(f"heads without a training row: {empty}")
@@ -410,14 +431,22 @@ def run(
         raise ValueError(f"{rel_root}: relations.npy and keys.parquet differ")
     lookup = key_lookup(keys)
     holdout_genes = frozenset(sources_manifest["holdout_genes"]) if holdout else None
-    tables, held = read_heads(src, heads, genes, lookup, holdout_genes)
+    tables, held = read_heads(
+        src,
+        heads,
+        genes,
+        lookup,
+        holdout_genes,
+        config["s1_tables"][variant],
+        train["pair_holdout_share"],
+    )
     sources = gene_sources(config, genes, device)
     check_covered(
         sources,
         genes,
         *(
             x
-            for rows in [*tables.values(), *([held] if held is not None else [])]
+            for rows in [*tables.values(), *(held or {}).values()]
             for x in (rows.a, rows.b)
         ),
     )
@@ -441,6 +470,7 @@ def run(
     payload = base_payload(config, seed) | {
         "variant": variant,
         "heads": heads,
+        "s1_table": config["s1_tables"][variant],
         "relations": str(rel_root),
         "relations_sha256": file_sha256(rel_root / "relations.npy"),
         "rows": counts,
@@ -455,12 +485,13 @@ def run(
         )
 
     if holdout:
-        y = torch.from_numpy(held.y)
+        stop = held["pairs"]
+        y = torch.from_numpy(stop.y)
         best, best_state, history, waited = math.inf, None, [], 0
         for number in range(1, int(train["max_epochs"]) + 1):
             train_loss = epoch()
             pred = apply(
-                model, sources, relations, held.a, held.b, held.rel, batch, "S1"
+                model, sources, relations, stop.a, stop.b, stop.rel, batch, "S1"
             )
             held_loss = float(_huber(torch.from_numpy(pred), y, loss, None))
             history.append(
@@ -481,24 +512,34 @@ def run(
                 if waited >= train["patience"]:
                     break
         model.load_state_dict(best_state)
-        pred = apply(model, sources, relations, held.a, held.b, held.rel, batch, "S1")
-        shuffle = np.random.default_rng(seed).permutation(len(held.y))
-        control = apply(
-            model,
-            sources,
-            relations,
-            held.a,
-            held.b[shuffle],
-            held.rel[shuffle],
-            batch,
-            "S1",
-        )
+
+        def measured(rows: Rows) -> dict[str, float]:
+            pred = apply(
+                model, sources, relations, rows.a, rows.b, rows.rel, batch, "S1"
+            )
+            shuffle = np.random.default_rng(seed).permutation(len(rows.y))
+            control = apply(
+                model,
+                sources,
+                relations,
+                rows.a,
+                rows.b[shuffle],
+                rows.rel[shuffle],
+                batch,
+                "S1",
+            )
+            return telemetry(pred, rows.y, control, loss["tau_static"])
+
         record = {
             "epochs": epochs,
             "holdout_loss": best,
-            **telemetry(pred, held.y, control, loss["tau_static"]),
-            "holdout_rows": len(held.y),
-            "holdout_genes": len(holdout_genes),
+            **measured(stop),
+            "holdout_rows": len(stop.y),
+            "gene_holdout": {
+                **measured(held["genes"]),
+                "rows": len(held["genes"].y),
+                "genes": len(holdout_genes),
+            },
             "history": history,
         }
         root.mkdir(parents=True, exist_ok=True)

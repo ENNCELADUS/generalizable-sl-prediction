@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data.builders.gi_sources.common import GI_COLUMNS
 from src.experiments.sl import gi_pretrain, gi_sources
@@ -72,3 +73,39 @@ def test_build_writes_every_table_and_sorts_head_s1(tmp_path, monkeypatch):
     assert manifest["tables"]["C1"]["dropped_off_axis"] == 1
     assert len(manifest["holdout_genes"]) == 0  # round(0.1 * 4) genes
     gi_pretrain.read_manifest(root, gi_pretrain.base_payload(config, None))
+
+
+def test_s1_tables_replace_or_drop_the_hap1_rows(tmp_path, monkeypatch):
+    config = gi_pretrain.load_config(gi_pretrain.Path("configs/sl/gi_pretrain_w1.yaml"))
+    config["paths"] = {**config["paths"], "out": str(tmp_path)}
+    root = tmp_path / "gi_sources"
+    payload = gi_pretrain.base_payload(config, None) | {"holdout_genes": ["DDD"]}
+    gi_pretrain.write_manifest(root, payload)
+    hap1 = _table([("AAA", "BBB", 3.0), ("AAA", "CCC", 0.4)], "S1", "Billmann2026")
+    other = _table([("CCC", "DDD", 2.0)], "S1", "Other2020", "ACH-2")
+    pd.concat([hap1, other], ignore_index=True).to_parquet(root / "S1.parquet")
+    for name in ("human_mapper", "gene_axis", "stage_one_axis"):
+        monkeypatch.setattr(gi_sources, name, lambda *a: None)
+    seen = {}
+
+    def read(*args, called):
+        seen["holdout"], seen["called"] = args[3], called
+        out = hap1.assign(y=[3.0, 0.0])
+        out.attrs = {"called_pairs": 1}
+        return out
+
+    monkeypatch.setattr(gi_sources, "read_billmann", read)
+    gi_sources.s1_tables(config)
+    assert seen == {"holdout": frozenset({"DDD"}), "called": True}
+    called = pd.read_parquet(root / "S1_called.parquet")
+    assert called["y"].tolist() == [3.0, 0.0, 2.0]
+    assert pd.read_parquet(root / "S1_no_hap1.parquet")["study"].tolist() == [
+        "Other2020"
+    ]
+    record = json.loads((root / "s1_tables.json").read_text())
+    assert record["S1_called"]["rows_by_study"] == {"Billmann2026": 2, "Other2020": 1}
+    assert record["S1_called"]["Billmann2026"] == {"called_pairs": 1}
+    # other HAP1 pairs than those of S1.parquet are refused
+    monkeypatch.setattr(gi_sources, "read_billmann", lambda *a, called: hap1.head(1))
+    with pytest.raises(ValueError, match="HAP1 pairs differ"):
+        gi_sources.s1_tables(config)

@@ -1111,6 +1111,19 @@ hpc/run.sh sl-baselines configs/sl/benchmark_gi_w1.yaml --run-id benchmark_gi_w1
 
 ### GI-definition design
 
+The static pair encoder on the study's own GI calls, with a holdout of pairs (design §5.3; SL protocol §21.2): two
+more tables of Head S1, the epoch count of each variant, the pair table of each seed, then the two arms (the base plus
+the static pair embedding alone) at three seeds:
+
+```bash
+C=configs/sl/gi_pretrain_w1.yaml
+hpc/run.sh sl-gi-pretrain $C --steps s1_tables
+for V in called no_hap1; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed 0 --holdout --device cuda; done
+for V in called no_hap1; do for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --steps static --variant $V --seed $N --device cuda; done; done
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag gi_definition configs/sl/gi_static_*.yaml; done
+```
+
+
 The first-order share of the labels and of a model's score (design §5.2; `src.experiments.sl.first_order`, CPU, no
 training): from one finished harness run, on the training and validation lines.
 
