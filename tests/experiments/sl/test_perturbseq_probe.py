@@ -54,6 +54,7 @@ def test_the_probe_finds_a_planted_pair_signal_and_the_control_does_not():
     blocks = {
         "genes": rng.normal(size=(len(a), 8)),
         "relations": rng.normal(size=(len(a), 3)),
+        "fitness": rng.normal(size=(len(a), 2)),
     }
     own = np.full(genes, -1)
     blocks["response_gene"], blocks["response_pair"] = probe.response_features(

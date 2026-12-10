@@ -16,7 +16,10 @@ Rows: the pairs of the map with a response profile for both genes. Feature block
   and product (the profile as a measured gene embedding);
 - ``response_pair``: the cosine of the two profiles, the change of each gene's
   expression after the knockdown of the other (their sum and their minimum) and the
-  Jaccard overlap of the ``TOP`` genes that respond most.
+  Jaccard overlap of the ``TOP`` genes that respond most;
+- ``fitness``: the measured GeneEffect of each gene in K-562, as sum and product. A
+  diagnostic only (GeneEffect is no input of a model of this work): it shows how
+  much of the response block's gain is the single-gene fitness of the line.
 
 Models (``MODELS``), with two estimators (``ESTIMATORS``): linear (a ridge on ``y``
 for the Spearman on the held rows, a logistic regression on the tail
@@ -49,6 +52,7 @@ from sklearn.preprocessing import StandardScaler
 
 from src.data.builders.gi_sources.common import guard_lines
 from src.data.builders.gi_sources.replogle_k562 import K562, read_profiles
+from src.data.depmap import depmap_symbol
 from src.data.io import write_json, write_text
 from src.experiments.config import read_yaml
 from src.experiments.sl.embedding import read_sources
@@ -76,6 +80,17 @@ MODELS = {
         "shuffled_pair",
     ),
     "Response features alone": ("response_gene", "response_pair"),
+    "+ measured GeneEffect of each gene (a diagnostic)": (
+        "genes",
+        "relations",
+        "fitness",
+    ),
+    "+ measured GeneEffect and response profile of each gene": (
+        "genes",
+        "relations",
+        "fitness",
+        "response_gene",
+    ),
 }
 BASE = "Gene sources and pair relations"
 ESTIMATORS = ("linear", "boosted trees")
@@ -293,6 +308,12 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
     blocks["response_gene"], blocks["response_pair"] = response_features(
         values, own, a, b
     )
+    effect = pd.read_csv(paths["gene_effect"], index_col=0).loc[K562]
+    effect.index = [depmap_symbol(column) for column in effect.index]
+    effect = effect.reindex(at)
+    blocks["fitness"] = symmetric(
+        effect.fillna(effect.mean()).to_numpy()[:, None], a, b
+    )
     other = np.random.default_rng(SEED).permutation(len(at))
     blocks["shuffled_gene"], blocks["shuffled_pair"] = response_features(
         values[other], own, a, b
@@ -309,6 +330,7 @@ def run(gi: Mapping[str, Any], h5ad: Path, out: Path) -> dict[str, Any]:
         "cells_per_gene_median": float(np.median(profiles["cells"])),
         "expression_columns": int(finite.sum()),
         "columns_not_finite": int((~finite).sum()),
+        "genes_without_geneeffect": int(effect.isna().sum()),
         "tail": tail,
         "features": {name: int(block.shape[1]) for name, block in blocks.items()},
         "holdouts": probe(blocks, y, y >= tail, a, b, len(at)),
