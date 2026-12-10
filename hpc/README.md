@@ -1128,7 +1128,8 @@ base model's pair head on the reference input.
 
 ```bash
 .venv-tx1/bin/python -m src.experiments.sl.gi_base_check outputs/sl/embedding/objective_soft_target_full_same_line_seed0_soft_full \
-  configs/sl/gi_pretrain_w1.yaml --out outputs/sl/gi_base_check/objective_soft_target_full_same_line_seed0.json
+  configs/sl/objective_soft_target_full_same_line.yaml configs/sl/gi_pretrain_w1.yaml \
+  --out outputs/sl/gi_base_check/objective_soft_target_full_same_line_seed0.json
 ```
 
 

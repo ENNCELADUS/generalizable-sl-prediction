@@ -12,7 +12,10 @@ correlation and the AUPRC of the SL tail (``y >= loss.tau_static``), as
 ``gi_static.telemetry`` does for the encoder. The SL model trained on the labels of
 the single-line benchmark studies, so only the HAP1 rows are new to it.
 
-``python -m src.experiments.sl.gi_base_check RUN_DIR GI_CONFIG --out FILE.json``"""
+``python -m src.experiments.sl.gi_base_check RUN_DIR CONFIG GI_CONFIG --out FILE.json``
+(``CONFIG``: the run's ``sl_embedding`` config file as the current code reads it; the
+config that an older run stored can lack a key that the code now needs. The weights
+must fit the model of that config, and the stored seed replaces its seed.)"""
 
 from __future__ import annotations
 
@@ -87,12 +90,14 @@ def measured(score: np.ndarray, y: np.ndarray, tail: float) -> dict[str, float]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path, help="a finished sl-embedding run")
+    parser.add_argument("config", type=Path, help="the run's sl_embedding config")
     parser.add_argument("gi_config", type=Path, help="the sl_gi_pretrain config")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     saved = torch.load(args.run_dir / "best.pt", map_location="cpu")
-    config = saved["config"]
+    config = embedding.load_config(args.config)
+    config["seed"] = saved["config"]["seed"]
     if config["model"]["second_order"] is not None or config["model"]["pair_channels"]:
         raise ValueError(f"{args.run_dir}: a model with pair inputs has no such score")
     data, _, _ = embedding.load_data(config, torch.device(args.device))
