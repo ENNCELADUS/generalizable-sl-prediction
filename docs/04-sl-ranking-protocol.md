@@ -1496,8 +1496,8 @@ the earlier default (§11). Two seeds of it agree at 0.675 / 0.722 in a line, as
 
 ## 19. Second-order identification: line × pair structure from the stage-one fit lines (2026-12-06)
 
-Design and plan (local): `docs/specs/2026-12-06-sl-second-order-identification-design.md`,
-`docs/specs/2026-12-06-sl-second-order-identification-plan.md`. The question: the 80 training lines cannot teach
+Design (local, trimmed to a record on 2026-12-10; its plan was removed): `docs/specs/2026-12-06-sl-second-order-identification-design.md`.
+The question: the 80 training lines cannot teach
 which pairs change with the line, so can structure that is estimated on the 928 stage-one fit lines enter
 the pair score through a few scalars? The seam is `model.pair_channels` (`src/model/sl_embedding.py`,
 `src/experiments/sl/embedding.py`): a named cache of line × pair values, each pair centred on its mean over the
@@ -1834,21 +1834,24 @@ Exploratory test-set stratum diagnostic from the Revision 2 benchmark harnesses 
 | Wave 2R: DNA-gated paralog arm, clean Stack-Large reporters | 0.537 | 0.556 | 0.129 / 0.232 | 0.404 / 0.197 |
 | Wave 2R Diagnostic: DNA-gated paralog arm, measured GeneEffect | 0.537 | 0.557 | 0.127 / 0.233 | 0.397 / 0.191 |
 
-What the two Oracles and the contrastive holdout establish independently of coverage and beyond first-order signals:
+What the two diagnostics with measured GeneEffect (the Oracles) and the contrastive holdout show. Wording corrected on
+2026-12-10: this item said "confirmed non-first-order mechanisms"; the numbers are the same, and none of them is a
+held-out interval above 0.
 
-1. **Confirmed non-first-order mechanisms and designs:**
-   - *Third-party pathway/complex reporters carry real second-order context signal:* excluding $A$, $B$, and their
-     paralogs, clean measured reporters learn seed-consistent positive weights and raise every test metric (`0.536 →
-     0.538`) and held-out cross-line ordering (`0.605/0.500 → 0.617/0.509`).
-   - *Mechanism stratification is required:* Oracle weights order monotonically across mechanisms (`comb_paralog` +0.24
+1. **Patterns in the trained weights (a fit on the training lines; no held-out interval is above 0):**
+   - *Third-party pathway/complex reporters:* excluding $A$, $B$, and their paralogs, clean measured reporters learn
+     positive weights of one sign at three seeds. The test score moves `0.536 → 0.538` (+0.001 [−0.001, +0.004], §19.3)
+     and the held-out cross-line ordering `0.605/0.500 → 0.617/0.509`, inside the spread of the seeds (§19.3). This does
+     not establish a second-order signal in held-out lines.
+   - *The weights differ by mechanism:* Oracle weights order monotonically across mechanisms (`comb_paralog` +0.24
      > `comb_other` +0.17 > `anchor` +0.06), and deployable Stack reporters flip sign on `anchor` (`−0.18..−0.13`) vs
      combinatorial pairs (`+0.11..+0.20`).
-   - *Paralog buffering obeys a multiplicative AND-gate:* `rep_mean × frac_other_lost` receives 3.5–3.7× the weight of
-     standalone DNA partner loss (`+0.16..+0.20` vs `+0.04..+0.06` Oracle; `+0.19..+0.24` vs `+0.05..+0.08` Stack) with
-     zero sign cancellation.
-   - *Strict multiple-testing control (BH-FDR) is mandatory:* removing false positives (~10 → 0.1 FP/pair) and
-     stratifying turned the Oracle from net harmful on test (`−0.004`, cross-line ordering `0.590/0.494`) to net
-     positive (`+0.001`, `0.617/0.509`).
+   - *The product term for paralog loss has the larger weight:* `rep_mean × frac_other_lost` receives 3.5–3.7× the
+     weight of standalone DNA partner loss (`+0.16..+0.20` vs `+0.04..+0.06` Oracle; `+0.19..+0.24` vs `+0.05..+0.08`
+     Stack) with zero sign cancellation. The arm's test gain is +0.001 [−0.001, +0.002] (§19.4).
+   - *Multiple-testing control (BH-FDR) and stratification:* removing false positives (~10 → 0.1 FP/pair) and
+     stratifying moved the Oracle on test from `−0.004` (cross-line ordering `0.590/0.494`) to `+0.001`
+     (`0.617/0.509`); both intervals hold 0.
 2. **Falsified hypotheses and structural limits:**
    - *Observational natural-loss in DepMap does not identify third-order `(A, B, c)` interactions:* once additive main
      effects are separated, holdout interaction prediction fails from epoch 1 (`MSE/zero = 1.0071`, `Pearson = −0.0090`),
