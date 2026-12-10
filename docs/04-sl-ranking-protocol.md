@@ -2420,3 +2420,50 @@ GeneEffect).
   replicate (measured above), the scale fitted before the pair holdout (a median over 3 million pairs), Diehl 2021
   in both arms (equal in both), the draw of held pairs by gene position (the axis is fixed), the anchor flag of other
   studies' rows in the check (the HAP1 rows are combinatorial).
+
+### 21.3 The K-562 Perturb-seq probe (no SL training)
+
+Design §5.4. Question: do measured single-gene expression responses rank the strong negative tail of a fitness GI
+map above gene features alone? K-562 (a training line) has both with CRISPRi: the genome-wide Perturb-seq of
+Replogle 2022 ([card](data/replogle-k562-gwps.md); the file was on the H20 already) and the GI map of Horlbeck 2018
+(the 92,235 pairs of 430 genes in Head S1's table; the target is positive for SL, the tail is a target >= 1.5, 9.2%
+of the rows). Code `src.experiments.sl.perturbseq_probe` (`cc1e36e`); record `results/sl_gi_definition/perturbseq_probe/`.
+
+Rows: the 88,831 pairs of the 422 genes with cells (median 129 cells for a gene). Features of a pair: the gene
+sources of the SL model (16 principal components of each, sum and product of the two genes) and the 13 pair relations
+of the static pair encoder (the base); the response profile of each gene (its norm, the change of the target gene, 16
+principal components; sum and product); the response of the pair (cosine of the two profiles, the change of each gene
+after the knockdown of the other, the overlap of the 100 genes that respond most). Two estimators: linear (ridge,
+logistic regression) and boosted trees. Two holdouts with five folds: of pairs, and of genes (a held row touches a
+held gene; no fit row has one). Control: each gene gets the profile of another gene. A diagnostic: the measured
+GeneEffect of each gene in K-562 (no input of a model of this work).
+
+**Table 21.6.** Tail AUPRC of the Horlbeck 2018 K-562 map on held rows, boosted trees, mean of five folds, and the
+row minus the base with the range over the folds. The share of tail rows is 0.092 / 0.091.
+
+| Features | Holdout of pairs | minus the base | Holdout of genes | minus the base |
+| --- | ---: | ---: | ---: | ---: |
+| Gene sources and pair relations (the base) | 0.242 | | 0.170 | |
+| + response profile of each gene | 0.263 | +0.021 [+0.010, +0.038] | 0.186 | +0.016 [+0.004, +0.024] |
+| + response of the pair also | 0.262 | +0.021 [+0.010, +0.026] | 0.186 | +0.016 [+0.005, +0.025] |
+| + response, profiles of other genes (control) | 0.242 | +0.000 [−0.008, +0.009] | 0.170 | −0.000 [−0.008, +0.007] |
+| Response features alone | 0.225 | −0.017 [−0.038, +0.002] | 0.159 | −0.011 [−0.021, +0.000] |
+| + measured GeneEffect of each gene (diagnostic) | 0.245 | +0.004 [−0.001, +0.011] | 0.174 | +0.004 [−0.000, +0.009] |
+| + measured GeneEffect and response profile | **0.269** | +0.027 [+0.015, +0.038] | **0.187** | +0.016 [+0.006, +0.029] |
+
+The Spearman correlation of a regression on the GI score moves the same way: 0.328 to 0.356 on the holdout of pairs
+(control 0.338), 0.227 to 0.244 on the holdout of genes (control 0.228). With the linear estimators the base has a
+tail AUPRC of 0.151 / 0.129 and the response profile adds +0.012 / +0.005 (control +0.008 / +0.000).
+
+- **Measured responses hold a part of the fitness GI of their line.** Alone they rank the tail at 0.225 / 0.159
+  against a share of 0.092, near the gene sources and pair relations (0.242 / 0.170). Added to these they give +0.021
+  on held pairs and +0.016 on held genes, above 0 in each fold, and the control gives 0.000.
+- **The gain is small**: 9% of the base's tail AUPRC, in the best case (a measured response, in the same line, with
+  the same method).
+- **It is the profile of each gene, not the features of the pair.** The cosine of the two profiles, the cross
+  changes and the overlap add nothing to the profiles (+0.000), and a linear reader gets little.
+- **It is not the single-gene fitness of the line.** The measured GeneEffect of K-562 adds +0.004, and the response
+  profile adds +0.016 to +0.023 beside it.
+- **Reading.** The route is not closed and it is not a large source. The two next steps of the design are each a new
+  decision of the user: the same test in hTERT RPE-1, and the measured response replaced by the response that a
+  virtual-cell model predicts. A predicted response in an unseen line has this measured gain as its upper limit.
