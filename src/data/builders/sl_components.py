@@ -205,6 +205,14 @@ def read_horlbeck(raw: Path) -> pd.DataFrame:
     return out[["line", "a", "b", *VALUES, *REPLICATES]].dropna(subset=VALUES)
 
 
+#: What each study's own score is, beside the additive residual F_AB - F_A - F_B.
+NULL_MODEL = {
+    "Flister2025_hybrid": "additive: Observed - Expected_A - Expected_B, as a z",
+    "EsmaeiliAnvar2024": "additive: pair LFC - LFC_A - LFC_B (dLFC)",
+    "Ito2021": "GEMINI (a variational model of the guide pairs); higher is SL",
+    "Klingbeil2024": "GEMINI of each domain construct; higher is SL",
+    "Horlbeck2018": "deviation from a quadratic fit of the single phenotypes",
+}
 READERS = {
     "Flister2025_hybrid": read_flister_hybrid,
     "EsmaeiliAnvar2024": read_esmaeili,
@@ -251,6 +259,7 @@ def components(
             "labelled_rows": len(part),
             "rows": len(joined),
             "lines": int(joined["model_id"].nunique()),
+            "null_model": NULL_MODEL[study],
         }
     table = pd.concat(frames, ignore_index=True)
     if not np.isfinite(table[VALUES].to_numpy()).all():
