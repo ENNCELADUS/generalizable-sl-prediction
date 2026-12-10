@@ -1635,8 +1635,10 @@ def screen_components(
         raise ValueError(f"{root}: no training row has components")
     by_screen = joined.groupby("list_id", sort=True)
     scale = by_screen["f_ab"].transform(
-        lambda v: max(1.4826 * (v - v.median()).abs().median(), 1e-6)
+        lambda v: 1.4826 * (v - v.median()).abs().median()
     )
+    if (scale <= 0).any():
+        raise ValueError(f"{root}: the double values of a screen have a MAD of 0")
     residual = (joined["f_a"] + joined["f_b"] - joined["f_ab"]).groupby(
         joined["list_id"]
     )
@@ -2352,6 +2354,8 @@ def fit_pairs(
     )  # fmt: skip
     if pairs.components is not None:
         # the scalars of each screen and the readout: no part of the model
+        # shortcut: the head's scalars are not set back with the model at a phase's
+        # chosen epoch (the head scores nothing); restore them too if an arm is kept
         optimizer.add_param_group(
             {"params": list(pairs.components.parameters()), "weight_decay": 0.0}
         )

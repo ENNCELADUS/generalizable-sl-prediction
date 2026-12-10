@@ -3682,3 +3682,24 @@ def test_the_components_configs_load():
     for name in ("targets", "targets_w03", "residual", "residual_w03"):
         config = embedding.load_config(Path(f"configs/sl/components_{name}.yaml"))
         assert config["stage_two"]["screen_components"]["holdout_share"] == 0.2
+
+
+def test_the_components_head_subtracts_the_pair_term_from_the_two_single_terms():
+    from src.model.sl_second_order import ScreenComponents
+
+    # F_A = -1, F_B = -3, F_AB = -6: the additive residual is +2 (SL)
+    values = torch.tensor([[-1.0, -3.0, -6.0, 2.0]])
+    head = ScreenComponents(values, torch.tensor([0]), 1, "components", 2)
+    with torch.no_grad():
+        head.readout.weight.copy_(torch.tensor([[1.0, 0.0]]))
+        head.readout.bias.zero_()
+    vectors = lambda at: (torch.tensor([[-1.0, 9.0]]), torch.tensor([[-3.0, 9.0]]))  # noqa: E731
+    at = torch.tensor([0])
+    assert head.loss(at, torch.tensor([2.0]), vectors).item() == 0.0
+    # another sign of the pair term, or the two genes in the other order, has a loss
+    assert head.loss(at, torch.tensor([-2.0]), vectors).item() > 0.0
+    swapped = lambda at: vectors(at)[::-1]  # noqa: E731
+    assert head.loss(at, torch.tensor([2.0]), swapped).item() > 0.0
+    residual = ScreenComponents(values, torch.tensor([0]), 1, "residual", 2)
+    assert residual.loss(at, torch.tensor([2.0]), None).item() == 0.0
+    assert residual.loss(at, torch.tensor([-2.0]), None).item() > 0.0

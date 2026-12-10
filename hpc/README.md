@@ -1151,3 +1151,36 @@ The K-562 Perturb-seq probe (design §5.4; SL protocol §21.3; CPU, no training)
 OMP_NUM_THREADS=16 .venv-tx1/bin/python -m src.experiments.sl.perturbseq_probe configs/sl/gi_pretrain_w1.yaml \
   --h5ad data/sl_dependency_v0/raw/replogle/K562_gwps_normalized_singlecell_01.h5ad --out outputs/sl/perturbseq_probe/k562_horlbeck2018
 ```
+
+The components table (design §5.5; SL protocol §21.4): F_A, F_B and F_AB of each benchmark row of the training lines
+in the five studies whose raw file holds them (`src/data/builders/sl_components.py`), with its telemetry
+(`components.md`). CPU:
+
+```bash
+.venv-tx1/bin/python -m src.experiments.sl.components configs/sl/gi_pretrain_w1.yaml --raw data \
+  --stage-one outputs/sl/embedding/objective_soft_target_full_same_line_seed0_soft_full/predictions.parquet --out data/sl_studies/components_v1
+```
+
+The components head (design §5.6; SL protocol §21.5): the default with `stage_two.screen_components` (an extra loss
+on the rows of the table; forms `residual` and `components`, weights 0.1 and 0.3 at seed 0, then three seeds of the
+weight that validation chooses), the two reports, and how the SL score follows the screens' own values:
+
+```bash
+hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 --tag gi_definition configs/sl/components_*.yaml
+for s in 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag gi_definition configs/sl/components_residual.yaml configs/sl/components_targets_w03.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_gi_components.yaml --run-id late_fusion_gi_components_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_gi_components.yaml --run-id benchmark_gi_components_seeds012
+.venv-pie/bin/python -m src.experiments.sl.components_agreement data/sl_studies/components_v1 --holdout-share 0.2 \
+  --run "Default=outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct" \
+  --run "Residual as a target=outputs/sl/embedding/components_residual_seed0_gi_definition" --out outputs/sl/gi_base_check/components_agreement.md
+```
+
+The Billmann label arm (design §5.7; SL protocol §21.6): a label table beside the benchmark's
+(`data/sl_studies/benchmark_v2_billmann/`: the benchmark's rows, then the 298 HAP1 screens of Billmann 2026 as one
+more training study), then the default on it at three seeds:
+
+```bash
+hpc/run.sh sl-gi-pretrain configs/sl/gi_pretrain_w1.yaml --steps labels
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus $s --seed $s --tag gi_definition configs/sl/labels_billmann.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_gi_components.yaml --run-id late_fusion_gi_components_seeds012
+```
