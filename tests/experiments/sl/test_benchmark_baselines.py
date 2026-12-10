@@ -808,7 +808,7 @@ def test_the_objective_configs_load_and_name_three_seeds_of_each_arm():
 
     root = Path("configs/sl")
     arms = sorted(p.stem for p in root.glob("objective_*.yaml"))
-    assert len(arms) == 6
+    assert len(arms) == 7
     base = load_arm(root / "encoder_stack_decoupled.yaml")
     for arm in arms:  # each arm changes stage two of the default alone
         config = load_arm(root / f"{arm}.yaml")
@@ -822,4 +822,4 @@ def test_the_objective_configs_load_and_name_three_seeds_of_each_arm():
     report = late_fusion.load_config(root / "late_fusion_objective.yaml")["runs"]
     assert len(report) == 6 and all(len(seeds) == 3 for seeds in report.values())
     full = late_fusion.load_config(root / "late_fusion_soft_target_full.yaml")["runs"]
-    assert len(full) == 4 and all(len(seeds) == 3 for seeds in full.values())
+    assert len(full) == 5 and all(len(seeds) == 3 for seeds in full.values())

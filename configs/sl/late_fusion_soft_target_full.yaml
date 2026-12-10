@@ -1,7 +1,7 @@
 # Root-cause improvement plan, the full soft target (SL protocol §20.4): the default, the calibrated soft target and the
-# two arms with a graded target (`--tag soft_full`), the mean of seeds 0 to 2, each against the calibrated soft
+# three arms with a graded target (`--tag soft_full`), the mean of seeds 0 to 2, each against the calibrated soft
 # target. No model is trained.
-# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_full_seeds012` (CPU)
+# `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_same_line_seeds012` (CPU)
 kind: sl_late_fusion
 seed: 0
 output_root: outputs/sl
@@ -29,3 +29,7 @@ runs:
     - outputs/sl/embedding/objective_soft_target_graded_calls_seed0_soft_full/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_graded_calls_seed1_soft_full/scores/embedding.parquet
     - outputs/sl/embedding/objective_soft_target_graded_calls_seed2_soft_full/scores/embedding.parquet
+  Soft target on every row, same-line reference:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_seed0_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_seed1_soft_full/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_seed2_soft_full/scores/embedding.parquet
