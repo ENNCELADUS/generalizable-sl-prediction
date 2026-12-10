@@ -2196,3 +2196,82 @@ mean of three seeds.
   SL in that second study: not-called rows 0.036 (lower half), 0.041, 0.074, 0.069 and 0.106 (top 5%); called rows 0.220
   (weaker half) and 0.366 (stronger half). So the grading of both classes does not rest on agreement between lines, which
   would count a real difference between two lines as noise.
+
+### 20.5 The base since 2026-12-10: the full soft target with the knots of the same-line reference
+
+**The user's decisions (2026-12-10).** (1) The objective is chosen by its soundness for the research story, not by the
+highest score. The calibrated ramp of §20.2 is not sound: only a part of the rows has a soft label. (2) The full soft
+target is the base of the next arms. (3) The pairs whose label differs between lines are not a claim of the model and
+decide nothing.
+
+**Config** (`configs/sl/objective_soft_target_full_same_line.yaml`, `--tag soft_full`): the full soft target of §20.4 with
+the knots from the reference in the same line (the last point of §20.4; bin centres; the lower half of the not-called rows
+at 0, the stronger half of the called rows at 1): not-called rows `[[0.25, 0.0], [0.65, 0.015], [0.875, 0.11], [0.975, 0.21]]`,
+called rows `[[0.25, 0.56], [0.75, 1.0]]`. The reference has 897 called rows in two bins, so the level of the weak calls
+(0.56) is rough. Three seeds, H20 port 30838, code `69a272e`, no failure. Result: Tables 20.8 and 20.9.
+
+### 20.6 The distinct row draw (2026-12-10)
+
+**The sampler of a step** (`embedding.step_lines`, `step_rows`, `conditional.soft_weights`). A step draws 4 of the 80
+training lines evenly with replacement; for each line 1,024 rows with replacement at rates that make each study of the
+line, each screen of a study and the two classes of a screen equal; each line has its own forward pass on its own basal
+input; the loss is the mean over a line's rows, then the mean over the lines; one optimizer step. An epoch is 200 steps.
+2.3% of the training rows are called SL and the median line has 91 called rows, so a called row of the median line is in
+a visit about 5.6 times and a called row of a screen with 14 calls about 37 times. A copy is a weight on the row.
+
+**Literature search** (an Opus subagent, 2026-12-10; three papers read in full text, the others in the abstract). Balancing
+by copies or by weights is the setting in which a model memorizes the small group, and its gain fades over the epochs;
+subsampling the large group does not (Sagawa 2020, arXiv 2005.04345; Idrissi 2022, arXiv 2110.14503; Byrd and Lipton 2019,
+arXiv 1812.03372). Groups equal up to a limit, without repeats below it: Chung 2023 (arXiv 2304.09151). Other remedies
+of the search, not run: smoothed draw rates (Kang 2020; in tension with the low score of the arm without a class ratio,
+§20.1), a higher weight decay, more lines in a step, a ranking loss inside a screen, weight averaging (closed in §14).
+
+**Algorithm** (`stage_two.row_draw: distinct`; `replacement` is the draw above and the value of every other config). A screen
+of a line with S studies, in a study with K screens in the line, has the quota `max(1, round(rows_per_line / (2 S K)))` rows
+of each class. A visit takes `k = min(quota, called rows, not-called rows)` different rows of each class of each screen,
+from a shuffled order that goes on from visit to visit, so every row of a class is used once before one is used again.
+The loss of a step is the mean over every row of its lines. A Codex review of the code against the spec found no defect.
+
+**What it changes on the training rows** (`results/sl_rootcause_w1/distinct_draw_rows_per_visit.txt`): a visit has 315 rows
+in the mean (median 199, from 2 to 1,024; 5 lines have a full visit); the 40 lines with the smallest visits have 0.13 of a
+step's weight (0.50 before).
+
+**Results (2026-12-10; `configs/sl/objective_soft_target_full_same_line_distinct.yaml`, `--tag distinct`, H20 port 30838,
+code `3612cce`; three runs, no failure; record `results/sl_rootcause_w1/distinct_*`).**
+
+**Table 20.8.** Mean of the four metrics, mean over lines, mean of three seeds; the paired difference to the base with a 95%
+bootstrap interval over lines; the same mean on the new pairs, validation / test (7 / 9 lines, no interval); the rank
+correlation of the scores of two seeds in a line, validation / test. Higher is better. The 5 test lines without measured
+GeneEffect decide nothing.
+
+| Model | Validation (17) | Test (16) | Test (5) | Minus the base, validation | Minus the base, test (16) | New pair | Two seeds agree, validation / test |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The earlier default (0/1 target) | 0.540 | 0.536 | 0.493 | −0.006 [−0.014, +0.002] | +0.003 [−0.006, +0.013] | 0.386 / 0.398 | 0.676 / 0.734 |
+| Calibrated ramp (§20.2) | **0.551** | **0.539** | 0.497 | +0.005 [−0.002, +0.012] | +0.006 [−0.003, +0.016] | 0.400 / 0.406 | 0.698 / 0.747 |
+| Full soft target, knots from other lines (§20.4) | 0.543 | 0.534 | 0.498 | −0.003 [−0.008, +0.002] | +0.001 [−0.004, +0.007] | 0.383 / 0.407 | 0.702 / 0.766 |
+| Full soft target, knots from the same line (the base) | 0.546 | 0.533 | **0.501** | — | — | 0.386 / 0.382 | 0.699 / 0.760 |
+| The base with the distinct row draw | 0.546 | 0.529 | 0.494 | +0.000 [−0.011, +0.010] | −0.004 [−0.012, +0.006] | 0.434 / 0.436 | 0.749 / 0.771 |
+
+**Table 20.9.** Every metric on the 16 test lines, then on the 5 test lines without measured GeneEffect.
+
+| Model | nAUPRC (16) | AUROC (16) | Recall (16) | NDCG (16) | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The earlier default (0/1 target) | 0.325 | 0.795 | 0.535 | 0.490 | 0.299 | 0.779 | 0.458 | 0.438 |
+| Calibrated ramp (§20.2) | **0.332** | 0.795 | 0.536 | **0.494** | 0.307 | 0.781 | 0.461 | **0.441** |
+| Full soft target, knots from other lines (§20.4) | 0.320 | 0.797 | **0.537** | 0.484 | 0.304 | 0.783 | 0.467 | 0.440 |
+| Full soft target, knots from the same line (the base) | 0.319 | 0.798 | 0.534 | 0.482 | **0.310** | 0.782 | **0.470** | **0.441** |
+| The base with the distinct row draw | 0.313 | **0.802** | 0.526 | 0.475 | 0.294 | **0.793** | 0.466 | 0.423 |
+
+- **The base is equal to the earlier default and to the calibrated ramp within the intervals** (the default minus the base
+  −0.006 [−0.014, +0.002] on validation, +0.003 [−0.006, +0.013] on test).
+- **The distinct row draw does not change the score over every pair**: +0.000 [−0.011, +0.010] on validation and −0.004 [−0.012, +0.006]
+  on the 16 test lines. AUROC rises (0.798 to 0.802) and the three metrics of the top fall by 0.006 to 0.008 on test.
+- **It lowers the memory of the training rows.** The mean of the four metrics on the training lines falls from 0.746 to
+  0.669 with the same validation score, and the whole-model phase has its best epoch at 2 to 5 (8 to 13 before).
+- **Two seeds agree more**: 0.749 / 0.771 against 0.699 / 0.760 for the base and 0.676 / 0.734 for the earlier default.
+- **The new pairs are higher in the mean, and it is not established**: 0.434 / 0.436 against 0.386 / 0.382 (AUROC 0.69 to
+  0.75 and 0.65 to 0.71). By seed the gain is positive in 4 of 6 contrasts, and one seed carries the validation gain
+  (+0.166 [+0.007, +0.451]; the others −0.014 and −0.009; test +0.011, +0.095, +0.057, every interval holds 0).
+- **Cost:** the lines with few called rows have less weight than in the metric's average, and a step has a third of the
+  rows. The run time is the same (7 to 9 minutes).
+
