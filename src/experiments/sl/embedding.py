@@ -183,7 +183,12 @@ do not change. ``stage_two.mining`` (``null`` for none;
 (``mining_telemetry``); the warm-up starts again in each phase of stage two.
 ``stage_two.line_draw``: ``line``, a step draws its lines evenly; ``study``, it draws
 a study evenly and then one of the study's training lines (the rows of the drawn line
-are still those of all its studies). ``stage_two.focal_gamma`` (``null`` for none): the
+are still those of all its studies). ``stage_two.row_draw``: ``replacement``, the
+rows of a drawn line at the benchmark's rates with replacement; ``distinct``, a
+quota of different rows of each class of each screen, with no copy of a row in a
+visit, and the loss of a step the mean over every row of its lines
+(``distinct_rows``; needs ``mining: null`` and ``line_term: null``).
+``stage_two.focal_gamma`` (``null`` for none): the
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
 
@@ -299,7 +304,7 @@ SECTIONS = {
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "cross_line",
-                  "soft_target", "mining", "line_draw", "focal_gamma",
+                  "soft_target", "mining", "line_draw", "row_draw", "focal_gamma",
                   "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
@@ -454,6 +459,13 @@ def load_config(path: Path) -> dict[str, Any]:
             )
     if two["line_draw"] not in ("line", "study"):
         raise ValueError("stage_two.line_draw: line or study")
+    if two["row_draw"] not in ("replacement", "distinct"):
+        raise ValueError("stage_two.row_draw: replacement or distinct")
+    if two["row_draw"] == "distinct" and (mining is not None or term is not None):
+        raise ValueError(
+            "stage_two.row_draw: distinct needs stage_two.mining: null and "
+            "line_term: null"
+        )
     gamma = two["focal_gamma"]
     if gamma is not None and (
         isinstance(gamma, bool)
@@ -1330,6 +1342,17 @@ class MiningRows:
 
 
 @dataclass
+class ClassOrder:
+    """The training rows of one class of one screen in a line, for
+    ``stage_two.row_draw: distinct``: ``take`` of them in each visit of the line,
+    from ``order``, the rows of the current shuffled pass not used yet (CPU)."""
+
+    rows: Tensor
+    take: int
+    order: Tensor = field(default_factory=lambda: torch.empty(0, dtype=torch.long))
+
+
+@dataclass
 class PairRows:
     """Row-level tensors on the device, each training line's rows with the
     benchmark's weights as draw rates, and each study's cross-line examples
@@ -1338,7 +1361,9 @@ class PairRows:
     ``lookup``: the pair lookup of each row with ``model.pair_lookup``.
     ``line_rates``: with ``stage_two.line_draw: study``, the draw rate of each line
     of ``draws`` in sorted order (None: every line equal). ``mining``:
-    ``MiningRows``."""
+    ``MiningRows``. ``orders``: with ``stage_two.row_draw: distinct``, the
+    ``ClassOrder`` of each class of each screen of each line (None: the draw at
+    ``draws``)."""
 
     line: Tensor
     a: Tensor
@@ -1352,6 +1377,7 @@ class PairRows:
     lookup: Tensor | None = None
     line_rates: Tensor | None = None
     mining: MiningRows | None = None
+    orders: dict[int, list[ClassOrder]] | None = None
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1379,7 +1405,22 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         for line, at in weight.groupby(chosen["line"].to_numpy())
     }
     two, spec = config["stage_two"], config["model"]["pair_lookup"]
-    target = lookup = line_rates = mining = None
+    target = lookup = line_rates = mining = orders = None
+    if two["row_draw"] == "distinct":
+        # the quota of a screen: its share of rows_per_line at the benchmark's rates
+        orders = {}
+        for line, part in chosen.assign(at=np.flatnonzero(keep)).groupby("line"):
+            orders[int(line)] = []
+            for _, study in part.groupby("study_id"):
+                share = 2 * part["study_id"].nunique() * study["list_id"].nunique()
+                quota = max(1, round(int(two["rows_per_line"]) / share))
+                for _, screen in study.groupby("list_id"):
+                    sides = [
+                        torch.tensor(screen["at"][screen["label"] == c].to_numpy())
+                        for c in (1, 0)
+                    ]
+                    take = min(quota, len(sides[0]), len(sides[1]))
+                    orders[int(line)] += [ClassOrder(side, take) for side in sides]
     if two["soft_target"] is not None:
         target = torch.tensor(
             soft_target(
@@ -1437,6 +1478,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         lookup=lookup,
         line_rates=line_rates,
         mining=mining,
+        orders=orders,
     )
 
 
@@ -1460,9 +1502,15 @@ def step_rows(
     data: Data, pairs: PairRows, config: Mapping[str, Any], generator: torch.Generator
 ) -> Iterator[tuple[int, Tensor]]:
     """The lines and row positions of one step: the lines of ``step_lines``,
-    ``rows_per_line`` rows of each drawn at the benchmark's weights."""
+    ``rows_per_line`` rows of each drawn at the benchmark's weights, or with
+    ``stage_two.row_draw: distinct``, the ``distinct_rows`` of each class of each
+    screen of the line."""
     train = config["stage_two"]
     for line in step_lines(pairs, config, generator):
+        if pairs.orders is not None:
+            at = [distinct_rows(order, generator) for order in pairs.orders[line]]
+            yield line, torch.cat(at).to(data.device)
+            continue
         positions, rates = pairs.draws[line]
         yield line, positions[
             torch.multinomial(
@@ -1470,6 +1518,23 @@ def step_rows(
                 generator=generator,
             )
         ].to(data.device)  # fmt: skip
+
+
+def distinct_rows(order: ClassOrder, generator: torch.Generator) -> Tensor:
+    """``order.take`` different rows of one class of a screen, the next ones of its
+    shuffled pass; a pass that ends starts a new shuffled pass, so every row is used
+    once before one is used again. The rows of this visit from the old pass go to
+    the end of the new pass, so a visit has no row twice."""
+    head = order.order[: order.take]
+    more = order.take - len(head)
+    if more == 0:
+        order.order = order.order[order.take :]
+        return head
+    fresh = order.rows[torch.randperm(len(order.rows), generator=generator)]
+    used = torch.isin(fresh, head)
+    fresh = torch.cat([fresh[~used], fresh[used]])
+    order.order = fresh[more:]
+    return torch.cat([head, fresh[:more]])
 
 
 def mining_beta(mining: Mapping[str, Any], epoch: int) -> float:
@@ -1549,7 +1614,9 @@ def pair_loss(
     step: int = 0,
     telemetry: list[dict[str, Any]] | None = None,
 ) -> Tensor:
-    """Binary cross-entropy of one step (``step_rows``), each line equal, on the
+    """Binary cross-entropy of one step (``step_rows``), each line equal (with
+    ``stage_two.row_draw: distinct``, each row equal: the mean of the lines' losses
+    weighted by their row counts), on the
     label or, with ``stage_two.soft_target``, on ``pairs.target``; with
     ``stage_two.focal_gamma``, the focal form of ``target_loss``. With
     ``stage_two.mining``, the rows of each line are those of ``mined_rows`` at the
@@ -1571,11 +1638,12 @@ def pair_loss(
             float(cells["dropout"]),
         )  # fmt: skip
 
-    losses = []
+    losses, counts = [], []
     if train["mining"] is None:
         for line, at in step_rows(data, pairs, config, generator):
             scores = score(at, tokens_of(line))
             losses.append(target_loss(scores, target[at], train["focal_gamma"]))
+            counts.append(len(at))
     else:
         beta = mining_beta(train["mining"], step // int(train["steps_per_epoch"]))
         chunk = int(config["eval"]["rows_per_chunk"])
@@ -1597,7 +1665,11 @@ def pair_loss(
             losses.append(target_loss(scores, target[at], train["focal_gamma"]))
             if telemetry is not None:
                 telemetry.append(mining_record(pairs, mined.to(data.device), target))
-    loss = torch.stack(losses).mean()
+    if train["row_draw"] == "distinct":
+        rows = torch.tensor(counts, dtype=losses[0].dtype, device=losses[0].device)
+        loss = (torch.stack(losses) * rows).sum() / rows.sum()
+    else:
+        loss = torch.stack(losses).mean()
     cross = train["cross_line"]
     if cross is None:
         return loss

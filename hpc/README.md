@@ -1063,8 +1063,9 @@ target. The harness config is the one above, with the new arms.
 
 ```bash
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag soft_full configs/sl/objective_soft_target_{full,graded_calls,full_same_line}.yaml; done
-.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_same_line_seeds012
-hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_same_line_seeds012
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag distinct configs/sl/objective_soft_target_full_same_line_distinct.yaml; done   # the distinct row draw (§20.6)
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_soft_target_full.yaml --run-id late_fusion_soft_target_distinct_seeds012
+hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_objective_distinct_seeds012
 ```
 
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,

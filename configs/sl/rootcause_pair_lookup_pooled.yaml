@@ -73,6 +73,7 @@ stage_two:
   soft_target: null
   mining: null
   line_draw: line
+  row_draw: replacement
   focal_gamma: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]

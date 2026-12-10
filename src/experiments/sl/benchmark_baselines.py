@@ -408,6 +408,8 @@ NAMES |= {
         ("objective_soft_target_full", "soft target on every row of both classes"),
         ("objective_soft_target_full_same_line",
          "soft target on every row, knots of the same-line reference"),
+        ("objective_soft_target_full_same_line_distinct",
+         "soft target on every row, same-line knots, distinct row draw"),
         ("objective_soft_target_graded_calls",
          "soft target, ramp from the 80th percentile to 0.2, graded called rows"),
     )

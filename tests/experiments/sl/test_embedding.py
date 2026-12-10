@@ -40,6 +40,7 @@ CONFIG = {
                   "backbone_learning_rate": 1.0e-3, "weight_decay": 0.0,
                   "clip_norm": None, "ema_decay": None, "cross_line": None,
                   "soft_target": None, "mining": None, "line_draw": "line",
+                  "row_draw": "replacement",
                   "focal_gamma": None,
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
@@ -2955,3 +2956,113 @@ def test_stage_two_trains_with_the_focal_loss_and_the_key_is_checked(tmp_path):
     path.write_text(text.replace("  focal_gamma: 2.0\n", "  focal_gamma: 0\n"))
     with pytest.raises(ValueError, match="focal_gamma"):
         embedding.load_config(path)
+
+
+def distinct_world() -> embedding.Data:
+    """``scored_world`` with two studies in each line, the second with two screens,
+    so the screens of a line have different quotas and some a small called class."""
+    data = scored_world()
+    rows = data.rows
+    order = rows.groupby("line").cumcount()
+    study = np.where(order % 2 == 0, "A", "B")
+    screen = np.where(order % 2 == 0, "A", np.where(order % 4 == 1, "B1", "B2"))
+    data.rows = rows.assign(
+        study_id=study, list_id=[f"{s}:{m}" for s, m in zip(screen, rows["model_id"])]
+    )
+    return data
+
+
+def test_a_visit_of_the_distinct_draw_takes_different_rows_and_equal_classes():
+    data = distinct_world()
+    config = stage_two(row_draw="distinct")
+    pairs = embedding.pair_rows(data, config)
+    assert embedding.pair_rows(data, TWO_PART_CONFIG).orders is None
+    keep = training_rows(data.rows)
+    rows = data.rows[keep]
+    generator, small, full = torch.Generator().manual_seed(0), 0, 0
+    for _ in range(5):
+        for line, at in embedding.step_rows(data, pairs, config, generator):
+            assert len(set(at.tolist())) == len(at) and keep[at.numpy()].all()
+            drawn = data.rows.iloc[at.numpy()]
+            part = rows[rows["line"] == line]
+            for (study, screen), group in part.groupby(["study_id", "list_id"]):
+                screens = part.loc[part["study_id"] == study, "list_id"].nunique()
+                quota = max(1, round(64 / (2 * part["study_id"].nunique() * screens)))
+                k = min(quota, (group["label"] == 1).sum(), (group["label"] == 0).sum())
+                labels = drawn.loc[drawn["list_id"] == screen, "label"]
+                assert (labels == 1).sum() == (labels == 0).sum() == k
+                small, full = small + (k < quota), full + (k == quota)
+    assert small and full  # both a quota and a small called class are met
+
+
+def test_the_distinct_draw_uses_every_row_of_a_class_once_before_a_repeat():
+    for take in (1, 3, 5):
+        order = embedding.ClassOrder(torch.arange(10, 15), take)
+        generator = torch.Generator().manual_seed(take)
+        visits = [embedding.distinct_rows(order, generator) for _ in range(10)]
+        assert all(len(set(v.tolist())) == take for v in visits)
+        # the stream of rows is a series of passes, each every row once
+        stream = torch.cat(visits)
+        for start in range(0, len(stream) - 4, 5):
+            assert sorted(stream[start : start + 5].tolist()) == list(range(10, 15))
+
+
+def test_the_distinct_loss_weights_each_line_by_its_rows(monkeypatch):
+    data = distinct_world()
+    config = stage_two(row_draw="distinct")
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    parts, plain = [], embedding.target_loss
+
+    def recorded(scores, target, gamma):
+        # a zero-start head scores every row alike: an offset of its own per line
+        loss = plain(scores, target, gamma) + len(parts)
+        parts.append((float(loss.detach()), len(target)))
+        return loss
+
+    monkeypatch.setattr(embedding, "target_loss", recorded)
+    loss = embedding.pair_loss(model, data, pairs, config, torch.Generator())
+    losses, counts = map(np.array, zip(*parts))
+    assert len(set(counts)) > 1  # the lines have different row counts
+    value = float(loss.detach())
+    assert value == pytest.approx((losses * counts).sum() / counts.sum())
+    assert value != pytest.approx(losses.mean())
+    loss.backward()
+    assert torch.isfinite(loss)
+    assert any(
+        p.grad is not None and p.grad.abs().sum() > 0 for p in model.parameters()
+    )
+
+
+def test_the_replacement_draw_is_the_draw_with_copies_at_the_rates():
+    data = distinct_world()
+    pairs = embedding.pair_rows(data, TWO_PART_CONFIG)
+    drawn = list(
+        embedding.step_rows(
+            data, pairs, TWO_PART_CONFIG, torch.Generator().manual_seed(0)
+        )
+    )
+    generator, lines = torch.Generator().manual_seed(0), sorted(pairs.draws)
+    picks = torch.randint(len(lines), (4,), generator=generator).tolist()
+    for (line, at), pick in zip(drawn, picks, strict=True):
+        positions, rates = pairs.draws[lines[pick]]
+        at_rates = torch.multinomial(rates, 64, replacement=True, generator=generator)
+        assert line == lines[pick] and torch.equal(at, positions[at_rates])
+
+
+def test_the_row_draw_key_is_checked(tmp_path):
+    name = "configs/sl/objective_soft_target_full_same_line_distinct.yaml"
+    assert embedding.load_config(Path(name))["stage_two"]["row_draw"] == "distinct"
+    text = Path(name).read_text()
+    mining = "  mining: {pool: 4, beta: 1.0, warmup_epochs: 0, scope: not_called}\n"
+    for old, new in [
+        ("  row_draw: distinct\n", "  row_draw: copies\n"),
+        ("  row_draw: distinct\n", ""),
+        ("  mining: null\n", mining),
+    ]:
+        assert old in text
+        path = tmp_path / "config.yaml"
+        path.write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match="row_draw"):
+            embedding.load_config(path)
