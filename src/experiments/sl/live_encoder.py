@@ -106,7 +106,8 @@ class LiveCells:
     def cache_cosine(self, data: Any, lines: Sequence[int]) -> np.ndarray:
         """The cosine of each line's row of ``Data.cells`` with its row of the frozen
         cache."""
-        at = data.offsets[torch.as_tensor(lines)].to(data.cells.device)
+        # offsets are float64 when every line has cells (np.concatenate with [])
+        at = data.offsets[torch.as_tensor(lines)].long().to(data.cells.device)
         return (
             F.cosine_similarity(data.cells[at].float(), self.cache[at].float(), dim=1)
             .cpu()
