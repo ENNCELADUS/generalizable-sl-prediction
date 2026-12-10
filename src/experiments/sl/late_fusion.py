@@ -120,6 +120,8 @@ def members(runs: Mapping[str, Sequence[str]]) -> dict[str, list[tuple]]:
     for arm, paths in runs.items():
         out[arm] = [((arm, k),) for k in range(len(paths))]
     for arm, paths in runs.items():
+        if len(paths) < 2:  # an arm at one seed has no mean of two seeds
+            continue
         out[f"{arm} + {arm}"] = [
             ((arm, i), (arm, j)) for i, j in combinations(range(len(paths)), 2)
         ]
@@ -209,6 +211,11 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
             (cross, reference),
             (cross, f"{reference} + {reference}"),
         ]
+    # with arms at one seed, the rows of two seeds do not exist
+    contrasts = [
+        (row, control) for row, control in contrasts
+        if {row, *((control,) if isinstance(control, str) else control)} <= set(rows_of)
+    ]  # fmt: skip
     reps, seed = int(config["bootstrap"]), int(config["seed"])
 
     def interval_entry(series: pd.Series, key: str) -> dict[str, Any]:

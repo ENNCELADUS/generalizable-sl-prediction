@@ -78,6 +78,13 @@ def test_the_report_has_each_run_each_mean_of_two_and_their_difference(tmp_path)
     assert {("other", "right"), ("other + other", "right + right")} <= rows
     assert "Table 5" in (out / "results.md").read_text()
 
+    # arms at one seed: each run and each arm against the reference, no mean of two
+    config["runs"] = {arm: paths[:1] for arm, paths in config["runs"].items()}
+    metrics = pd.read_json(late_fusion.run(config, "f1") / "metrics.json", typ="series")
+    assert metrics["members"] == {"right": 1, "other": 1, "right + other": 1}
+    rows = {(d["row"], d["control"]) for d in metrics["differences"]}
+    assert ("other", "right") in rows
+
 
 def test_a_line_with_one_score_for_every_row_keeps_its_rows():
     """SL protocol §12: a constant line has no SD; its scaled score is 0, not NaN."""
