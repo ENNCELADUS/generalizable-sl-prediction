@@ -2377,3 +2377,15 @@ bootstrap interval over lines; the same mean on the training lines; the rank cor
 - **The square-root line weight is not above each line equal or the base**: +0.003 [−0.003, +0.009] on validation and
   −0.002 [−0.008, +0.005] on test against the base; its first run (0.551 on validation) was inside the noise of the seeds.
 - **No sampler form of §20.6 to §20.8 changes the SL score.** The choice between them is a choice of the description.
+
+### 20.9 The default since 2026-12-10: the full soft target with distinct rows and the square-root line weight
+
+**The user's decision (2026-12-10).** The default model is `configs/sl/objective_soft_target_full_same_line_distinct_root.yaml`
+(runs `objective_soft_target_full_same_line_distinct_root_seed{0,1,2}_distinct`): the model of §18.2 with the full soft target
+of §20.5, the distinct row draw with the square root of a line's rows as its weight in a step (§20.7), and 200 steps between
+two validation checks with the lines drawn with replacement. Mean of three seeds, validation / 16 test lines / 5 test lines
+without measured GeneEffect: 0.551 / 0.533 / 0.503; test normalized AUPRC 0.323 / 0.316, AUROC 0.799 / 0.791, recall in the
+top 10% 0.527 / 0.468, NDCG 0.481 / 0.437 (Tables 20.10 to 20.13). The earlier default (§18.2, 0/1 target) minus it:
+−0.011 [−0.023, +0.001] on validation and +0.004 [−0.006, +0.013] on the 16 test lines, so the two are equal within the
+intervals; the choice is one of the objective and the sampler, not of the score. `configs/sl/late_fusion_soft_target_full.yaml`
+takes this default as its reference (record `results/sl_rootcause_w1/default_late_fusion/`).
