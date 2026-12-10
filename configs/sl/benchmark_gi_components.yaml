@@ -1,4 +1,5 @@
-# GI-definition design §5.6 (SL protocol §21.5): the default of §20.9 and the two arms of the components head at seeds 0 to 2,
+# GI-definition design §5.6 and §5.7 (SL protocol §21.5, §21.6): the default of §20.9, the two arms of the components head and the
+# Billmann label arm at seeds 0 to 2,
 # with each arm minus the default at the same seed. Its summary gives each arm on the new pairs and by study.
 #   hpc/run.sh sl-baselines configs/sl/benchmark_gi_components.yaml --run-id benchmark_gi_components_seeds012  (CPU)
 kind: sl_benchmark_baselines
@@ -20,6 +21,9 @@ extra_scores:
   components_targets_w03_s0: outputs/sl/embedding/components_targets_w03_seed0_gi_definition/scores/embedding.parquet
   components_targets_w03_s1: outputs/sl/embedding/components_targets_w03_seed1_gi_definition/scores/embedding.parquet
   components_targets_w03_s2: outputs/sl/embedding/components_targets_w03_seed2_gi_definition/scores/embedding.parquet
+  labels_billmann_s0: outputs/sl/embedding/labels_billmann_seed0_gi_definition/scores/embedding.parquet
+  labels_billmann_s1: outputs/sl/embedding/labels_billmann_seed1_gi_definition/scores/embedding.parquet
+  labels_billmann_s2: outputs/sl/embedding/labels_billmann_seed2_gi_definition/scores/embedding.parquet
 top_k: 20
 bootstrap: 1000
 paired_differences:
@@ -29,6 +33,9 @@ paired_differences:
   - [components_targets_w03_s0, objective_soft_target_full_same_line_distinct_root_s0]
   - [components_targets_w03_s1, objective_soft_target_full_same_line_distinct_root_s1]
   - [components_targets_w03_s2, objective_soft_target_full_same_line_distinct_root_s2]
+  - [labels_billmann_s0, objective_soft_target_full_same_line_distinct_root_s0]
+  - [labels_billmann_s1, objective_soft_target_full_same_line_distinct_root_s1]
+  - [labels_billmann_s2, objective_soft_target_full_same_line_distinct_root_s2]
 scorer_means: {}
 cross_line_ordering: []
 bulk_training_lines: true

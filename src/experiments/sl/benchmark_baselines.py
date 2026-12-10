@@ -449,6 +449,8 @@ NAMES |= {
          "default, residual of a screen as an extra target"),
         ("components_targets_w03",
          "default, single and double values of a screen as extra targets"),
+        ("labels_billmann",
+         "default, the HAP1 screens of Billmann 2026 as a training study"),
     )
     for seed in (0, 1, 2)
 }  # fmt: skip

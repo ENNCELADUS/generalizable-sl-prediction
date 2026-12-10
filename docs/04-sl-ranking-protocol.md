@@ -2716,3 +2716,11 @@ with the additive residual, and the Pearson correlation inside the residual's SL
   (0.11), and a loss that raises it does not raise the SL score. The benchmark's labels mix two quantities (§21.4),
   so one pair term cannot follow both the label and the residual in every study.
 - **Not done**: the share of the fit of F_AB that the single terms give (the head's scalars are not stored).
+- **Form of the extra loss**: each line of a step with rows of the table is equal in it (the pair loss has the
+  square-root line weight), and the head's scalars are not set back to the chosen epoch of the frozen phase when the
+  whole-model phase starts (the head scores nothing).
+- **Codex review** (one run): the sign of the pair term, the join of the rows and the order of the two genes are
+  correct. Fixed: a screen whose double values have a MAD of 0 is refused (no screen of the table is one); a
+  hand-computed test of the sign and of the gene order. Not changed: the two points of the line above; inputs that
+  stop with an error and that the table does not hold (a flat residual in a screen); the agreement report trusts
+  its `--holdout-share`.

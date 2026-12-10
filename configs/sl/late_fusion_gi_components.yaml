@@ -1,5 +1,5 @@
-# GI-definition design §5.6 (SL protocol §21.5): the default of §20.9 (the reference of the contrasts) and the two arms of the
-# components head (`--tag gi_definition`), the mean of seeds 0 to 2. No model is trained.
+# GI-definition design §5.6 and §5.7 (SL protocol §21.5, §21.6): the default of §20.9 (the reference of the contrasts), the two arms
+# of the components head and the Billmann label arm (`--tag gi_definition`), the mean of seeds 0 to 2. No model is trained.
 # `OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_gi_components.yaml --run-id late_fusion_gi_components_seeds012` (CPU)
 kind: sl_late_fusion
 seed: 0
@@ -24,3 +24,7 @@ runs:
     - outputs/sl/embedding/components_targets_w03_seed0_gi_definition/scores/embedding.parquet
     - outputs/sl/embedding/components_targets_w03_seed1_gi_definition/scores/embedding.parquet
     - outputs/sl/embedding/components_targets_w03_seed2_gi_definition/scores/embedding.parquet
+  Default, the HAP1 screens of Billmann 2026 as one more training study:
+    - outputs/sl/embedding/labels_billmann_seed0_gi_definition/scores/embedding.parquet
+    - outputs/sl/embedding/labels_billmann_seed1_gi_definition/scores/embedding.parquet
+    - outputs/sl/embedding/labels_billmann_seed2_gi_definition/scores/embedding.parquet
