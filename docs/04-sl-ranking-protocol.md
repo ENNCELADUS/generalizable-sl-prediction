@@ -2463,7 +2463,7 @@ tail AUPRC of 0.151 / 0.129 and the response profile adds +0.012 / +0.005 (contr
 - **It is the profile of each gene, not the features of the pair.** The cosine of the two profiles, the cross
   changes and the overlap add nothing to the profiles (+0.000), and a linear reader gets little.
 - **It is not the single-gene fitness of the line.** The measured GeneEffect of K-562 adds +0.004, and the response
-  profile adds +0.016 to +0.023 beside it.
+  profile adds +0.012 (held genes) to +0.023 (held pairs) beside it.
 - **Reading.** The route is not closed and it is not a large source. The two next steps of the design are each a new
   decision of the user: the same test in hTERT RPE-1, and the measured response replaced by the response that a
   virtual-cell model predicts. A predicted response in an unseen line has this measured gain as its upper limit.

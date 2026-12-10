@@ -1142,3 +1142,11 @@ training): from one finished harness run, on the training and validation lines.
 .venv-pie/bin/python -m src.experiments.sl.first_order outputs/sl/benchmark_baselines/benchmark_objective_distinct_seeds012 \
   --base objective_soft_target_full_same_line --out outputs/sl/first_order/benchmark_objective_distinct_seeds012
 ```
+
+The K-562 Perturb-seq probe (design §5.4; SL protocol §21.3; CPU, no training). It needs the `sources` and
+`relations` steps of the GI pretraining and writes `profiles.npz`, `probe.json` and `probe.md`:
+
+```bash
+OMP_NUM_THREADS=16 .venv-tx1/bin/python -m src.experiments.sl.perturbseq_probe configs/sl/gi_pretrain_w1.yaml \
+  --h5ad data/sl_dependency_v0/raw/replogle/K562_gwps_normalized_singlecell_01.h5ad --out outputs/sl/perturbseq_probe/k562_horlbeck2018
+```
