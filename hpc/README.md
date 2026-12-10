@@ -1123,6 +1123,14 @@ for V in called no_hap1; do for N in 0 1 2; do hpc/run.sh sl-gi-pretrain $C --st
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed $s --tag gi_definition configs/sl/gi_static_*.yaml; done
 ```
 
+The check before those arms (`src.experiments.sl.gi_base_check`, one GPU, no training): the held GI rows scored by the
+base model's pair head on the reference input.
+
+```bash
+.venv-tx1/bin/python -m src.experiments.sl.gi_base_check outputs/sl/embedding/objective_soft_target_full_same_line_seed0_soft_full \
+  configs/sl/gi_pretrain_w1.yaml --out outputs/sl/gi_base_check/objective_soft_target_full_same_line_seed0.json
+```
+
 
 The first-order share of the labels and of a model's score (design §5.2; `src.experiments.sl.first_order`, CPU, no
 training): from one finished harness run, on the training and validation lines.
