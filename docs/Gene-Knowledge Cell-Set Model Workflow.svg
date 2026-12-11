@@ -134,11 +134,24 @@
     <rect x="616" y="224" width="22.75" height="24" fill="#D1E0F6"/><rect x="638.75" y="224" width="22.75" height="24" fill="#DBE7F8"/>
     <rect x="661.5" y="224" width="22.75" height="24" fill="#E5EEFA"/><rect x="684.25" y="224" width="22.75" height="24" fill="#EFF4FC"/>
   </g>
-  <!-- residual skip from u_g and input into conditional adapter -->
+  <!-- residual skip from u_g, and u_g into the concatenation -->
   <path d="M707,236 H758 Q766,236 766,244 V358" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <path d="M645,248 V341" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <path d="M540,248 V298 Q540,306 532,306 H460 Q452,306 452,314 V361" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
-  <!-- conditional adapter fusion: V(g,c) = u_g + A([u_g ; h(c)]) -->
+  <!-- the concatenation [u_g ; h(c)], the input of the adapter -->
+  <g id="concat">
+    <rect x="419" y="363" width="128" height="34" rx="6" fill="#fff" stroke="#555" stroke-width="1.8"/>
+    <g stroke="#3b6fc0" stroke-width="1.5">
+      <rect x="424" y="368" width="14" height="24" fill="#A9C6EE"/><rect x="438" y="368" width="14" height="24" fill="#BDD3F2"/>
+      <rect x="452" y="368" width="14" height="24" fill="#D1E0F6"/><rect x="466" y="368" width="14" height="24" fill="#E5EEFA"/>
+      <rect x="486" y="368" width="14" height="24" fill="#A9C6EE"/><rect x="500" y="368" width="14" height="24" fill="#BDD3F2"/>
+      <rect x="514" y="368" width="14" height="24" fill="#D1E0F6"/><rect x="528" y="368" width="14" height="24" fill="#E5EEFA"/>
+    </g>
+    <text x="510" y="352" font-size="19" text-anchor="middle" xml:space="preserve">[<tspan font-weight="700">u</tspan><tspan font-size="14" dy="5">g</tspan><tspan dy="-5"> ; </tspan><tspan font-weight="700">h</tspan>(c)]</text>
+    <path d="M547,380 H569" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  </g>
+
+  <!-- conditional adapter fusion: V(g,c) = u_g + A([u_g ; h(c)]); the last layer of A starts at zero -->
   <rect x="571" y="343" width="148" height="74" rx="10" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
   <text x="645" y="375" font-size="22" text-anchor="middle">conditional</text>
   <text x="645" y="402" font-size="22" text-anchor="middle">adapter <tspan font-weight="700">A</tspan></text>
@@ -208,7 +221,7 @@
   <text x="645" y="588" font-size="25" text-anchor="middle"><tspan font-weight="700">h</tspan>(c)</text>
   <text x="645" y="614" font-size="20" text-anchor="middle" fill="#555">basal state</text>
   <text x="645" y="637" font-size="18" text-anchor="middle" fill="#555">(1 per line)</text>
-  <path d="M645,533 V419" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <path d="M590,533 V468 Q590,460 582,460 H522 Q514,460 514,452 V399" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
   <!-- bulk-only lines -> 32 pseudo-cells -> Stack-Large -->
   <g id="bulk-pseudo">
@@ -228,11 +241,6 @@
     <text x="260" y="815" font-size="16" text-anchor="middle" fill="#555">after Stack-Large</text>
     <path d="M260,710 V579" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   </g>
-
-  <!-- fusion formula and summary note -->
-  <text x="575" y="736" font-size="24" text-anchor="middle" xml:space="preserve"><tspan font-weight="700">V</tspan>(g,c) = <tspan font-weight="700">u</tspan><tspan font-size="17" dy="6">g</tspan><tspan dy="-6"> + </tspan><tspan font-weight="700">A</tspan>([<tspan font-weight="700">u</tspan><tspan font-size="17" dy="6">g</tspan><tspan dy="-6"> ; </tspan><tspan font-weight="700">h</tspan>(c)])</text>
-  <text x="575" y="768" font-size="19" text-anchor="middle" fill="#555">conditional adapter (zero-init last layer)</text>
-  <text x="575" y="795" font-size="19" text-anchor="middle" fill="#555" xml:space="preserve">no basal mean token t<tspan font-size="14" dy="5">0</tspan><tspan dy="-5"> · no cell attention</tspan></text>
 </g>
 
 <path d="M1043,22 V868 M1043,560 H1990 M1550,578 V864" stroke="#c5c9c9" stroke-width="2" fill="none"/>
