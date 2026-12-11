@@ -1,0 +1,28 @@
+# Two rows of model-status.html beside the default, each at three seeds: the best model that reads Tx1-3B alone
+# (configs/sl/head_decoupled_tx1.yaml at the fixed reference, SL protocol §16–§17) and the model that reads the basal
+# mean token alone, no pretrained cell encoder (configs/sl/fusion_token_hadamard.yaml, SL protocol §9). The page
+# takes the mean of the three seeds of each metric (summary.csv: split test, groups all and without_geneeffect,
+# strata all, seen, new_pair, seen_never).
+#   hpc/run.sh sl-baselines configs/sl/benchmark_status_rows.yaml --run-id benchmark_status_rows_seed0  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  head_decoupled_tx1_s0: outputs/sl/embedding/head_decoupled_tx1_seed0_reference/scores/embedding.parquet
+  head_decoupled_tx1_s1: outputs/sl/embedding/head_decoupled_tx1_seed1_reference/scores/embedding.parquet
+  head_decoupled_tx1_s2: outputs/sl/embedding/head_decoupled_tx1_seed2_reference/scores/embedding.parquet
+  fusion_token_hadamard_s0: outputs/sl/embedding/fusion_token_hadamard_seed0_fusion/scores/embedding.parquet
+  fusion_token_hadamard_s1: outputs/sl/embedding/fusion_token_hadamard_seed1_fusion/scores/embedding.parquet
+  fusion_token_hadamard_s2: outputs/sl/embedding/fusion_token_hadamard_seed2_fusion/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences: []
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true
