@@ -13,6 +13,10 @@ cache.
 The encoder runs over every visible GPU: the sets of a call do not read each other,
 so they are split between the GPUs and the gradient returns to the one copy of the
 weights on the first.
+
+The counts of every line are on the encoder's device as one sparse table
+(``LiveCells.dense``): a dense set made on one CPU thread and copied to the GPU was
+two thirds of a training step (0.63 s of 0.95 s for 36 lines, H20, 2026-12-11).
 """
 
 from __future__ import annotations
@@ -35,11 +39,9 @@ from src.model.stack_encoder import SET_SIZE, first_copies, line_sets
 SETS_PER_PASS = 16
 
 
-def embed(encoder: nn.Module, counts: np.ndarray) -> Tensor:
-    """The encoder's output for ``counts`` (sets, 256, genes), on its device."""
-    device = next(encoder.parameters()).device
-    x = torch.from_numpy(counts).to(device)
-    gpus = torch.cuda.device_count() if device.type == "cuda" else 0
+def embed(encoder: nn.Module, x: Tensor) -> Tensor:
+    """The encoder's output for the counts ``x`` (sets, 256, genes), on its device."""
+    gpus = torch.cuda.device_count() if x.is_cuda else 0
     if gpus > 1 and len(x) > 1:
         return nn.parallel.data_parallel(encoder, x, list(range(gpus)))
     return encoder(x)
@@ -60,6 +62,46 @@ class LiveCells:
     cache: Tensor
     active: bool = False
 
+    def __post_init__(self) -> None:
+        """The counts as one CSR table on the device of ``centres``: ``first``, the
+        first cell row of each line; ``pointers``, ``columns`` and ``values``."""
+        device = self.centres.device
+        cells = np.cumsum([0, *(x.shape[0] for x in self.counts)])
+        self.first = torch.from_numpy(cells)
+        ends = np.cumsum([x.nnz for x in self.counts])
+        pointers = [np.zeros(1, np.int64)] + [
+            x.indptr[1:].astype(np.int64) + start
+            for x, start in zip(self.counts, [0, *ends[:-1]])
+        ]
+        self.pointers = torch.from_numpy(np.concatenate(pointers)).to(device)
+        self.columns = torch.from_numpy(
+            np.concatenate([x.indices for x in self.counts])
+        ).to(device)
+        self.values = torch.from_numpy(
+            np.concatenate([x.data for x in self.counts]).astype(np.float32, copy=False)
+        ).to(device)
+        self.genes = self.counts[0].shape[1]
+
+    def dense(self, rows: Tensor) -> Tensor:
+        """The counts of the cell rows ``rows`` (rows, genes) on the device, as
+        ``toarray`` gives them."""
+        rows = rows.to(self.pointers.device)
+        start = self.pointers[rows]
+        count = self.pointers[rows + 1] - start
+        cell = torch.repeat_interleave(
+            torch.arange(len(rows), device=rows.device), count
+        )
+        # the place of a value in the table: the start of its row and its rank in it
+        rank = (
+            torch.arange(len(cell), device=rows.device)
+            - (count.cumsum(0) - count)[cell]
+        )
+        at = start[cell] + rank
+        out = torch.zeros(len(rows), self.genes, device=rows.device)
+        return out.index_put_(
+            (cell, self.columns[at].long()), self.values[at], accumulate=True
+        )
+
     def rows(
         self, encoder: nn.Module, lines: Tensor, generator: torch.Generator | None
     ) -> Tensor:
@@ -69,16 +111,15 @@ class LiveCells:
         less the line's centre."""
         sets, different = [], []
         for line in lines.tolist():
-            x = self.counts[line]
-            n = x.shape[0]
+            n = self.counts[line].shape[0]
             if n >= SET_SIZE:
-                ids = torch.randperm(n, generator=generator)[:SET_SIZE].numpy()
+                ids = torch.randperm(n, generator=generator)[:SET_SIZE]
             else:
                 fill = torch.randint(n, (SET_SIZE - n,), generator=generator)
-                ids = np.concatenate([np.arange(n), fill.numpy()])
-            sets.append(x[ids].toarray().astype(np.float32, copy=False))
+                ids = torch.cat([torch.arange(n), fill])
+            sets.append(self.first[line] + ids)
             different.append(min(n, SET_SIZE))
-        out = embed(encoder, np.stack(sets))
+        out = embed(encoder, self.dense(torch.cat(sets)).view(len(sets), SET_SIZE, -1))
         means = torch.stack([row[:k].mean(dim=0) for row, k in zip(out, different)])
         return means - self.centres[lines.to(self.centres.device)]
 
@@ -90,14 +131,13 @@ class LiveCells:
         cells, less the line's centre."""
         gpus = max(1, torch.cuda.device_count() if data.cells.is_cuda else 1)
         for line in lines:
-            x = self.counts[line]
-            n = x.shape[0]
+            n = self.counts[line].shape[0]
             sets = line_sets(n, line_rng(self.names[line], 0, "stack_set_fill"))
             rows = []
             for first in range(0, len(sets), SETS_PER_PASS * gpus):
                 ids = sets[first : first + SETS_PER_PASS * gpus]
-                dense = x[ids.ravel()].toarray().astype(np.float32, copy=False)
-                out = embed(encoder, dense.reshape(len(ids), SET_SIZE, -1))
+                dense = self.dense(self.first[line] + torch.from_numpy(ids.ravel()))
+                out = embed(encoder, dense.view(len(ids), SET_SIZE, -1))
                 rows.append(out.reshape(-1, out.shape[-1]).cpu().numpy())
             mean = first_copies(np.concatenate(rows), sets.ravel(), n).mean(axis=0)
             row = torch.from_numpy(mean).to(self.centres.device) - self.centres[line]

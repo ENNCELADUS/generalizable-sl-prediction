@@ -196,3 +196,16 @@ def test_the_counts_of_a_line_hold_the_cells_of_its_embedding_cache(tmp_path: Pa
         read_counts(tmp_path, ["L1", "L2"], np.array([3, 4]))
     with pytest.raises(FileNotFoundError, match="L3"):
         read_counts(tmp_path, ["L1", "L3"], np.array([3, 1]))
+
+
+def test_the_dense_counts_on_the_device_are_those_of_toarray():
+    data, _ = live_world()
+    live = data.live
+    ids = torch.tensor([4, 0, 4, 299, 17])
+    dense = live.dense(live.first[0] + ids)
+    assert torch.equal(dense, torch.tensor(live.counts[0][ids.numpy()].toarray()))
+    # a later line starts after the cells of the lines before it
+    assert torch.equal(
+        live.dense(live.first[7] + torch.tensor([1, 0])),
+        torch.tensor(live.counts[7][[1, 0]].toarray()),
+    )
