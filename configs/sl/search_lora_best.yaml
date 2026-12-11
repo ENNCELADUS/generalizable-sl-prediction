@@ -1,0 +1,100 @@
+# The best trial of the hyperparameter search (SL protocol §22; trial 5 of `search_lora`, value 0.5639 against the
+# base's 0.5573): configs/sl/encoder_stack_live_lora_distinct_root.yaml with that trial's eight values. Its five
+# nearest trials score 0.545 to 0.550, so the value may be noise; three seeds beside the base decide:
+# `for s in 0 1 2; do PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag search configs/sl/encoder_stack_live_lora_distinct_root.yaml configs/sl/search_lora_best.yaml; done`
+kind: sl_embedding
+seed: 0
+output_root: outputs/sl
+task: embedding
+linear_model: configs/linear_model/default_linear_model.yaml
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+space_measured_share: null
+bulk_training_lines: true
+gene_sources:
+  gene_text: data/geneeffect_joint/v2/ladder/gene_sources/gene_text.npz
+  esmc_600m: data/geneeffect_joint/v2/ladder/gene_sources/esmc_600m.npz
+  string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
+cell_embeddings: data/stack_basal_embeddings/v1/real
+bulk_cell_embeddings: data/stack_basal_embeddings/v1/bulk
+encoder:
+  weights: data/models/stack
+  counts: data/stack_basal_counts/v1
+  train: lora
+  rank: 4
+  learning_rate: 0.0002568790449253315
+alignment: null
+top_k: 20
+model:
+  hidden: 256
+  head_hidden: 64
+  head: decoupled
+  fusion: adapter
+  mean_token_fusion: null
+  input_norm: false
+  state_norm: false
+  cell_token_zero_start: true
+  pair_features: null
+  pair_lookup: null
+  pair_channels: {}
+  gene_context_inputs: {}
+  context_inputs: {}
+  knowledge_context: null
+cells:
+  per_step: 256
+  dropout: 0.0
+  mean_token_dropout: 1.0
+  subgroups:
+    count: 1
+    hidden: 256
+    heads: 4
+  components: null
+stage_one:
+  max_epochs: 30
+  patience: 3
+  learning_rate: 0.002752071256238712
+  weight_decay: 0.01
+  clip_norm: null
+  warmup_steps: 0
+  basal_weight_decay: null
+  basal_part: null
+  lines_per_step: 32
+  genes_per_step: 512
+stage_two:
+  max_epochs: 30
+  patience: 5
+  steps_per_epoch: 200
+  lines_per_step: 2
+  rows_per_line: 1024
+  learning_rate: 0.0026046360372728086
+  backbone_learning_rate: 0.0003532098118944774
+  weight_decay: 0.015767505721698938
+  clip_norm: null
+  ema_decay: null
+  cross_line: null
+  soft_target:
+    not_called:
+    - - 0.25
+      - 0.0
+    - - 0.65
+      - 0.015
+    - - 0.875
+      - 0.11
+    - - 0.975
+      - 0.21
+    called:
+    - - 0.25
+      - 0.56
+    - - 0.75
+      - 1.0
+  mining: null
+  line_draw: line
+  row_draw: distinct_root
+  focal_gamma: null
+  geneeffect_weights:
+  - 1.0890363852210585
+eval:
+  rows_per_chunk: 1024
+  genes_per_chunk: 2048
+  other_lines: 4
+line_term: null

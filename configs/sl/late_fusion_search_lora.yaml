@@ -1,0 +1,26 @@
+# After the hyperparameter search (SL protocol §22), three seeds of each: the default (frozen Stack-Large), the base
+# of the search (the default with the LoRA of rank 8) and the best trial of the search (configs/sl/search_lora_best.yaml).
+#   .venv-tx1/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_search_lora.yaml --run-id late_fusion_search_lora_seeds012  (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+other_lines: 4
+reference: Default, frozen encoder
+runs:
+  Default, frozen encoder:
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed0_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed1_distinct/scores/embedding.parquet
+    - outputs/sl/embedding/objective_soft_target_full_same_line_distinct_root_seed2_distinct/scores/embedding.parquet
+  LoRA rank 8, base of the search:
+    - outputs/sl/embedding/encoder_stack_live_lora_distinct_root_seed0_search/scores/embedding.parquet
+    - outputs/sl/embedding/encoder_stack_live_lora_distinct_root_seed1_search/scores/embedding.parquet
+    - outputs/sl/embedding/encoder_stack_live_lora_distinct_root_seed2_search/scores/embedding.parquet
+  LoRA, best trial of the search:
+    - outputs/sl/embedding/search_lora_best_seed0_search/scores/embedding.parquet
+    - outputs/sl/embedding/search_lora_best_seed1_search/scores/embedding.parquet
+    - outputs/sl/embedding/search_lora_best_seed2_search/scores/embedding.parquet
