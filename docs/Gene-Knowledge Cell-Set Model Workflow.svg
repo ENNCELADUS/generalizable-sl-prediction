@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 955" width="2000" height="955" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
-<title>Contextual gene-embedding model, the default: Stack-Large mean cell embedding, conditional adapter, and pair head in two parts</title>
-<!-- The default of configs/sl/encoder_stack_decoupled.yaml (SL protocol §9, §16, §18.2): Stack-Large mean cell embedding (pseudo-cells for bulk-only lines), wider cell map, no basal mean token, conditional adapter, pair head in two parts at the fixed reference (no cells, h = 0). -->
+<title>Contextual gene-embedding model, the default: Stack-Large mean cell embedding, conditional adapter, pair head in two parts, soft target and distinct row draw</title>
+<!-- The default of configs/sl/objective_soft_target_full_same_line_distinct_root.yaml (SL protocol §9, §16, §18.2, §20.9): Stack-Large mean cell embedding (pseudo-cells for bulk-only lines), wider cell map, no basal mean token, conditional adapter, pair head in two parts at the fixed reference (no cells, h = 0); stage two trains on the full soft target (§20.5) with the distinct row draw and the square root of a line's rows as its weight in a step (§20.7). -->
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8d93"/></marker>
@@ -315,8 +315,9 @@
   </g>
 
   <!-- the loss on the score -->
-  <rect x="1788" y="128" width="204" height="56" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
-  <text x="1890" y="163" font-size="21" text-anchor="middle"><tspan font-weight="700">BCE loss</tspan> vs SL call</text>
+  <rect x="1788" y="112" width="204" height="72" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="1890" y="141" font-size="21" font-weight="700" text-anchor="middle">BCE loss</text>
+  <text x="1890" y="168" font-size="21" text-anchor="middle">vs soft target (c)</text>
   <path d="M1890,186 V256" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
 
   <!-- summary notes of panel b -->
@@ -326,20 +327,35 @@
 
 <!-- ============ PANEL C ============ -->
 <g id="panel-c">
-  <text x="1070" y="622" font-size="38" font-weight="700">c</text>
-  <text x="1120" y="622" font-size="31">Training of stage 2</text>
-  <g font-size="21">
-    <text x="1083" y="670">① pair head on the frozen stage-1 model</text>
-    <text x="1114" y="699" fill="#555">BCE loss on the SL call</text>
-    <text x="1083" y="744">② whole model and pair head together</text>
-    <text x="1114" y="773" fill="#555">BCE loss + GeneEffect loss</text>
-    <text x="1083" y="822"><tspan font-weight="700">Selection:</tspan> validation normalized</text>
-    <text x="1083" y="851">AUPRC chooses the epoch and the phase</text>
+  <text x="1070" y="606" font-size="38" font-weight="700">c</text>
+  <text x="1120" y="606" font-size="31">Training of stage 2</text>
+  <!-- the full soft target: knots of configs/sl/objective_soft_target_full_same_line_distinct_root.yaml (x = 1108 + 180 p, y = 734 - 92 t) -->
+  <g id="soft-target">
+    <path d="M1108,636 V734 H1294" stroke="#1a1a1a" stroke-width="2" fill="none"/>
+    <path d="M1108,642 H1288" stroke="#c5c9c9" stroke-width="1.5" stroke-dasharray="3 5"/>
+    <path d="M1108,682.5 H1153 L1243,642 H1288" stroke="#B5442E" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+    <path d="M1108,734 H1153 L1225,732.6 L1265.5,723.9 L1283.5,714.7 H1288" stroke="#555" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+    <text x="1216" y="677" font-size="17" fill="#B5442E">called SL</text>
+    <text x="1196" y="708" font-size="17" fill="#555">not called</text>
+    <g font-size="15" fill="#555" text-anchor="end"><text x="1101" y="647">1</text><text x="1101" y="739">0</text></g>
+    <text transform="translate(1080,688) rotate(-90)" font-size="17" text-anchor="middle">soft target</text>
+    <text x="1198" y="756" font-size="16" text-anchor="middle" fill="#555">rank of screen score in class</text>
+  </g>
+  <g font-size="18">
+    <text x="1330" y="662" font-weight="700">Soft target of a row</text>
+    <text x="1330" y="690">replaces its 0/1 call</text>
+    <text x="1330" y="718" fill="#555">loss: BCE(score, target)</text>
+  </g>
+  <g font-size="19">
+    <text x="1068" y="786"><tspan font-weight="700">Step:</tspan> 4 lines, distinct rows, line weight √(rows)</text>
+    <text x="1068" y="812">① pair head on the frozen stage-1 model</text>
+    <text x="1068" y="838">② whole model + pair head, with GeneEffect loss</text>
+    <text x="1068" y="864"><tspan font-weight="700">Selection:</tspan> validation normalized AUPRC</text>
   </g>
 </g>
 
 <!-- ============ PANEL D ============ -->
-<g id="panel-d">
+<g id="panel-d" transform="translate(0,-16)">
   <text x="1568" y="622" font-size="38" font-weight="700">d</text>
   <text x="1616" y="622" font-size="31">Evaluation, held-out lines</text>
   <text x="1616" y="653" font-size="20" fill="#555">17 validation / 16 test lines;</text>
