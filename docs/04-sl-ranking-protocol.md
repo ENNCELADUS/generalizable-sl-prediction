@@ -2483,5 +2483,27 @@ the GPU from a sparse table of the counts (`LiveCells.dense`, the same values): 
 89 s on two GPUs and 139 s on one, against 189 s on two before. The user's decision (2026-12-11): the three folds of a
 trial run at the same time, one GPU for a run, so that Optuna reads a finished trial sooner; a worker keeps two trials
 at once on its four GPUs. The search runs again from its start: one worker of 24 trials on each of the ports 30757 and
-30838 (48 trials, four at once; the GPU time of the search is the same). Study: `outputs/sl/search/search_lora/`. No
-trial is finished yet.
+30838 (48 trials, four at once; the GPU time of the search is the same). Study: `outputs/sl/search/search_lora/`.
+
+**Result of the search (2026-12-11, 04:58 to 16:05 UTC; 48 trials, no failure; record `results/sl_search_lora/`).**
+The search found no config that is above the base beyond the noise of a trial.
+
+| | Trials | Mean of the trial values | SD | Lowest | Highest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Every trial | 48 | 0.5510 | 0.0043 | 0.5418 | 0.5639 |
+| Rank 4 and 2 lines in a step, from trial 10 on (the region that TPE sampled) | 34 | 0.5505 | 0.0042 | 0.5418 | 0.5601 |
+
+- **The base is the fifth of 48** (0.5573). Four trials are above it: trial 5 (0.5639), 45 (0.5601), 27 (0.5588), 28 (0.5581).
+- **The best trial is not repeated by its neighbours.** Trial 5: head learning rate 2.6e-3, backbone 3.5e-4, LoRA 2.6e-4,
+  rank 4, weight decay 0.016, GeneEffect weight 1.09, 2 lines in a step, stage one 2.8e-3. Its five nearest trials in
+  the space (36, 46, 25, 47, 39) score 0.545 to 0.550, below the base. The value of a trial has an SD of about 0.004 at
+  one place of the space, so 0.5639 is the highest of 48 noisy values, as expected (an inference).
+- **The first three trials win on one fold.** Trial minus base on folds 0, 1, 2: trial 5 +0.002, +0.047, −0.028;
+  trial 45 −0.013, +0.043, −0.021; trial 27 −0.014, +0.038, −0.019. Fold 1 has the widest spread (SD 0.013 against
+  0.006 and 0.007).
+- **No hyperparameter orders the trials strongly** (Spearman correlation with the value): backbone learning rate −0.42,
+  head learning rate −0.36, stage one's learning rate −0.28; the LoRA's learning rate, its rank, the weight decay, the
+  GeneEffect weight and the lines in a step −0.01 to +0.15. The lower learning rates of the base are not worse.
+- **Next (started 2026-12-11 18:52 UTC):** the base and the best trial (`configs/sl/search_lora_best.yaml`) at seeds 0,
+  1 and 2 on the SL split (`--tag search`), and the report `configs/sl/late_fusion_search_lora.yaml` against the
+  default with the frozen encoder. The test metrics of that report are the result.
