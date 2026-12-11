@@ -33,6 +33,7 @@ top_k: 20
 # head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
 # enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
 model:
+  width: 32
   hidden: 256
   head_hidden: 64
   head: set

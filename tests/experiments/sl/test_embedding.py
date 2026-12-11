@@ -24,7 +24,8 @@ from src.experiments.sl.conditional import training_rows
 CONFIG = {
     "seed": 0,
     "top_k": 20,
-    "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
+    "model": {"width": 32, "hidden": 16, "head_hidden": 16, "head": "full",
+              "fusion": "hadamard",
               "mean_token_fusion": None, "state_norm": False,
               "cell_token_zero_start": True, "pair_features": None,
               "pair_channels": {}, "pair_lookup": None, "input_norm": False,

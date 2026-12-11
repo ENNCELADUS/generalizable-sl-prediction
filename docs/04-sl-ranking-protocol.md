@@ -2507,3 +2507,40 @@ The search found no config that is above the base beyond the noise of a trial.
 - **Next (started 2026-12-11 18:52 UTC):** the base and the best trial (`configs/sl/search_lora_best.yaml`) at seeds 0,
   1 and 2 on the SL split (`--tag search`), and the report `configs/sl/late_fusion_search_lora.yaml` against the
   default with the frozen encoder. The test metrics of that report are the result.
+
+### 22.2 Second search: the structure and the learning rates in one study (2026-12-11)
+
+The user's direction of 2026-12-11: more values for the widths and the other structural hyperparameters, smaller
+ranges for the less important ones, a 5-fold cross-validation with one run for a fold, and the embedding width as a
+searched value. Config: `configs/sl/search_structure.yaml`, the same base
+(`configs/sl/encoder_stack_live_lora_distinct_root.yaml`) and the same driver. One study holds the two kinds of
+hyperparameter: TPE draws a width (one of a list) and a learning rate (a number) together, so no second stage is
+necessary.
+
+**How well the 3-fold value of the first search ordered configs (measured on its 48 trials).** The rank correlation
+of two folds over the trials is −0.15, +0.08 and −0.25. The variance between trials is 0.59 times the noise inside a
+trial. One fold value has a noise of 0.010 (SD), a 3-fold mean 0.0057; the highest of 48 such values with no real
+difference is 0.5636 (observed 0.5639). A 5-fold mean has a noise of about 0.0045 (an estimate from these numbers), so
+two configs must differ by about 0.018 before one trial each can show it.
+
+| Hyperparameter | First search | Second search |
+| --- | --- | --- |
+| `model.width`: the width of a gene vector, of the basal state and of V | fixed, 32 (a constant in the code) | 8, 16, 32, 64, 128, 256 |
+| `cells.subgroups.hidden`: the hidden width of the cell token map | fixed, 256 | 32, 64, 128, 256, 512, 1,024 |
+| `encoder.rank`: the LoRA rank | 4, 8, 16, 32 | 2, 4, 8, 16, 32, 64 |
+| `stage_two.learning_rate` | 3e-4 to 3e-3 | 3e-4 to 1.5e-3 |
+| `stage_two.backbone_learning_rate` | 2e-5 to 5e-4 | 4e-5 to 2e-4 |
+| `stage_one.learning_rate` | 3e-4 to 3e-3 | 4e-4 to 2e-3 |
+| The LoRA's learning rate, the weight decay, the GeneEffect weight, the lines of a step | searched | the base's values |
+
+- **`model.width` is a config value now** (`GeneLineModel(width=...)`; every config of the SL model holds
+  `width: 32`, the value that the code had). The fusion layers keep twice the width and the adapter's bottleneck half
+  of it: these are not searched on their own.
+- **16 random trials before TPE** (`startup_trials`; Optuna's own number is 10). The first search went to one region
+  (rank 4, 2 lines in a step) after 10 trials, on values with the noise of one trial.
+- **GPU use.** Five folds on four GPUs: a worker keeps two trials at once, so that no GPU waits for the last fold of
+  a trial. 40 trials are 200 runs, about 21 hours on the 8 GPUs.
+- **Reading rule.** A config is above the base only if its value is above the base's by more than about 0.018, or if
+  its neighbours in the space repeat it. Then it runs at three seeds on the SL split; the test metrics are the result.
+
+Study: `outputs/sl/search/search_structure/` on the H20.

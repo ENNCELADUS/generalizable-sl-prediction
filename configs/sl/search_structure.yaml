@@ -1,0 +1,25 @@
+# The second hyperparameter search of the SL model with the trained Stack-Large LoRA (SL protocol §22.2;
+# src/experiments/sl/search.py): the structure and the learning rates in one study of Optuna's TPE. Each trial is scored
+# by a 5-fold cross-validation over the training and validation lines, one run for a fold (the mean of the four metrics
+# on the held-out lines; no test line is read). The base's own values are the first trial. One worker on each container:
+# the launch is in hpc/README.md, "Hyperparameter search".
+kind: sl_search
+base: configs/sl/encoder_stack_live_lora_distinct_root.yaml
+folds: 5
+# the finished trials before TPE: random draws, about three of each value of a structural name. The first search went
+# to one region after 10 trials, on values with the noise of one trial
+startup_trials: 16
+space:
+  # the structure: many values each
+  # the width of a gene vector, of the basal state and of V (the adapter's bottleneck is half of it)
+  model.width: {choices: [8, 16, 32, 64, 128, 256]}
+  # the hidden width of the map from a cell embedding to a basal cell token
+  cells.subgroups.hidden: {choices: [32, 64, 128, 256, 512, 1024]}
+  # the rank of the LoRA of Stack-Large (its alpha is its rank)
+  encoder.rank: {choices: [2, 4, 8, 16, 32, 64]}
+  # the learning rates: a range of five times in place of the ten to twenty-five times of the first search. The other
+  # five names of the first search (the LoRA's learning rate, the weight decay, the GeneEffect weight, the lines of a
+  # step) did not order its trials and keep the base's values
+  stage_two.learning_rate: {low: 3.0e-4, high: 1.5e-3, log: true}
+  stage_two.backbone_learning_rate: {low: 4.0e-5, high: 2.0e-4, log: true}
+  stage_one.learning_rate: {low: 4.0e-4, high: 2.0e-3, log: true}

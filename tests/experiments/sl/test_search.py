@@ -77,6 +77,9 @@ def test_search_config_of_the_repo_loads() -> None:
     assert base["encoder"]["train"] == "lora"
     assert base["stage_two"]["row_draw"] == "distinct_root"
     assert len(config["space"]) == 8
+    structure, base = search.load_search(REPO_ROOT / "configs/sl/search_structure.yaml")
+    assert structure["folds"] == 5 and base["model"]["width"] == 32
+    assert 32 in structure["space"]["model.width"]["choices"]
 
 
 def test_a_study_scores_the_held_out_lines_and_writes_the_best_config(

@@ -6,6 +6,8 @@
 kind: sl_search
 base: configs/sl/encoder_stack_live_lora_distinct_root.yaml
 folds: 3
+# the finished trials before TPE (Optuna's own number)
+startup_trials: 10
 # low and high with `log: true`: drawn evenly in the logarithm
 space:
   # the pair head, in the two phases of stage two

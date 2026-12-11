@@ -2,7 +2,9 @@
 cross-validation over cell lines (SL protocol §22).
 
 The search config (``kind: sl_search``) names a ``base`` config of
-``src.experiments.sl.embedding``, the number of ``folds`` and the ``space``: a mapping
+``src.experiments.sl.embedding``, the number of ``folds``, the number of
+``startup_trials`` (the finished trials before TPE: until then a trial is a random
+draw) and the ``space``: a mapping
 from a dotted name of the base config (``stage_two.learning_rate``; a number for a
 place in a list, ``stage_two.geneeffect_weights.0``) to ``{low, high, log}`` (a
 number) or ``{choices}``.
@@ -23,9 +25,9 @@ storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
 split), both written again after each trial. The base config's own values are the
 first trial. One process is one worker: it runs ``--trials`` trials on its
 ``--gpus``, one GPU for a run. The folds of a trial run at the same time, and the
-worker keeps enough trials at once to fill its GPUs (GPUs / folds, rounded up); a
-run waits for a free GPU. A failed fold run fails its trial and the worker goes
-on."""
+worker keeps enough trials at once that no GPU waits for the last fold of a trial
+((GPUs + folds - 1) / folds, rounded up); a run waits for a free GPU. A failed fold
+run fails its trial and the worker goes on."""
 
 from __future__ import annotations
 
@@ -175,7 +177,7 @@ def load_search(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """The search config and its base config. The base's own value of each name must
     be in the name's range: it is the first trial."""
     search = read_yaml(path)
-    require_keys(search, {"kind", "base", "folds", "space"}, "config")
+    require_keys(search, {"kind", "base", "folds", "startup_trials", "space"}, "config")
     if search["kind"] != KIND:
         raise ValueError(f"{path} is a {search['kind']} config")
     base = load_config(Path(search["base"]))
@@ -329,7 +331,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         direction="maximize",
         load_if_exists=True,
         # no seed: each worker of the study needs draws of its own
-        sampler=optuna.samplers.TPESampler(multivariate=True, constant_liar=True),
+        sampler=optuna.samplers.TPESampler(
+            multivariate=True,
+            constant_liar=True,
+            n_startup_trials=int(search["startup_trials"]),
+        ),
     )
     study.enqueue_trial(
         {name: value_at(base, name) for name in search["space"]}, skip_if_exists=True
@@ -340,8 +346,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             run=functools.partial(run_fold, root, gpus),
         ),
         n_trials=args.trials,
-        # enough trials at once to fill the GPUs
-        n_jobs=-(-gpus.qsize() // len(splits)),
+        # enough trials at once that no GPU waits for the last fold of a trial
+        n_jobs=-(-(gpus.qsize() + len(splits) - 1) // len(splits)),
         catch=(subprocess.CalledProcessError,),
         callbacks=[lambda study, _: report(study, search, base, root)],
     )  # fmt: skip

@@ -321,7 +321,7 @@ log = logging.getLogger(__name__)
 
 SCORER = "embedding"
 SECTIONS = {
-    "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
+    "model": {"width", "hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
               "input_norm", "state_norm", "cell_token_zero_start",
               "gene_context_inputs", "context_inputs", "knowledge_context",
               "pair_features", "pair_channels", "pair_lookup"},
@@ -789,6 +789,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         data.sources,
         expression_dim=data.expression.shape[1],
         cell_dim=data.cells.shape[1],
+        width=int(config["model"]["width"]),
         hidden=int(config["model"]["hidden"]),
         head_hidden=int(config["model"]["head_hidden"]),
         head=config["model"]["head"],

@@ -1101,8 +1101,8 @@ cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_dif
 `configs/sl/search_lora.yaml`: eight hyperparameters of the default with the trained Stack-Large LoRA
 (`configs/sl/encoder_stack_live_lora_distinct_root.yaml`), a 3-fold cross-validation over the training and validation
 lines, no test number read. One process is one worker of the study; it runs `--trials` trials on its `--gpus`, one GPU
-for a run. The three folds of a trial run at the same time, and a worker keeps enough trials at once to fill its GPUs
-(two trials for four GPUs; a run waits for a free GPU). One GPU for a run gives the most runs in a day: a whole-model
+for a run. The three folds of a trial run at the same time, and a worker keeps enough trials at once that no GPU
+waits for the last fold of a trial (two trials for four GPUs; a run waits for a free GPU). One GPU for a run gives the most runs in a day: a whole-model
 epoch of 200 steps takes 139 s on one H20 and 89 s on two (measured 2026-12-11), a run about 50 minutes on one. Every
 worker, on either container, reads and writes the study's `journal.log`. Start the second worker one minute after the
 first, which writes the fold split files. A worker that stops leaves its trials as running; a new worker goes on with
@@ -1119,5 +1119,15 @@ the base config with the best trial's values. Then the best config at three seed
 
 ```bash
 cp outputs/sl/search/search_lora/best.yaml configs/sl/<name>.yaml   # on the Mac, through Git
+```
+
+`configs/sl/search_structure.yaml` (SL protocol §22.2): the structure (`model.width`, the hidden width of the cell
+token map, the LoRA rank) and three learning rates in one study, a 5-fold cross-validation, 16 random trials before
+TPE. A worker keeps two trials at once on four GPUs (ten runs for four GPUs: no GPU waits for the last fold of a
+trial). 20 trials on each container are 200 runs, about 21 hours:
+
+```bash
+PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/search_structure.yaml --gpus 0,1,2,3 --trials 20 \
+  > outputs/launches/search_structure_$(hostname).log 2>&1 &
 ```
 

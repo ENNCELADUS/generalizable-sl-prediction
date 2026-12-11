@@ -26,6 +26,7 @@ encoder:
 alignment: null
 top_k: 20
 model:
+  width: 32
   hidden: 256
   head_hidden: 64
   head: decoupled

@@ -28,7 +28,7 @@ bulk_cell_embeddings: null
 encoder: null
 alignment: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, mean_token_fusion: null, input_norm: false, state_norm: false, cell_token_zero_start: true, pair_features: null, pair_channels: {}, pair_lookup: null, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
+model: {width: 32, hidden: 256, head_hidden: 64, head: full, fusion: hadamard, mean_token_fusion: null, input_norm: false, state_norm: false, cell_token_zero_start: true, pair_features: null, pair_channels: {}, pair_lookup: null, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
 # not read without cells
 cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null, components: null}
 stage_one:

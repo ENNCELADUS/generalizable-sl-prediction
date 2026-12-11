@@ -42,6 +42,7 @@ def model(
     input_norm: bool = False,
     pair_features: bool = False,
     pair_channels: dict[str, int] | None = None,
+    width: int = WIDTH,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -64,6 +65,7 @@ def model(
         input_norm=input_norm,
         pair_features=pair_features,
         pair_channels=pair_channels,
+        width=width,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -102,6 +104,23 @@ def test_gene_vectors_end_with_a_zero_row_and_backbone_leaves_the_head_out():
     assert len(built.backbone()) + len(head) + len(built.line_parameters()) == len(
         list(built.parameters())
     )
+
+
+@pytest.mark.parametrize("width", [8, 64])
+def test_a_model_of_another_width_scores_genes_and_pairs(width: int):
+    """``model.width``: the default layout (subgroup readout of one subgroup, adapter
+    fusion, pair head in two parts) at a width that is not the default's."""
+    built = model(head="decoupled", cell_readout=(16, 4), fusion="adapter", width=width)
+    expression, cells, mask = inputs(cells=1)
+    u = built.gene_vectors()
+    line = built.tokens(expression, cells, mask, prior=torch.ones(3, 1))
+    assert u.shape == (GENES + 1, width)
+    assert built.fusion["adapter"][0].out_features == width // 2
+    assert built.dependency(u[:-1], line).shape == (3, GENES)
+    reference = built.tokens(torch.zeros(1, EXPRESSION)).one(0)
+    one = line.one(0)._replace(reference=reference)
+    score = built.pair(u[:4], u[4:8], torch.ones(4, dtype=torch.bool), one)
+    assert score.shape == (4,) and torch.isfinite(score).all()
 
 
 def test_cell_order_and_cell_count_do_not_change_the_embedding():
