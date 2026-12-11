@@ -20,6 +20,7 @@ prints every command's arguments.
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-search` | one worker of an Optuna search of the SL model's hyperparameters (`sl.search`): each trial is one `sl-embedding` run for each fold of a cross-validation over the training and validation lines; the study is `outputs/sl/search/<config stem>/` (`results.md`, `best.yaml`) | the GPUs of `--gpus` for each run | [Hyperparameter search](#hyperparameter-search-sl-protocol-22) |
 | `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the FDR-controlled reporter, contrastive natural-loss and gated DNA partner-loss channels (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
 | `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
@@ -1094,3 +1095,29 @@ hpc/run.sh sl-baselines configs/sl/benchmark_objective.yaml --run-id benchmark_o
 A late-fusion config with `other_lines: N` also reads each run's score tables on `N` other lines' inputs and reports,
 for each arm, the metrics of the own score minus those of the mean of the `N` other-line scores (SL protocol §18.1), over three seeds, that difference minus the reference arm's, and the
 cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_differences`, `cross_line_ordering`).
+
+### Hyperparameter search (SL protocol §22)
+
+`configs/sl/search_lora.yaml`: eight hyperparameters of the default with the trained Stack-Large LoRA
+(`configs/sl/encoder_stack_live_lora_distinct_root.yaml`), a 3-fold cross-validation over the training and validation
+lines, no test number read. One process is one worker of the study; it runs `--trials` trials, one fold at a time on
+its `--gpus` (two GPUs for a run with the encoder; a run takes about one hour). Every worker, on either container,
+reads and writes the study's `journal.log`. Start the workers one minute apart: the first one writes the fold split
+files. A worker that stops leaves its trial as running; a new worker goes on with new trials.
+
+```bash
+mkdir -p outputs/launches
+for g in 0,1 2,3; do
+  PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/search_lora.yaml --gpus $g --trials 12 \
+    > outputs/launches/search_lora_$(hostname)_$g.log 2>&1 &
+  sleep 60
+done
+```
+
+`outputs/sl/search/search_lora/results.md` holds every finished trial (written again after each one), and `best.yaml`
+the base config with the best trial's values. Then the best config at three seeds, against the base:
+
+```bash
+cp outputs/sl/search/search_lora/best.yaml configs/sl/<name>.yaml   # on the Mac, through Git
+```
+

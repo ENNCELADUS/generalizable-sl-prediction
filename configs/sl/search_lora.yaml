@@ -2,7 +2,7 @@
 # src/experiments/sl/search.py): Optuna's TPE over the eight names of `space`, each trial scored by a 3-fold
 # cross-validation over the training and validation lines (the mean of the four metrics on the held-out lines; no test
 # line is read). The base's own values are the first trial. One worker for each pair of GPUs, on each container:
-# `for g in 0,1 2,3; do PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/search_lora.yaml --gpus $g --trials 12 > outputs/launches/search_lora_$g.log 2>&1 & sleep 60; done`
+# the launch is in hpc/README.md, "Hyperparameter search".
 kind: sl_search
 base: configs/sl/encoder_stack_live_lora_distinct_root.yaml
 folds: 3

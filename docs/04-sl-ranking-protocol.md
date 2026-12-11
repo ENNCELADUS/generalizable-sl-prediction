@@ -2431,3 +2431,45 @@ Arm minus base: LoRA −0.004 [−0.011, +0.004] on validation and +0.006 [−0.
   The trained rows change, but the head does not read the change as a property of the line; this points to a limit in
   what the model reads of a line, not in the encoder weights (an inference). No seeds 1 and 2 are run, because no arm is above the base on
   validation (the user's rule of §3).
+
+## 22. Hyperparameter search with a cross-validation over lines (2026-12-10)
+
+**Question.** The settings of the SL model came from single studies of one setting each. Does a joint search of its
+key hyperparameters raise the SL score? The user's decisions (2026-12-10): Optuna; a 3-fold cross-validation, because
+one validation side is too noisy (§21: two seeds differ by about 0.02); the best configuration is the one with the
+highest mean of the four metrics on the held-out lines.
+
+**Base.** `configs/sl/encoder_stack_live_lora_distinct_root.yaml`: the default (§20.9) with Stack-Large as a module that
+trains, a LoRA of rank 8 (§21). The two changes were not run together before this search.
+
+**Folds** (`src/experiments/sl/search.py`, `fold_splits`). A fold is a split file. The lines with a labelled SL row on
+the training and validation sides of the SL split (single-cell lines) go to three folds, the lines of one patient
+together, the patients with the most lines first and each to the fold with the fewest lines. In a fold its lines are the
+validation side, and every other line of the two sides trains, with the bulk-only training lines; a bulk-only line of a
+held-out line's patient is left out of the fold. The test side does not change, and the search reads no test number. A
+run of a fold is `sl-embedding` unchanged: the fold's held-out lines select its epoch and its phase (§3) and give its
+score, so the score of a fold is higher than that of lines the run never read; the folds are the same for every trial.
+
+**Value of a trial.** The mean over the three folds of the mean of the four metrics on the held-out lines (seed 0).
+
+**Space** (`configs/sl/search_lora.yaml`; Optuna's TPE, multivariate, the first ten trials random, the base's values
+first):
+
+| Hyperparameter | Base | Range |
+| --- | ---: | --- |
+| `stage_two.learning_rate` (pair head) | 1e-3 | 3e-4 to 3e-3, log |
+| `stage_two.backbone_learning_rate` (the SL model's backbone, whole-model phase) | 1e-4 | 2e-5 to 5e-4, log |
+| `encoder.learning_rate` (the LoRA) | 1e-4 | 1e-5 to 1e-3, log |
+| `encoder.rank` (the LoRA's rank; alpha is the rank) | 8 | 4, 8, 16, 32 |
+| `stage_two.weight_decay` (pair head and backbone) | 0.01 | 1e-3 to 0.3, log |
+| `stage_two.geneeffect_weights[0]` (GeneEffect loss, whole-model phase) | 1.0 | 0.1 to 10, log |
+| `stage_two.lines_per_step` (SL lines of a step) | 4 | 2, 4, 8 |
+| `stage_one.learning_rate` (GeneEffect pretraining) | 1e-3 | 3e-4 to 3e-3, log |
+
+Not in the space: the knots of the soft target (calibrated, §20.4), the row draw (§20.9), the epoch limits and the
+patience, the cells of a line in a step (memory), and the switches of the closed routes (§12–§14). `model.hidden` and
+`model.head_hidden` are not read in this layout (no basal mean token, a linear head in two parts).
+
+**After the search.** `best.yaml` of the study is the base with the best trial's values on the SL split. It runs at
+three seeds, as the base does, and the result is the test metrics of the two against each other (§3). The search value
+of the best trial is the highest of many noisy values, so it is not a result.
