@@ -1,7 +1,7 @@
 # The base of the hyperparameter search (SL protocol §22): the default
 # (configs/sl/objective_soft_target_full_same_line_distinct_root.yaml) with Stack-Large as a module that trains, a LoRA
-# of rank 8 (`encoder`, as configs/sl/encoder_stack_live_lora.yaml; SL protocol §21). That change alone. Two GPUs for a run:
-# `PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0,1 hpc/run.sh sl-embedding configs/sl/encoder_stack_live_lora_distinct_root.yaml --run-id encoder_stack_live_lora_distinct_root_seed0`
+# of rank 8 (`encoder`, as configs/sl/encoder_stack_live_lora.yaml; SL protocol §21). That change alone. One GPU for a run (or two):
+# `PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_live_lora_distinct_root.yaml --run-id encoder_stack_live_lora_distinct_root_seed0`
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl

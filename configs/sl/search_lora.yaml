@@ -1,7 +1,7 @@
 # The hyperparameter search of the SL model with the trained Stack-Large LoRA (SL protocol §22;
 # src/experiments/sl/search.py): Optuna's TPE over the eight names of `space`, each trial scored by a 3-fold
 # cross-validation over the training and validation lines (the mean of the four metrics on the held-out lines; no test
-# line is read). The base's own values are the first trial. One worker for each pair of GPUs, on each container:
+# line is read). The base's own values are the first trial. One worker for each GPU, on each container:
 # the launch is in hpc/README.md, "Hyperparameter search".
 kind: sl_search
 base: configs/sl/encoder_stack_live_lora_distinct_root.yaml

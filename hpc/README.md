@@ -1101,15 +1101,16 @@ cross-line ordering on the raw scores (`metrics.json`: `line_use`, `line_use_dif
 `configs/sl/search_lora.yaml`: eight hyperparameters of the default with the trained Stack-Large LoRA
 (`configs/sl/encoder_stack_live_lora_distinct_root.yaml`), a 3-fold cross-validation over the training and validation
 lines, no test number read. One process is one worker of the study; it runs `--trials` trials, one fold at a time on
-its `--gpus` (two GPUs for a run with the encoder; a run takes about one hour). Every worker, on either container,
-reads and writes the study's `journal.log`. Start the workers one minute apart: the first one writes the fold split
+its `--gpus`. One GPU for a worker gives the most runs in a day: a whole-model epoch of 200 steps takes 139 s on one
+H20 and 89 s on two (measured 2026-12-11), a run about 50 minutes on one. Every worker, on either container, reads and
+writes the study's `journal.log`. Start the second worker one minute after the first, which writes the fold split
 files. A worker that stops leaves its trial as running; a new worker goes on with new trials.
 
 ```bash
 mkdir -p outputs/launches
-for g in 0,1 2,3; do
-  PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/search_lora.yaml --gpus $g --trials 12 \
-    > outputs/launches/search_lora_$(hostname)_$g.log 2>&1 &
+for g in 0 1 2 3; do
+  PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/search_lora.yaml --gpus $g --trials 6 \
+    > outputs/launches/search_lora_$(hostname)_gpu$g.log 2>&1 &
   sleep 60
 done
 ```
