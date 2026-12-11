@@ -1,0 +1,25 @@
+# The hyperparameter search of the SL model with the trained Stack-Large LoRA (SL protocol §22;
+# src/experiments/sl/search.py): Optuna's TPE over the eight names of `space`, each trial scored by a 3-fold
+# cross-validation over the training and validation lines (the mean of the four metrics on the held-out lines; no test
+# line is read). The base's own values are the first trial. One worker for each pair of GPUs, on each container:
+# `for g in 0,1 2,3; do PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/search_lora.yaml --gpus $g --trials 12 > outputs/launches/search_lora_$g.log 2>&1 & sleep 60; done`
+kind: sl_search
+base: configs/sl/encoder_stack_live_lora_distinct_root.yaml
+folds: 3
+# low and high with `log: true`: drawn evenly in the logarithm
+space:
+  # the pair head, in the two phases of stage two
+  stage_two.learning_rate: {low: 3.0e-4, high: 3.0e-3, log: true}
+  # the SL model's backbone in the whole-model phase
+  stage_two.backbone_learning_rate: {low: 2.0e-5, high: 5.0e-4, log: true}
+  # the LoRA of Stack-Large (its alpha is its rank)
+  encoder.learning_rate: {low: 1.0e-5, high: 1.0e-3, log: true}
+  encoder.rank: {choices: [4, 8, 16, 32]}
+  # the pair head and the backbone (the encoder has none)
+  stage_two.weight_decay: {low: 1.0e-3, high: 0.3, log: true}
+  # the weight of the GeneEffect loss in the whole-model phase
+  stage_two.geneeffect_weights.0: {low: 0.1, high: 10.0, log: true}
+  # the SL lines of a training step
+  stage_two.lines_per_step: {choices: [2, 4, 8]}
+  # the GeneEffect pretraining
+  stage_one.learning_rate: {low: 3.0e-4, high: 3.0e-3, log: true}

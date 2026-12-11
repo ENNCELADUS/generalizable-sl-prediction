@@ -1,0 +1,141 @@
+"""The hyperparameter search of the SL model (src/experiments/sl/search.py): the fold
+split files, the config values of a trial, and a study with a run in the place of
+``sl-embedding``."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import optuna
+import pytest
+import yaml
+
+from src.data.extra_lines import load_bulk_lines
+from src.data.io import write_json
+from src.data.splits import SPLIT_SCHEMA_VERSION, load_geneeffect_split
+from src.experiments.sl import search
+from src.experiments.sl.benchmark_baselines import METRICS
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+PAYLOAD = {
+    "schema_version": SPLIT_SCHEMA_VERSION,
+    "policy": "a small SL split",
+    # t0..t5 have SL rows, n0 and n1 have none, u0 has no GeneEffect
+    "train": ["t0", "t1", "t2", "t3", "t4", "t5", "n0", "n1", "u0"],
+    "val": ["v0", "v1", "v2"],
+    "test": ["x0", "x1"],
+    "unlabeled_train": ["u0"],
+    "bulk_labelled": ["b0", "b1"],
+    "bulk_unlabelled": ["b2"],
+    "excluded": {"e0": "an old reason"},
+}
+ROWS = {m: 10 for m in ("t0", "t1", "t2", "t3", "t4", "t5", "v0", "v1", "v2", "b0")}
+# t0 and t1 are one patient, and the bulk-only line b0 is of v2's patient
+PATIENT = {"t0": "p", "t1": "p", "v2": "q", "b0": "q"}
+WITH_GENEEFFECT = {"t0", "t1", "t2", "t3", "t4", "t5", "n0", "n1", "v0", "v1", "b0"}
+
+
+def test_fold_splits_hold_each_sl_line_out_once(tmp_path: Path) -> None:
+    folds = search.fold_splits(PAYLOAD, ROWS, PATIENT, WITH_GENEEFFECT, 3)
+    held = [set(fold["val"]) for fold in folds]
+    assert sorted(m for fold in held for m in fold) == sorted(set(ROWS) - {"b0"})
+    assert [len(fold) for fold in held] == [3, 3, 3]
+    assert sum({"t0", "t1"} <= fold for fold in held) == 1
+    for k, fold in enumerate(folds):
+        assert fold["test"] == PAYLOAD["test"]
+        # a line without SL rows trains in every fold
+        assert {"n0", "n1", "u0"} <= set(fold["train"])
+        assert set(fold["train"]) | held[k] == {*PAYLOAD["train"], *PAYLOAD["val"]}
+        # v2 has no GeneEffect: unlabelled when it trains
+        assert set(fold["unlabeled_train"]) == {"u0", "v2"} - held[k]
+        mate = "v2" in held[k]
+        assert ("b0" in fold["excluded"]) == mate
+        assert ("b0" in fold["bulk_labelled"]) != mate
+        assert "e0" in fold["excluded"]
+        path = tmp_path / f"fold{k}.json"
+        write_json(path, fold)
+        load_bulk_lines(path, load_geneeffect_split(path))
+
+
+def test_with_values_sets_a_dotted_name_and_refuses_an_unknown_one() -> None:
+    config = {"stage_two": {"learning_rate": 1.0, "geneeffect_weights": [1.0]}}
+    out = search.with_values(
+        config, {"stage_two.learning_rate": 0.5, "stage_two.geneeffect_weights.0": 3.0}
+    )
+    assert out == {"stage_two": {"learning_rate": 0.5, "geneeffect_weights": [3.0]}}
+    assert config["stage_two"]["learning_rate"] == 1.0
+    with pytest.raises(KeyError):
+        search.with_values(config, {"stage_two.rate": 0.5})
+
+
+def test_search_config_of_the_repo_loads() -> None:
+    config, base = search.load_search(REPO_ROOT / "configs/sl/search_lora.yaml")
+    assert base["encoder"]["train"] == "lora"
+    assert base["stage_two"]["row_draw"] == "distinct_root"
+    assert len(config["space"]) == 8
+
+
+def test_a_study_scores_the_held_out_lines_and_writes_the_best_config(
+    tmp_path: Path,
+) -> None:
+    """The run in the place of ``sl-embedding`` scores a config by its learning rate
+    (best at 1e-2) and gives the test side a number that no trial may read."""
+    base = {
+        "output_root": str(tmp_path),
+        "task": "embedding",
+        "split": "the base's split",
+        "stage_two": {"learning_rate": 1.0e-3},
+        "encoder": {"rank": 8},
+    }
+    config = {
+        "base": "base.yaml",
+        "folds": 2,
+        "space": {
+            "stage_two.learning_rate": {"low": 1.0e-4, "high": 1.0e-2, "log": True},
+            "encoder.rank": {"choices": [4, 8]},
+        },
+    }
+    root = tmp_path / "search" / "study"
+    root.mkdir(parents=True)
+    splits = [root / "fold0_split.json", root / "fold1_split.json"]
+
+    def run(path: Path, run_id: str) -> None:
+        trial = yaml.safe_load(path.read_text())
+        fold = splits.index(Path(trial["split"]))
+        value = trial["stage_two"]["learning_rate"] * 10 + fold
+        run_dir = tmp_path / "embedding" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "best.pt").write_text("weights")
+        sides = {
+            "val": dict.fromkeys(METRICS, value),
+            "test": dict.fromkeys(METRICS, 9),
+        }
+        (run_dir / "metrics.json").write_text(json.dumps({"sl": sides}))
+
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    study = optuna.create_study(
+        direction="maximize", sampler=optuna.samplers.TPESampler(seed=0)
+    )
+    study.enqueue_trial({"stage_two.learning_rate": 1.0e-3, "encoder.rank": 8})
+    study.optimize(
+        lambda trial: search.objective(trial, config, base, splits, root, run),
+        n_trials=5,
+        callbacks=[lambda study, _: search.report(study, config, base, root)],
+    )
+    first = study.trials[0]
+    assert first.params == {"stage_two.learning_rate": 1.0e-3, "encoder.rank": 8}
+    assert first.user_attrs["folds"] == pytest.approx([0.01, 1.01])
+    assert first.value == pytest.approx(0.51)
+    assert not list((tmp_path / "embedding").glob("*/best.pt"))
+    best = yaml.safe_load((root / "best.yaml").read_text())
+    assert (
+        best["stage_two"]["learning_rate"]
+        == study.best_params["stage_two.learning_rate"]
+        == max(t.params["stage_two.learning_rate"] for t in study.trials)
+    )
+    assert best["split"] == "the base's split"
+    table = (root / "results.md").read_text()
+    assert "| 0 (base) | 0.5100 | 0.0100 | 1.0100 | 0.001 | 8 |" in table
+    assert table.count("\n| ") == 2 + 5

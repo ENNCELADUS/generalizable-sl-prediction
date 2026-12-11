@@ -1,0 +1,336 @@
+"""A search of the SL model's hyperparameters with Optuna, scored by a
+cross-validation over cell lines (SL protocol §22).
+
+The search config (``kind: sl_search``) names a ``base`` config of
+``src.experiments.sl.embedding``, the number of ``folds`` and the ``space``: a mapping
+from a dotted name of the base config (``stage_two.learning_rate``; a number for a
+place in a list, ``stage_two.geneeffect_weights.0``) to ``{low, high, log}`` (a
+number) or ``{choices}``.
+
+A fold is a split file (``fold_splits``). The lines of the base's split with a
+labelled SL row on its training and validation sides are dealt into the folds, the
+lines of one patient together. In fold ``k`` its lines are the validation side and
+every other line of the two sides trains; the test side does not change and no test
+number is read. A bulk-only line of a held-out line's patient is excluded from the
+fold. A trial is one run of ``sl-embedding`` for each fold, unchanged: the run selects
+its epoch and phase on the fold's held-out lines. The value of a trial is the mean
+over the folds of the mean of the four metrics (``METRICS``) on the held-out lines.
+
+The study is ``<output_root>/search/<config stem>/``: ``journal.log`` (Optuna's
+storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
+``configs/`` and ``logs/`` of the fold runs, ``results.md`` (every finished trial) and
+``best.yaml`` (the base config with the best trial's values, on the base's own
+split), both written again after each trial. The base config's own values are the
+first trial. One process is one worker: it runs ``--trials`` trials, one fold at a
+time on its ``--gpus``. A failed fold run fails its trial and the worker goes on."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import functools
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import optuna
+import pandas as pd
+import yaml
+from optuna.storages import JournalStorage
+from optuna.storages.journal import JournalFileBackend
+from optuna.trial import TrialState
+
+from src.data.io import write_json, write_text
+from src.experiments.config import read_yaml, require_keys
+from src.experiments.run_dir import bind
+from src.experiments.sl.benchmark_baselines import METRICS
+from src.experiments.sl.embedding import load_config
+from src.experiments.sl.embedding_queue import THREADS
+
+KIND = "sl_search"
+
+
+def fold_splits(
+    payload: Mapping[str, Any],
+    rows: Mapping[str, int],
+    patient: Mapping[str, str],
+    with_geneeffect: set[str],
+    count: int,
+) -> list[dict[str, Any]]:
+    """The split file of each fold. ``rows``: the labelled SL rows of each line with
+    one; ``patient``: the patient of a line (a line without one is its own). The
+    patients go to the folds from the one with the most lines (then rows) down, each
+    to the fold with the fewest lines (then rows): equal folds, with no draw. A line
+    without GeneEffect that moves to the training side is an ``unlabeled_train``
+    line."""
+    sides = [*payload["train"], *payload["val"]]
+    groups: dict[str, list[str]] = {}
+    for line in sides:
+        if line in rows:
+            groups.setdefault(patient.get(line, line), []).append(line)
+    if len(groups) < count:
+        raise ValueError(f"{len(groups)} patients with SL rows for {count} folds")
+
+    def size(lines: Sequence[str]) -> tuple[int, int]:
+        return len(lines), sum(rows[m] for m in lines)
+
+    folds: list[list[str]] = [[] for _ in range(count)]
+    for members in sorted(groups.values(), key=lambda g: (*size(g), g), reverse=True):
+        min(folds, key=size).extend(members)
+    unlabelled = set(payload["unlabeled_train"]) | (
+        set(payload["val"]) - with_geneeffect
+    )
+    out = []
+    for k, held in enumerate(folds):
+        patients = {patient.get(m, m) for m in held}
+        mates = {
+            m
+            for m in (*payload["bulk_labelled"], *payload["bulk_unlabelled"])
+            if patient.get(m, m) in patients
+        }
+        train = [m for m in sides if m not in set(held)]
+        out.append(
+            {
+                **payload,
+                "policy": f"Fold {k} of {count} of the hyperparameter search "
+                "(src.experiments.sl.search): its validation side is held out of "
+                "the training and validation sides of the SL split.",
+                "train": train,
+                "val": sorted(held),
+                "unlabeled_train": [m for m in train if m in unlabelled],
+                "bulk_labelled": [
+                    m for m in payload["bulk_labelled"] if m not in mates
+                ],
+                "bulk_unlabelled": [
+                    m for m in payload["bulk_unlabelled"] if m not in mates
+                ],
+                "excluded": {
+                    **payload["excluded"],
+                    **{
+                        m: f"shares a patient with a held-out line of fold {k}"
+                        for m in sorted(mates)
+                    },
+                },
+            }
+        )
+    return out
+
+
+def write_folds(root: Path, base: Mapping[str, Any], count: int) -> list[Path]:
+    """The fold split files of the study, written once from the base's split, its
+    labels, the models table and the GeneEffect matrix of its linear model."""
+    from src.data.depmap import read_models
+    from src.experiments.joint_config import load_config as load_joint
+    from src.experiments.linear_model.config import load_linear_model_config
+
+    paths = [root / f"fold{k}_split.json" for k in range(count)]
+    if all(path.is_file() for path in paths):
+        return paths
+    linear = load_linear_model_config(Path(base["linear_model"]))
+    labels = pd.read_parquet(base["labels"], columns=["model_id", "label"])
+    rows = labels.loc[labels["label"].notna(), "model_id"].value_counts()
+    gene_effect = load_joint(Path(linear["joint_config"]))["paths"]["gene_effect"]
+    splits = fold_splits(
+        json.loads(Path(base["split"]).read_text(encoding="utf-8")),
+        rows.to_dict(),
+        read_models(Path(linear["paths"]["model"]))["patient_id"].to_dict(),
+        set(pd.read_csv(gene_effect, usecols=[0]).iloc[:, 0]),
+        count,
+    )
+    for path, split in zip(paths, splits):
+        write_json(path, split)
+    return paths
+
+
+def value_at(config: Mapping[str, Any], name: str) -> Any:
+    """The value of a dotted name; a name that the config does not hold raises."""
+    node: Any = config
+    for key in name.split("."):
+        node = node[int(key) if isinstance(node, list) else key]
+    return node
+
+
+def with_values(config: Mapping[str, Any], values: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of ``config`` with each dotted name at its value."""
+    config = copy.deepcopy(dict(config))
+    for name, value in values.items():
+        value_at(config, name)
+        *parents, last = name.split(".")
+        node = value_at(config, ".".join(parents)) if parents else config
+        node[int(last) if isinstance(node, list) else last] = value
+    return config
+
+
+def load_search(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The search config and its base config. The base's own value of each name must
+    be in the name's range: it is the first trial."""
+    search = read_yaml(path)
+    require_keys(search, {"kind", "base", "folds", "space"}, "config")
+    if search["kind"] != KIND:
+        raise ValueError(f"{path} is a {search['kind']} config")
+    base = load_config(Path(search["base"]))
+    for name, spec in search["space"].items():
+        own = value_at(base, name)
+        if "choices" in spec:
+            require_keys(spec, {"choices"}, name)
+            inside = own in spec["choices"]
+        else:
+            require_keys(spec, {"low", "high", "log"}, name)
+            inside = float(spec["low"]) <= own <= float(spec["high"])
+        if not inside:
+            raise ValueError(f"{name}: the base's value {own} is outside its range")
+    return search, base
+
+
+def held_out_mean(metrics: Mapping[str, Any]) -> float:
+    """The mean of the four metrics on a run's validation side: a fold's held-out
+    lines."""
+    return float(np.mean([metrics["sl"]["val"][m] for m in METRICS]))
+
+
+def run_fold(root: Path, gpus: str, config: Path, run_id: str) -> None:
+    """One ``sl-embedding`` run on the worker's GPUs; its log is
+    ``<study>/logs/<run id>.log``. A failed run raises."""
+    logs = root / "logs"
+    logs.mkdir(exist_ok=True)
+    threads = {"OMP_NUM_THREADS": THREADS, "MKL_NUM_THREADS": THREADS}
+    with open(logs / f"{run_id}.log", "a") as handle:
+        subprocess.run(
+            [sys.executable, "-m", "src.experiments.sl.embedding", str(config),
+             "--run-id", run_id, "--device", "cuda"],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            env={**threads, **os.environ, "CUDA_VISIBLE_DEVICES": gpus},
+            check=True,
+        )  # fmt: skip
+
+
+def objective(
+    trial: optuna.Trial,
+    search: Mapping[str, Any],
+    base: Mapping[str, Any],
+    splits: Sequence[Path],
+    root: Path,
+    run: Callable[[Path, str], None],
+) -> float:
+    values = {
+        name: trial.suggest_categorical(name, spec["choices"])
+        if "choices" in spec
+        else trial.suggest_float(
+            name, float(spec["low"]), float(spec["high"]), log=spec["log"]
+        )
+        for name, spec in search["space"].items()
+    }
+    (root / "configs").mkdir(exist_ok=True)
+    scores: list[float] = []
+    for k, split in enumerate(splits):
+        run_id = f"{root.name}_trial{trial.number:03d}_fold{k}"
+        path = root / "configs" / f"{run_id}.yaml"
+        config = with_values(base, values) | {"split": str(split)}
+        path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+        run_dir = Path(base["output_root"]) / base["task"] / run_id
+        run(path, run_id)
+        # a fold's checkpoint (0.5 GB with the encoder) has no use after its score
+        (run_dir / "best.pt").unlink(missing_ok=True)
+        scores.append(held_out_mean(json.loads((run_dir / "metrics.json").read_text())))
+        trial.set_user_attr("folds", scores)
+    return float(np.mean(scores))
+
+
+def results_markdown(
+    study: optuna.Study, search: Mapping[str, Any], base: Mapping[str, Any]
+) -> str:
+    """Every finished trial, the best first; the trial with the base's values is
+    named."""
+    names = list(search["space"])
+    own = {name: value_at(base, name) for name in names}
+    count = int(search["folds"])
+    done = sorted(
+        (t for t in study.trials if t.state == TrialState.COMPLETE),
+        key=lambda t: -t.value,
+    )
+    states = pd.Series([t.state.name for t in study.trials]).value_counts().to_dict()
+    folds = [f"Fold {k}" for k in range(count)]
+    lines = [
+        f"# Hyperparameter search {study.study_name}",
+        "",
+        f"Base config: `{search['base']}`. Trials by state: {states}.",
+        "",
+        f"Mean of the four metrics (normalized AUPRC, AUROC, recall and NDCG in the "
+        f"top 10%; higher is better) on the held-out lines of each fold of the "
+        f"{count}-fold cross-validation over the training and validation lines, and "
+        "its mean over the folds. No test line is read.",
+        "",
+        "| " + " | ".join(["Trial", "Mean", *folds, *names]) + " |",
+        "| " + " | ".join(["---"] + ["---:"] * (1 + count + len(names))) + " |",
+    ]
+    for trial in done:
+        name = f"{trial.number}" + (" (base)" if trial.params == own else "")
+        cells = [f"{v:.4f}" for v in (trial.value, *trial.user_attrs["folds"])]
+        cells += [f"{trial.params[n]:.3g}" for n in names]
+        lines.append("| " + " | ".join([name, *cells]) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def report(
+    study: optuna.Study,
+    search: Mapping[str, Any],
+    base: Mapping[str, Any],
+    root: Path,
+) -> None:
+    """``results.md``, and ``best.yaml`` once a trial is finished."""
+    write_text(root / "results.md", results_markdown(study, search, base))
+    if any(t.state == TrialState.COMPLETE for t in study.trials):
+        best = study.best_trial
+        write_text(
+            root / "best.yaml",
+            f"# The best trial ({best.number}, {best.value:.4f}) of the search "
+            f"{study.study_name}: {search['base']} with its values.\n"
+            + yaml.safe_dump(with_values(base, best.params), sort_keys=False),
+        )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("config", type=Path)
+    parser.add_argument("--gpus", required=True, help="the GPUs of a run, e.g. 0,1")
+    parser.add_argument("--trials", type=int, required=True, help="of this worker")
+    args = parser.parse_args(argv)
+    search, base = load_search(args.config)
+    root = Path(base["output_root"]) / "search" / args.config.stem
+    root.mkdir(parents=True, exist_ok=True)
+    bind(root, {"search": search, "base": base})
+    splits = write_folds(root, base, int(search["folds"]))
+    study = optuna.create_study(
+        study_name=args.config.stem,
+        storage=JournalStorage(JournalFileBackend(str(root / "journal.log"))),
+        direction="maximize",
+        load_if_exists=True,
+        # no seed: each worker of the study needs draws of its own
+        sampler=optuna.samplers.TPESampler(multivariate=True, constant_liar=True),
+    )
+    study.enqueue_trial(
+        {name: value_at(base, name) for name in search["space"]}, skip_if_exists=True
+    )
+    study.optimize(
+        functools.partial(
+            objective, search=search, base=base, splits=splits, root=root,
+            run=functools.partial(run_fold, root, args.gpus),
+        ),
+        n_trials=args.trials,
+        catch=(subprocess.CalledProcessError,),
+        callbacks=[lambda study, _: report(study, search, base, root)],
+    )  # fmt: skip
+    print(f"hyperparameter search: {root}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
