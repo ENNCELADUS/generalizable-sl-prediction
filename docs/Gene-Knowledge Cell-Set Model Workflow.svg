@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 955" width="2000" height="955" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
-<title>Contextual gene-embedding model, the default: Stack-Large mean cell embedding, conditional adapter, pair head in two parts, soft target and distinct row draw</title>
-<!-- The default of configs/sl/objective_soft_target_full_same_line_distinct_root.yaml (SL protocol §9, §16, §18.2, §20.9): Stack-Large mean cell embedding (pseudo-cells for bulk-only lines), wider cell map, no basal mean token, conditional adapter, pair head in two parts at the fixed reference (no cells, h = 0); stage two trains on the full soft target (§20.5) with the distinct row draw and the square root of a line's rows as its weight in a step (§20.7). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2120 955" width="2120" height="955" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
+<title>Contextual gene-embedding model, the default: Stack-Large mean cell embedding, conditional adapter, pair head in two parts, soft target</title>
+<!-- The default of configs/sl/objective_soft_target_full_same_line_distinct_root.yaml (SL protocol §9, §16, §18.2, §20.9): Stack-Large mean cell embedding (pseudo-cells for bulk-only lines), wider cell map, no basal mean token, conditional adapter V = u_g + A([u_g ; h(c)]) with a zero-start last layer, pair head in two parts at the fixed reference (no cells, h = 0), trained on the full soft target (§20.5). -->
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8d93"/></marker>
@@ -71,7 +71,7 @@
   <path id="map" d="M0,0 L80,18 L80,64 L0,82 z" stroke-width="2" stroke-linejoin="round"/>
 </defs>
 
-<rect width="2000" height="955" fill="#fff"/>
+<rect width="2120" height="955" fill="#fff"/>
 
 <!-- ============ PANEL A ============ -->
 <g id="panel-a">
@@ -86,26 +86,21 @@
     <use href="#doc" x="80" y="121" width="30" height="38"/>
     <text x="170" y="138">function</text><text x="170" y="164">text</text>
     <use href="#snow" x="226" y="105" width="17" height="17"/>
-
     <rect x="68" y="197" width="180" height="78" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
     <use href="#protein" x="74" y="210" width="50" height="52"/>
     <text x="172" y="232">ESM C</text><text x="172" y="258">600M</text>
     <use href="#snow" x="226" y="200" width="17" height="17"/>
-
     <rect x="68" y="292" width="180" height="78" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
     <use href="#net" x="76" y="309" width="42" height="42"/>
     <text x="168" y="339">STRING</text>
     <use href="#snow" x="226" y="295" width="17" height="17"/>
   </g>
 
-  <!-- per-source MLPs (trained stage 1) -->
+  <!-- per-source MLPs (trained in stage 1) -->
   <g id="source-mlps" font-size="25" text-anchor="middle">
-    <use href="#map" x="290" y="100" fill="#8FB5E7" stroke="#3b6fc0"/>
-    <text x="330" y="150">MLP</text>
-    <use href="#map" x="290" y="195" fill="#8FB5E7" stroke="#3b6fc0"/>
-    <text x="330" y="245">MLP</text>
-    <use href="#map" x="290" y="289" fill="#8FB5E7" stroke="#3b6fc0"/>
-    <text x="330" y="339">MLP</text>
+    <use href="#map" x="290" y="100" fill="#8FB5E7" stroke="#3b6fc0"/><text x="330" y="150">MLP</text>
+    <use href="#map" x="290" y="195" fill="#8FB5E7" stroke="#3b6fc0"/><text x="330" y="245">MLP</text>
+    <use href="#map" x="290" y="289" fill="#8FB5E7" stroke="#3b6fc0"/><text x="330" y="339">MLP</text>
   </g>
   <g stroke="#1a1a1a" stroke-width="2.2" fill="none">
     <path d="M248,141 H288" marker-end="url(#ah)"/>
@@ -124,104 +119,70 @@
   <path d="M461,163 V214" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
   <circle cx="461" cy="236" r="20" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
   <path d="M451,236 H471 M461,226 V246" stroke="#1a1a1a" stroke-width="2.4"/>
-  <path d="M481,236 H523" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
+  <path d="M481,236 H509" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
-  <!-- u_g vector -->
-  <text x="530" y="209" font-size="26"><tspan font-weight="700">u<tspan font-size="18" dy="7">g</tspan></tspan><tspan dy="-7" dx="6">(gene vector)</tspan></text>
-  <g stroke="#3b6fc0" stroke-width="1.5">
-    <rect x="525" y="224" width="22.75" height="24" fill="#A9C6EE"/><rect x="547.75" y="224" width="22.75" height="24" fill="#B3CCF0"/>
-    <rect x="570.5" y="224" width="22.75" height="24" fill="#BDD3F2"/><rect x="593.25" y="224" width="22.75" height="24" fill="#C7DAF4"/>
-    <rect x="616" y="224" width="22.75" height="24" fill="#D1E0F6"/><rect x="638.75" y="224" width="22.75" height="24" fill="#DBE7F8"/>
-    <rect x="661.5" y="224" width="22.75" height="24" fill="#E5EEFA"/><rect x="684.25" y="224" width="22.75" height="24" fill="#EFF4FC"/>
-  </g>
-  <!-- residual skip from u_g, and u_g into the concatenation -->
-  <path d="M707,236 H758 Q766,236 766,244 V358" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <path d="M540,248 V298 Q540,306 532,306 H460 Q452,306 452,314 V361" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <!-- u_g: its centre is above the left half of the concatenation -->
+  <text x="516" y="209" font-size="26"><tspan font-weight="700">u<tspan font-size="18" dy="7">g</tspan></tspan><tspan dy="-7" dx="6">(gene vector)</tspan></text>
+  <g stroke="#3b6fc0" stroke-width="1.5"><rect x="511" y="224" width="22.75" height="24" fill="#A9C6EE"/><rect x="533.75" y="224" width="22.75" height="24" fill="#B3CCF0"/><rect x="556.5" y="224" width="22.75" height="24" fill="#BDD3F2"/><rect x="579.25" y="224" width="22.75" height="24" fill="#C7DAF4"/><rect x="602" y="224" width="22.75" height="24" fill="#D1E0F6"/><rect x="624.75" y="224" width="22.75" height="24" fill="#DBE7F8"/><rect x="647.5" y="224" width="22.75" height="24" fill="#E5EEFA"/><rect x="670.25" y="224" width="22.75" height="24" fill="#EFF4FC"/></g>
+  <path d="M602,248 V361" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <path d="M693,236 H883 Q891,236 891,244 V358" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
-  <!-- the concatenation [u_g ; h(c)], the input of the adapter -->
+  <!-- the concatenation [u_g ; h(c)], the input of the adapter; h(c) comes straight up into its right half -->
   <g id="concat">
-    <rect x="419" y="363" width="128" height="34" rx="6" fill="#fff" stroke="#555" stroke-width="1.8"/>
-    <g stroke="#3b6fc0" stroke-width="1.5">
-      <rect x="424" y="368" width="14" height="24" fill="#A9C6EE"/><rect x="438" y="368" width="14" height="24" fill="#BDD3F2"/>
-      <rect x="452" y="368" width="14" height="24" fill="#D1E0F6"/><rect x="466" y="368" width="14" height="24" fill="#E5EEFA"/>
-      <rect x="486" y="368" width="14" height="24" fill="#A9C6EE"/><rect x="500" y="368" width="14" height="24" fill="#BDD3F2"/>
-      <rect x="514" y="368" width="14" height="24" fill="#D1E0F6"/><rect x="528" y="368" width="14" height="24" fill="#E5EEFA"/>
-    </g>
-    <text x="510" y="352" font-size="19" text-anchor="middle" xml:space="preserve">[<tspan font-weight="700">u</tspan><tspan font-size="14" dy="5">g</tspan><tspan dy="-5"> ; </tspan><tspan font-weight="700">h</tspan>(c)]</text>
-    <path d="M547,380 H569" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+    <rect x="569" y="363" width="128" height="34" rx="6" fill="#fff" stroke="#555" stroke-width="1.8"/>
+    <g stroke="#3b6fc0" stroke-width="1.5"><rect x="574" y="368" width="14" height="24" fill="#A9C6EE"/><rect x="588" y="368" width="14" height="24" fill="#BDD3F2"/><rect x="602" y="368" width="14" height="24" fill="#D1E0F6"/><rect x="616" y="368" width="14" height="24" fill="#E5EEFA"/><rect x="636" y="368" width="14" height="24" fill="#A9C6EE"/><rect x="650" y="368" width="14" height="24" fill="#BDD3F2"/><rect x="664" y="368" width="14" height="24" fill="#D1E0F6"/><rect x="678" y="368" width="14" height="24" fill="#E5EEFA"/></g>
+    <text x="558" y="387" font-size="20" text-anchor="end" xml:space="preserve">[<tspan font-weight="700">u</tspan><tspan font-size="14" dy="5">g</tspan><tspan dy="-5"> ; </tspan><tspan font-weight="700">h</tspan>(c)]</text>
   </g>
+  <path d="M664,533 V399" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <path d="M697,380 H717" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
-  <!-- conditional adapter fusion: V(g,c) = u_g + A([u_g ; h(c)]); the last layer of A starts at zero -->
-  <rect x="571" y="343" width="148" height="74" rx="10" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-  <text x="645" y="375" font-size="22" text-anchor="middle">conditional</text>
-  <text x="645" y="402" font-size="22" text-anchor="middle">adapter <tspan font-weight="700">A</tspan></text>
-  <path d="M719,380 H744" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <circle cx="766" cy="380" r="20" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
-  <path d="M756,380 H776 M766,370 V390" stroke="#1a1a1a" stroke-width="2.4"/>
-  <path d="M786,380 H816" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
+  <!-- conditional adapter, then the sum with u_g -->
+  <rect x="719" y="343" width="130" height="74" rx="10" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
+  <text x="784" y="375" font-size="21" text-anchor="middle">conditional</text>
+  <text x="784" y="402" font-size="21" text-anchor="middle">adapter <tspan font-weight="700">A</tspan></text>
+  <path d="M849,380 H869" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <circle cx="891" cy="380" r="20" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
+  <path d="M881,380 H901 M891,370 V390" stroke="#1a1a1a" stroke-width="2.4"/>
+  <path d="M911,380 H937" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
-  <!-- V(g,c) and stage-1 GeneEffect head -->
-  <text x="917" y="295" font-size="29" font-weight="700" text-anchor="middle">V(g,c)</text>
-  <text x="917" y="324" font-size="23" text-anchor="middle">gene-in-line</text>
-  <text x="917" y="350" font-size="23" text-anchor="middle">embedding</text>
-  <rect x="819" y="359" width="198" height="42" rx="9" fill="#fff" stroke="#555" stroke-width="5"/>
-  <g stroke="#3b6fc0" stroke-width="1.5">
-    <rect x="829" y="369" width="22.25" height="22" fill="#8FB5E7"/><rect x="851.25" y="369" width="22.25" height="22" fill="#A0C0EB"/>
-    <rect x="873.5" y="369" width="22.25" height="22" fill="#B1CBEF"/><rect x="895.75" y="369" width="22.25" height="22" fill="#C2D6F3"/>
-    <rect x="918" y="369" width="22.25" height="22" fill="#D3E1F6"/><rect x="940.25" y="369" width="22.25" height="22" fill="#E1EAF8"/>
-    <rect x="962.5" y="369" width="22.25" height="22" fill="#EBF1FA"/><rect x="984.75" y="369" width="22.25" height="22" fill="#F4F8FC"/>
-  </g>
-  <path d="M917,403 V444" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
-  <circle cx="917" cy="465" r="19" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
-  <text x="917" y="474" font-size="24" text-anchor="middle">Σ</text>
-  <path d="M917,484 V510" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
-  <rect x="847" y="512" width="140" height="58" rx="9" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
-  <text x="917" y="539" font-size="25" text-anchor="middle"><tspan font-weight="700">z</tspan>(g,c)</text>
-  <text x="917" y="562" font-size="18" text-anchor="middle" fill="#555">prediction</text>
-  <path d="M917,610 V574" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
-  <rect x="830" y="612" width="175" height="84" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
-  <g font-size="21" text-anchor="middle"><text x="917" y="637" font-weight="700">MSE loss</text><text x="917" y="661">vs standardised</text><text x="917" y="684">GeneEffect</text></g>
-  <g font-size="19" text-anchor="middle" fill="#555"><text x="917" y="721">fit on 928 lines</text><text x="917" y="744">with no SL label</text></g>
+  <!-- V(g,c) and the GeneEffect head of stage 1 -->
+  <text x="1037" y="295" font-size="29" font-weight="700" text-anchor="middle">V(g,c)</text>
+  <text x="1037" y="324" font-size="23" text-anchor="middle">gene-in-line</text>
+  <text x="1037" y="350" font-size="23" text-anchor="middle">embedding</text>
+  <rect x="939" y="359" width="198" height="42" rx="9" fill="#fff" stroke="#555" stroke-width="5"/>
+  <g stroke="#3b6fc0" stroke-width="1.5"><rect x="949" y="369" width="22.25" height="22" fill="#8FB5E7"/><rect x="971.25" y="369" width="22.25" height="22" fill="#A0C0EB"/><rect x="993.5" y="369" width="22.25" height="22" fill="#B1CBEF"/><rect x="1015.75" y="369" width="22.25" height="22" fill="#C2D6F3"/><rect x="1038" y="369" width="22.25" height="22" fill="#D3E1F6"/><rect x="1060.25" y="369" width="22.25" height="22" fill="#E1EAF8"/><rect x="1082.5" y="369" width="22.25" height="22" fill="#EBF1FA"/><rect x="1104.75" y="369" width="22.25" height="22" fill="#F4F8FC"/></g>
+  <path d="M1037,403 V444" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
+  <circle cx="1037" cy="465" r="19" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
+  <text x="1037" y="474" font-size="24" text-anchor="middle">Σ</text>
+  <path d="M1037,484 V510" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
+  <rect x="967" y="512" width="140" height="58" rx="9" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+  <text x="1037" y="539" font-size="25" text-anchor="middle"><tspan font-weight="700">z</tspan>(g,c)</text>
+  <text x="1037" y="562" font-size="18" text-anchor="middle" fill="#555">prediction</text>
+  <path d="M1037,610 V574" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+  <rect x="950" y="612" width="175" height="84" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
+  <g font-size="21" text-anchor="middle"><text x="1037" y="637" font-weight="700">MSE loss</text><text x="1037" y="661">vs standardised</text><text x="1037" y="684">GeneEffect</text></g>
+  <g font-size="19" text-anchor="middle" fill="#555"><text x="1037" y="721">fit on 928 lines</text><text x="1037" y="744">with no SL label</text></g>
 
-  <!-- basal lane: real basal cells (or 32 pseudo-cells for bulk-only lines) -> frozen Stack-Large -> mean over cells -> wider MLP -> h(c) -->
+  <!-- basal lane: basal cells (or 32 pseudo-cells of a bulk-only line) -> frozen Stack-Large -> mean over cells -> MLP -> h(c) -->
   <use href="#cells" transform="translate(128,545) scale(0.86)"/>
   <text x="128" y="625" font-size="21" text-anchor="middle">basal</text>
   <text x="128" y="649" font-size="21" text-anchor="middle">scRNA-seq</text>
-  <path d="M184,545 H218" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-
-  <!-- frozen Stack-Large -->
-  <text x="256" y="482" font-size="18" text-anchor="middle" fill="#555">256-cell sets</text>
-  <use href="#map" x="220" y="504" fill="#E6E8EB" stroke="#A6A7AB"/>
-  <text x="258" y="540" font-size="19" text-anchor="middle">Stack-</text>
-  <text x="258" y="563" font-size="19" text-anchor="middle">Large</text>
-  <use href="#snow" x="286" y="493" width="17" height="17"/>
-  <path d="M300,545 H332" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-
-  <!-- mean over cells -->
-  <rect x="334" y="511" width="92" height="68" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
-  <text x="380" y="540" font-size="21" text-anchor="middle">mean</text>
-  <text x="380" y="564" font-size="19" text-anchor="middle">over cells</text>
-  <text x="380" y="604" font-size="18" text-anchor="middle" fill="#555">1,600-d</text>
-  <path d="M426,545 H458" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-
-  <!-- wider cell map (MLP) -->
-  <use href="#map" x="460" y="504" fill="#8FB5E7" stroke="#3b6fc0"/>
-  <text x="499" y="553" font-size="24" text-anchor="middle">MLP</text>
-  <text x="500" y="604" font-size="18" text-anchor="middle" fill="#555">wider map</text>
-  <text x="500" y="626" font-size="17" text-anchor="middle" fill="#555">(RMSNorm, 256)</text>
-  <path d="M540,545 H567" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-
-  <!-- h(c) basal state vector (1 per line, shared across genes) -->
-  <g stroke="#3b6fc0" stroke-width="1.5">
-    <rect x="569" y="533" width="19" height="24" fill="#A9C6EE"/><rect x="588" y="533" width="19" height="24" fill="#B3CCF0"/>
-    <rect x="607" y="533" width="19" height="24" fill="#BDD3F2"/><rect x="626" y="533" width="19" height="24" fill="#C7DAF4"/>
-    <rect x="645" y="533" width="19" height="24" fill="#D1E0F6"/><rect x="664" y="533" width="19" height="24" fill="#DBE7F8"/>
-    <rect x="683" y="533" width="19" height="24" fill="#E5EEFA"/><rect x="702" y="533" width="19" height="24" fill="#EFF4FC"/>
-  </g>
-  <text x="645" y="588" font-size="25" text-anchor="middle"><tspan font-weight="700">h</tspan>(c)</text>
-  <text x="645" y="614" font-size="20" text-anchor="middle" fill="#555">basal state</text>
-  <text x="645" y="637" font-size="18" text-anchor="middle" fill="#555">(1 per line)</text>
-  <path d="M590,533 V468 Q590,460 582,460 H522 Q514,460 514,452 V399" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <path d="M184,545 H224" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <use href="#map" x="226" y="504" fill="#E6E8EB" stroke="#A6A7AB"/>
+  <text x="264" y="540" font-size="19" text-anchor="middle">Stack-</text>
+  <text x="264" y="563" font-size="19" text-anchor="middle">Large</text>
+  <use href="#snow" x="292" y="493" width="17" height="17"/>
+  <path d="M306,545 H344" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <rect x="346" y="511" width="92" height="68" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+  <text x="392" y="540" font-size="21" text-anchor="middle">mean</text>
+  <text x="392" y="564" font-size="19" text-anchor="middle">over cells</text>
+  <path d="M438,545 H472" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <use href="#map" x="474" y="504" fill="#8FB5E7" stroke="#3b6fc0"/>
+  <text x="513" y="553" font-size="24" text-anchor="middle">MLP</text>
+  <path d="M554,545 H586" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <g stroke="#3b6fc0" stroke-width="1.5"><rect x="588" y="533" width="19" height="24" fill="#A9C6EE"/><rect x="607" y="533" width="19" height="24" fill="#B3CCF0"/><rect x="626" y="533" width="19" height="24" fill="#BDD3F2"/><rect x="645" y="533" width="19" height="24" fill="#C7DAF4"/><rect x="664" y="533" width="19" height="24" fill="#D1E0F6"/><rect x="683" y="533" width="19" height="24" fill="#DBE7F8"/><rect x="702" y="533" width="19" height="24" fill="#E5EEFA"/><rect x="721" y="533" width="19" height="24" fill="#EFF4FC"/></g>
+  <text x="664" y="588" font-size="25" text-anchor="middle"><tspan font-weight="700">h</tspan>(c)</text>
+  <text x="664" y="614" font-size="20" text-anchor="middle" fill="#555">basal state</text>
 
   <!-- bulk-only lines -> 32 pseudo-cells -> Stack-Large -->
   <g id="bulk-pseudo">
@@ -233,20 +194,18 @@
     </g>
     <text x="126" y="795" font-size="20" text-anchor="middle">bulk RNA</text>
     <text x="126" y="818" font-size="18" text-anchor="middle" fill="#555">bulk-only lines</text>
-    <path d="M168,740 H198" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-    <rect x="200" y="710" width="120" height="60" rx="10" fill="#fff" stroke="#555" stroke-width="1.8"/>
-    <text x="260" y="736" font-size="19" text-anchor="middle">32 pseudo-</text>
-    <text x="260" y="758" font-size="19" text-anchor="middle">cells</text>
-    <text x="260" y="795" font-size="16" text-anchor="middle" fill="#555">offset-aligned</text>
-    <text x="260" y="815" font-size="16" text-anchor="middle" fill="#555">after Stack-Large</text>
-    <path d="M260,710 V579" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+    <path d="M168,740 H202" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+    <rect x="204" y="710" width="120" height="60" rx="10" fill="#fff" stroke="#555" stroke-width="1.8"/>
+    <text x="264" y="736" font-size="19" text-anchor="middle">32 pseudo-</text>
+    <text x="264" y="758" font-size="19" text-anchor="middle">cells</text>
+    <path d="M264,710 V579" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   </g>
 </g>
 
-<path d="M1043,22 V868 M1043,560 H1990 M1550,578 V864" stroke="#c5c9c9" stroke-width="2" fill="none"/>
+<path d="M1163,22 V868 M1163,560 H2110" stroke="#c5c9c9" stroke-width="2" fill="none"/>
 
 <!-- ============ PANEL B ============ -->
-<g id="panel-b">
+<g id="panel-b" transform="translate(120,0)">
   <text x="1070" y="64" font-size="38" font-weight="700">b</text>
   <text x="1120" y="64" font-size="31">Stage 2: SL score = pair head in two parts</text>
   <text x="1120" y="97" font-size="23">training: 80 lines with SL labels (44 single-cell, 36 bulk-RNA)</text>
@@ -259,7 +218,7 @@
   <path d="M1074,285 V321" stroke="#555" stroke-width="2.2" marker-start="url(#ahs)" marker-end="url(#ahs)"/>
   <path d="M1216,285 V321" stroke="#555" stroke-width="2.2" marker-start="url(#ahs)" marker-end="url(#ahs)"/>
   <text x="1145" y="309" font-size="20" text-anchor="middle">shared weights</text>
-  <text x="1064" y="525" font-size="18" fill="#555" xml:space="preserve"><tspan font-weight="700" fill="#1a1a1a" text-decoration="overline">V</tspan>: same weights, no cells (<tspan font-weight="700" fill="#1a1a1a">h</tspan> = 0)</text>
+  <text x="1064" y="525" font-size="18" fill="#555" xml:space="preserve"><tspan font-weight="700" fill="#1a1a1a" text-decoration="overline">V</tspan>: the same model with no cells</text>
 
   <!-- collector bus from Gene A and Gene B to both head parts -->
   <text x="1265" y="200" font-size="20" font-weight="700" text-anchor="middle" xml:space="preserve">V<tspan font-size="14" dy="5" font-weight="400">A</tspan><tspan dy="-5" font-weight="400">, </tspan><tspan text-decoration="overline">V</tspan><tspan font-size="14" dy="5" font-weight="400">A</tspan></text>
@@ -273,7 +232,7 @@
   <circle cx="1304" cy="394" r="3.5" fill="#1a1a1a"/>
 
   <!-- upper branch: pair part at fixed reference (no cells, h = 0) -->
-  <text x="1456" y="138" font-size="19" text-anchor="middle" xml:space="preserve"><tspan font-weight="700">pair part</tspan><tspan fill="#555"> · fixed ref. (h = 0)</tspan></text>
+  <text x="1336" y="138" font-size="19" xml:space="preserve"><tspan font-weight="700">pair part</tspan><tspan fill="#555"> · no cells</tspan></text>
   <rect x="1332" y="148" width="248" height="128" rx="14" fill="#FDCDA4" stroke="#DD9E7F" stroke-width="2.5"/>
   <path d="M1342,191 H1570 M1342,234 H1570" stroke="#DD9E7F" stroke-width="1.8"/>
   <g text-anchor="middle">
@@ -286,10 +245,10 @@
   <text x="1642" y="205" font-size="18" text-anchor="middle">Linear</text>
   <text x="1642" y="229" font-size="22" font-weight="700" text-anchor="middle">w<tspan font-size="15" dy="5" font-weight="400">p</tspan></text>
   <path d="M1678,212 H1772 Q1780,212 1780,220 V281" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="1730" y="199" font-size="20" text-anchor="middle" xml:space="preserve"><tspan font-weight="700">s</tspan><tspan font-size="14" dy="5">prior</tspan><tspan dy="-5">(A,B)</tspan></text>
+  <text x="1730" y="199" font-size="20" text-anchor="middle" xml:space="preserve"><tspan font-weight="700" text-decoration="overline">s</tspan>(A,B)</text>
 
   <!-- lower branch: line part (difference from fixed reference) -->
-  <text x="1456" y="330" font-size="19" text-anchor="middle" xml:space="preserve"><tspan font-weight="700">line part</tspan><tspan fill="#555"> · line c minus ref.</tspan></text>
+  <text x="1336" y="330" font-size="19" xml:space="preserve"><tspan font-weight="700">line part</tspan><tspan fill="#555"> · change from the cells of line c</tspan></text>
   <rect x="1332" y="342" width="248" height="104" rx="14" fill="#FDCDA4" stroke="#DD9E7F" stroke-width="2.5"/>
   <path d="M1342,394 H1570" stroke="#DD9E7F" stroke-width="1.8"/>
   <g text-anchor="middle">
@@ -317,96 +276,57 @@
   <g text-anchor="middle">
     <text x="1890" y="344" font-size="23">SL score</text>
     <text x="1890" y="370" font-size="23"><tspan font-weight="700">s</tspan>(c,A,B)</text>
-    <text x="1890" y="398" font-size="19" fill="#555" xml:space="preserve">= s<tspan font-size="13" dy="4">prior</tspan><tspan dy="-4"> + Δs</tspan></text>
-    <text x="1890" y="427" font-size="19">same score for</text>
-    <text x="1890" y="451" font-size="19">(A,B) and (B,A)</text>
+    <text x="1890" y="404" font-size="19" fill="#555">same score for</text>
+    <text x="1890" y="428" font-size="19" fill="#555">(A,B) and (B,A)</text>
   </g>
 
   <!-- the loss on the score -->
   <rect x="1788" y="112" width="204" height="72" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
   <text x="1890" y="141" font-size="21" font-weight="700" text-anchor="middle">BCE loss</text>
-  <text x="1890" y="168" font-size="21" text-anchor="middle">vs soft target (c)</text>
+  <text x="1890" y="168" font-size="21" text-anchor="middle">vs soft target</text>
   <path d="M1890,186 V256" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
-
-  <!-- summary notes of panel b -->
-  <text x="1555" y="498" font-size="19" text-anchor="middle" fill="#555">no hidden layer · Δs = 0 at fixed ref. (h = 0)</text>
-  <text x="1555" y="525" font-size="19" text-anchor="middle" fill="#555">no line term · no added context input</text>
 </g>
 
 <!-- ============ PANEL C ============ -->
 <g id="panel-c">
-  <text x="1070" y="606" font-size="38" font-weight="700">c</text>
-  <text x="1120" y="606" font-size="31">Training of stage 2</text>
-  <!-- the full soft target: knots of configs/sl/objective_soft_target_full_same_line_distinct_root.yaml (x = 1108 + 180 p, y = 734 - 92 t) -->
-  <g id="soft-target">
-    <path d="M1108,636 V734 H1294" stroke="#1a1a1a" stroke-width="2" fill="none"/>
-    <path d="M1108,642 H1288" stroke="#c5c9c9" stroke-width="1.5" stroke-dasharray="3 5"/>
-    <path d="M1108,682.5 H1153 L1243,642 H1288" stroke="#B5442E" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
-    <path d="M1108,734 H1153 L1225,732.6 L1265.5,723.9 L1283.5,714.7 H1288" stroke="#555" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
-    <text x="1216" y="677" font-size="17" fill="#B5442E">called SL</text>
-    <text x="1196" y="708" font-size="17" fill="#555">not called</text>
-    <g font-size="15" fill="#555" text-anchor="end"><text x="1101" y="647">1</text><text x="1101" y="739">0</text></g>
-    <text transform="translate(1080,688) rotate(-90)" font-size="17" text-anchor="middle">soft target</text>
-    <text x="1198" y="756" font-size="16" text-anchor="middle" fill="#555">rank of screen score in class</text>
-  </g>
-  <g font-size="18">
-    <text x="1330" y="662" font-weight="700">Soft target of a row</text>
-    <text x="1330" y="690">replaces its 0/1 call</text>
-    <text x="1330" y="718" fill="#555">loss: BCE(score, target)</text>
-  </g>
-  <g font-size="19">
-    <text x="1068" y="786"><tspan font-weight="700">Step:</tspan> 4 lines, distinct rows, line weight √(rows)</text>
-    <text x="1068" y="812">① pair head on the frozen stage-1 model</text>
-    <text x="1068" y="838">② whole model + pair head, with GeneEffect loss</text>
-    <text x="1068" y="864"><tspan font-weight="700">Selection:</tspan> validation normalized AUPRC</text>
-  </g>
-</g>
-
-<!-- ============ PANEL D ============ -->
-<g id="panel-d" transform="translate(0,-16)">
-  <text x="1568" y="622" font-size="38" font-weight="700">d</text>
-  <text x="1616" y="622" font-size="31">Evaluation, held-out lines</text>
-  <text x="1616" y="653" font-size="20" fill="#555">17 validation / 16 test lines;</text>
-  <text x="1616" y="678" font-size="20" fill="#555">5 test lines without measured GeneEffect</text>
-  <g transform="translate(950,-112)">
+  <text x="1190" y="622" font-size="38" font-weight="700">c</text>
+  <text x="1240" y="622" font-size="31">Evaluation on held-out lines</text>
+  <text x="1240" y="655" font-size="20" fill="#555">17 validation lines · 16 test lines, 5 of them without measured GeneEffect</text>
+  <use href="#cells" transform="translate(1264,750) scale(0.62)"/>
+  <text x="1266" y="818" font-size="21" text-anchor="middle">held-out line c</text>
+  <path d="M1322,750 H1398" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   <g id="ranked-list">
-    <rect x="632" y="832" width="92" height="30" fill="#EEF0F2"/>
-    <path d="M633,832 V940" stroke="#555" stroke-width="2" stroke-dasharray="2 6"/>
-    <g fill="#9a9ca1" stroke="#555" stroke-width="1.3">
-      <rect x="642" y="836" width="76" height="9"/><rect x="642" y="849" width="68" height="9"/>
-    </g>
-    <g fill="#fff" stroke="#555" stroke-width="1.3">
-      <rect x="642" y="866" width="56" height="9"/><rect x="642" y="879" width="47" height="9"/>
-      <rect x="642" y="892" width="39" height="9"/><rect x="642" y="905" width="32" height="9"/>
-      <rect x="642" y="918" width="26" height="9"/><rect x="642" y="931" width="21" height="9"/>
-    </g>
-    <path d="M729,834 H735 V860 H729" stroke="#1a1a1a" stroke-width="2" fill="none"/>
-    <text x="743" y="854" font-size="21">top 10%</text>
+    <rect x="1412" y="676" width="150" height="44" fill="#EEF0F2"/>
+    <path d="M1414,676 V838" stroke="#555" stroke-width="2" stroke-dasharray="2 6"/>
+    <rect x="1424" y="682" width="124" height="13" fill="#9a9ca1" stroke="#555" stroke-width="1.3"/><rect x="1424" y="702" width="110" height="13" fill="#9a9ca1" stroke="#555" stroke-width="1.3"/><rect x="1424" y="722" width="92" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="742" width="78" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="762" width="64" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="782" width="52" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="802" width="42" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="822" width="34" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/>
+    <path d="M1568,679 H1576 V717 H1568" stroke="#1a1a1a" stroke-width="2" fill="none"/>
+    <text x="1586" y="706" font-size="22">top 10%</text>
+    <text x="1488" y="861" font-size="19" text-anchor="middle" fill="#555">gene pairs of the line, ranked by SL score</text>
   </g>
-  </g>
-  <g font-size="20">
-    <text x="1796" y="742">· normalized AUPRC</text>
-    <text x="1796" y="771">· AUROC</text>
-    <text x="1796" y="800">· recall @ top 10%</text>
-    <text x="1796" y="829">· NDCG @ top 10%</text>
+  <path d="M1690,750 H1770" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+  <g font-size="22">
+    <text x="1796" y="714">· normalized AUPRC</text>
+    <text x="1796" y="747">· AUROC</text>
+    <text x="1796" y="780">· recall in the top 10%</text>
+    <text x="1796" y="813">· NDCG in the top 10%</text>
   </g>
 </g>
 
 <!-- ============ LEGEND ============ -->
 <g id="legend" font-size="28" transform="translate(0,-80)">
-  <rect x="0" y="965" width="2000" height="70" fill="#EEF0F2"/>
-  <path d="M0,965 H2000" stroke="#555" stroke-width="2"/>
+  <rect x="0" y="965" width="2120" height="70" fill="#EEF0F2"/>
+  <path d="M0,965 H2120" stroke="#555" stroke-width="2"/>
   <text x="25" y="1012" font-weight="700">Legend:</text>
   <rect x="200" y="986" width="38" height="36" rx="7" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
   <use href="#snow" x="207" y="992" width="24" height="24"/>
   <text x="250" y="1012">frozen, not trained</text>
-  <rect x="560" y="986" width="38" height="36" rx="7" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-  <text x="610" y="1012">trained in stage 1, fine-tuned in stage 2</text>
-  <rect x="1140" y="986" width="38" height="36" rx="7" fill="#FDCDA4" stroke="#DD9E7F" stroke-width="2"/>
-  <text x="1190" y="1012">trained in stage 2</text>
-  <path d="M1460,1004 H1520" stroke="#1a1a1a" stroke-width="2.5" marker-end="url(#ah)"/>
-  <text x="1532" y="1012">data flow</text>
-  <path d="M1720,1004 H1780" stroke="#8a8d93" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
-  <text x="1792" y="1012">training only</text>
+  <rect x="590" y="986" width="38" height="36" rx="7" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
+  <text x="640" y="1012">trained in stage 1, fine-tuned in stage 2</text>
+  <rect x="1230" y="986" width="38" height="36" rx="7" fill="#FDCDA4" stroke="#DD9E7F" stroke-width="2"/>
+  <text x="1280" y="1012">trained in stage 2</text>
+  <path d="M1580,1004 H1640" stroke="#1a1a1a" stroke-width="2.5" marker-end="url(#ah)"/>
+  <text x="1652" y="1012">data flow</text>
+  <path d="M1850,1004 H1910" stroke="#8a8d93" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+  <text x="1922" y="1012">training only</text>
 </g>
 </svg>
