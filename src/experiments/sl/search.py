@@ -21,8 +21,11 @@ storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
 ``configs/`` and ``logs/`` of the fold runs, ``results.md`` (every finished trial) and
 ``best.yaml`` (the base config with the best trial's values, on the base's own
 split), both written again after each trial. The base config's own values are the
-first trial. One process is one worker: it runs ``--trials`` trials, one fold at a
-time on its ``--gpus``. A failed fold run fails its trial and the worker goes on."""
+first trial. One process is one worker: it runs ``--trials`` trials on its
+``--gpus``, one GPU for a run. The folds of a trial run at the same time, and the
+worker keeps enough trials at once to fill its GPUs (GPUs / folds, rounded up); a
+run waits for a free GPU. A failed fold run fails its trial and the worker goes
+on."""
 
 from __future__ import annotations
 
@@ -31,9 +34,11 @@ import copy
 import functools
 import json
 import os
+import queue
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -193,21 +198,25 @@ def held_out_mean(metrics: Mapping[str, Any]) -> float:
     return float(np.mean([metrics["sl"]["val"][m] for m in METRICS]))
 
 
-def run_fold(root: Path, gpus: str, config: Path, run_id: str) -> None:
-    """One ``sl-embedding`` run on the worker's GPUs; its log is
+def run_fold(root: Path, gpus: queue.Queue[str], config: Path, run_id: str) -> None:
+    """One ``sl-embedding`` run on the next free GPU of the worker; its log is
     ``<study>/logs/<run id>.log``. A failed run raises."""
     logs = root / "logs"
     logs.mkdir(exist_ok=True)
     threads = {"OMP_NUM_THREADS": THREADS, "MKL_NUM_THREADS": THREADS}
-    with open(logs / f"{run_id}.log", "a") as handle:
-        subprocess.run(
-            [sys.executable, "-m", "src.experiments.sl.embedding", str(config),
-             "--run-id", run_id, "--device", "cuda"],
-            stdout=handle,
-            stderr=subprocess.STDOUT,
-            env={**threads, **os.environ, "CUDA_VISIBLE_DEVICES": gpus},
-            check=True,
-        )  # fmt: skip
+    gpu = gpus.get()
+    try:
+        with open(logs / f"{run_id}.log", "a") as handle:
+            subprocess.run(
+                [sys.executable, "-m", "src.experiments.sl.embedding", str(config),
+                 "--run-id", run_id, "--device", "cuda"],
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                env={**threads, **os.environ, "CUDA_VISIBLE_DEVICES": gpu},
+                check=True,
+            )  # fmt: skip
+    finally:
+        gpus.put(gpu)
 
 
 def objective(
@@ -227,18 +236,21 @@ def objective(
         for name, spec in search["space"].items()
     }
     (root / "configs").mkdir(exist_ok=True)
-    scores: list[float] = []
-    for k, split in enumerate(splits):
+
+    def fold(k: int) -> float:
         run_id = f"{root.name}_trial{trial.number:03d}_fold{k}"
         path = root / "configs" / f"{run_id}.yaml"
-        config = with_values(base, values) | {"split": str(split)}
+        config = with_values(base, values) | {"split": str(splits[k])}
         path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         run_dir = Path(base["output_root"]) / base["task"] / run_id
         run(path, run_id)
         # a fold's checkpoint (0.5 GB with the encoder) has no use after its score
         (run_dir / "best.pt").unlink(missing_ok=True)
-        scores.append(held_out_mean(json.loads((run_dir / "metrics.json").read_text())))
-        trial.set_user_attr("folds", scores)
+        return held_out_mean(json.loads((run_dir / "metrics.json").read_text()))
+
+    with ThreadPoolExecutor(len(splits)) as pool:
+        scores = list(pool.map(fold, range(len(splits))))
+    trial.set_user_attr("folds", scores)
     return float(np.mean(scores))
 
 
@@ -300,7 +312,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("config", type=Path)
-    parser.add_argument("--gpus", required=True, help="the GPUs of a run, e.g. 0,1")
+    parser.add_argument("--gpus", required=True, help="one for a run, e.g. 0,1,2,3")
     parser.add_argument("--trials", type=int, required=True, help="of this worker")
     args = parser.parse_args(argv)
     search, base = load_search(args.config)
@@ -308,6 +320,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     root.mkdir(parents=True, exist_ok=True)
     bind(root, {"search": search, "base": base})
     splits = write_folds(root, base, int(search["folds"]))
+    gpus: queue.Queue[str] = queue.Queue()
+    for gpu in args.gpus.split(","):
+        gpus.put(gpu)
     study = optuna.create_study(
         study_name=args.config.stem,
         storage=JournalStorage(JournalFileBackend(str(root / "journal.log"))),
@@ -322,9 +337,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     study.optimize(
         functools.partial(
             objective, search=search, base=base, splits=splits, root=root,
-            run=functools.partial(run_fold, root, args.gpus),
+            run=functools.partial(run_fold, root, gpus),
         ),
         n_trials=args.trials,
+        # enough trials at once to fill the GPUs
+        n_jobs=-(-gpus.qsize() // len(splits)),
         catch=(subprocess.CalledProcessError,),
         callbacks=[lambda study, _: report(study, search, base, root)],
     )  # fmt: skip

@@ -2474,12 +2474,14 @@ patience, the cells of a line in a step (memory), and the switches of the closed
 three seeds, as the base does, and the result is the test metrics of the two against each other (§3). The search value
 of the best trial is the highest of many noisy values, so it is not a result.
 
-**Status (2026-12-11, 04:30 UTC).** A one-trial check with one-epoch runs passed on the H20: the folds hold out 23, 23
+**Status (2026-12-11).** A one-trial check with one-epoch runs passed on the H20: the folds hold out 23, 23
 and 24 lines (20, 20 and 21 with a scored list; 77, 77 and 76 training lines), and 2, 9 and 0 bulk-only lines are left
 out as patient mates. The first launch (four workers, two GPUs for a run) was stopped after 40 minutes with no finished
 trial: a profile showed one CPU thread as the limit of a run. It made the dense cell sets of a training step (36 lines
 of 256 cells, 528 MiB) and the GPUs were idle for about 60% of the time (mean use 33 to 50%). The sets are now made on
 the GPU from a sparse table of the counts (`LiveCells.dense`, the same values): a whole-model epoch of 200 steps takes
-89 s on two GPUs and 139 s on one, against 189 s on two before. The search runs again from its start: eight workers of
-6 trials each, one GPU for a run, on ports 30757 and 30838 (48 trials, about 2.5 hours for a trial of a worker). Study:
-`outputs/sl/search/search_lora/`. No trial is finished yet.
+89 s on two GPUs and 139 s on one, against 189 s on two before. The user's decision (2026-12-11): the three folds of a
+trial run at the same time, one GPU for a run, so that Optuna reads a finished trial sooner; a worker keeps two trials
+at once on its four GPUs. The search runs again from its start: one worker of 24 trials on each of the ports 30757 and
+30838 (48 trials, four at once; the GPU time of the search is the same). Study: `outputs/sl/search/search_lora/`. No
+trial is finished yet.

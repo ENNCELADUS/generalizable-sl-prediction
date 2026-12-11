@@ -5,6 +5,8 @@ split files, the config values of a trial, and a study with a run in the place o
 from __future__ import annotations
 
 import json
+import queue
+import subprocess
 from pathlib import Path
 
 import optuna
@@ -139,3 +141,20 @@ def test_a_study_scores_the_held_out_lines_and_writes_the_best_config(
     table = (root / "results.md").read_text()
     assert "| 0 (base) | 0.5100 | 0.0100 | 1.0100 | 0.001 | 8 |" in table
     assert table.count("\n| ") == 2 + 5
+
+
+def test_a_fold_run_takes_a_free_gpu_and_gives_it_back(tmp_path: Path, monkeypatch):
+    gpus: queue.Queue[str] = queue.Queue()
+    gpus.put("2")
+    seen = []
+
+    def process(command, env, check, **_):
+        seen.append(env["CUDA_VISIBLE_DEVICES"])
+        if "bad" in command:
+            raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", process)
+    search.run_fold(tmp_path, gpus, Path("config.yaml"), "good")
+    with pytest.raises(subprocess.CalledProcessError):
+        search.run_fold(tmp_path, gpus, Path("config.yaml"), "bad")
+    assert seen == ["2", "2"] and gpus.get_nowait() == "2"
