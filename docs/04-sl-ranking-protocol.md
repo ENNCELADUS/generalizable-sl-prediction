@@ -2504,9 +2504,36 @@ The search found no config that is above the base beyond the noise of a trial.
 - **No hyperparameter orders the trials strongly** (Spearman correlation with the value): backbone learning rate −0.42,
   head learning rate −0.36, stage one's learning rate −0.28; the LoRA's learning rate, its rank, the weight decay, the
   GeneEffect weight and the lines in a step −0.01 to +0.15. The lower learning rates of the base are not worse.
-- **Next (started 2026-12-11 18:52 UTC):** the base and the best trial (`configs/sl/search_lora_best.yaml`) at seeds 0,
-  1 and 2 on the SL split (`--tag search`), and the report `configs/sl/late_fusion_search_lora.yaml` against the
-  default with the frozen encoder. The test metrics of that report are the result.
+**Three-seed check of the best trial (2026-12-11; report `late_fusion_search_lora_seeds012`, record
+`results/sl_search_lora/three_seed_report/`).** The base of the search and its best trial
+(`configs/sl/search_lora_best.yaml`) at seeds 0, 1 and 2 on the SL split (`--tag search`), against the default with
+the frozen encoder. The best trial of the search is not above the base of the search, and the LoRA is not above the
+default.
+
+**Table 22.1.** Mean of the four ranking metrics, mean over lines and over three seeds (higher is better).
+
+| Model | Validation (17 lines) | Test (16 lines) | Test lines without measured GeneEffect (5) |
+| --- | ---: | ---: | ---: |
+| Default, frozen Stack-Large | **0.551** | **0.533** | 0.503 |
+| LoRA rank 8, the base of the search | 0.544 | 0.530 | **0.504** |
+| LoRA, the best trial of the search | 0.534 | 0.530 | 0.495 |
+
+**Table 22.2.** The four ranking metrics on the two test sets, mean over lines and over three seeds (higher is
+better).
+
+| Model | Normalized AUPRC (16) | AUROC (16) | Recall @ top 10% (16) | NDCG @ top 10% (16) | Normalized AUPRC (5) | AUROC (5) | Recall @ top 10% (5) | NDCG @ top 10% (5) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default, frozen Stack-Large | **0.323** | **0.799** | 0.527 | **0.481** | **0.316** | **0.791** | 0.468 | 0.437 |
+| LoRA rank 8, the base of the search | 0.321 | 0.798 | 0.522 | 0.478 | 0.314 | 0.790 | **0.469** | **0.442** |
+| LoRA, the best trial of the search | 0.314 | 0.798 | **0.530** | 0.478 | 0.307 | 0.786 | 0.458 | 0.429 |
+
+- **Arm minus the default, mean of the four metrics** (95% interval from a bootstrap of the lines), validation / 16
+  test lines / 5 test lines: the base of the search −0.006 [−0.012, −0.001] / −0.003 [−0.009, +0.004] / +0.001
+  [−0.012, +0.014]; the best trial −0.017 [−0.028, −0.007] / −0.003 [−0.012, +0.007] / −0.008 [−0.021, +0.005].
+- **The search value did not carry.** The best trial was 0.0066 above the base in the search and is 0.010 below it on
+  validation at three seeds (0.534 against 0.544), and equal on the 16 test lines.
+- **Line use does not change**: arm minus the default −0.003 [−0.008, +0.001] and −0.003 [−0.010, +0.004] on
+  validation.
 
 ### 22.2 Second search: the structure and the learning rates in one study (2026-12-11)
 
