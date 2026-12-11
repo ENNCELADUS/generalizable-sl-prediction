@@ -2473,3 +2473,8 @@ patience, the cells of a line in a step (memory), and the switches of the closed
 **After the search.** `best.yaml` of the study is the base with the best trial's values on the SL split. It runs at
 three seeds, as the base does, and the result is the test metrics of the two against each other (§3). The search value
 of the best trial is the highest of many noisy values, so it is not a result.
+
+**Status (2026-12-11, 03:50 UTC).** A one-trial check with one-epoch runs passed on the H20: the folds hold out 23, 23
+and 24 lines (20, 20 and 21 with a scored list; 77, 77 and 76 training lines), and 2, 9 and 0 bulk-only lines are left
+out as patient mates. The search runs: four workers of 12 trials each, two GPUs for a run, on ports 30757 and 30838 (48
+trials, about 3 hours for a trial of a worker). Study: `outputs/sl/search/search_lora/`. No trial is finished yet.
