@@ -2572,6 +2572,13 @@ two configs must differ by about 0.018 before one trial each can show it.
 
 Study: `outputs/sl/search/search_structure/` on the H20.
 
+**Result (finished 2026-12-12, 40 trials; record `results/sl_search_structure/`): by the reading rule, no config is
+above the base.** The base is 0.5648, the best trial 0.5678 (trial 39: width 256, hidden width 1,024, rank 8; +0.003,
+and −0.010 to +0.016 in the five folds). TPE put 14 trials in the region of the best trial; their mean is 0.5626
+(0.554 to 0.568), so the neighbours do not repeat it. Narrow embeddings are lower: width 8 and 16 give a mean of
+0.544 and 0.549, width 32 to 256 0.560 to 0.564. Ranks 16 and 64 give 0.549 and 0.548, ranks 4 and 8 0.561 and 0.562.
+No config goes to the three-seed check, and the search value is not a result.
+
 ## 23. The HAP1 map of Billmann 2026 in the benchmark (benchmark_v3, 2026-12-12)
 
 The user's request of 2026-12-12: the label arm of the GI-definition design (branch `feat/gi-definition`, its
