@@ -32,14 +32,15 @@ Output: ``<output_root>/loss_search/<config stem>/``: ``journal.log`` (Optuna),
 told trial: its value, seeds and lines), ``search/<study>.md`` and ``.json``,
 ``selected.json`` and ``report/``. A worker (one process; ``--gpus``, one run for each
 listed GPU) runs whichever job comes next; workers on two containers share the study
-through the files (``locked``) and claims of their running jobs. A claim whose worker
-stopped writing its heartbeat for ``STALE`` seconds is free again, so a worker that
-starts again goes on where the study stands: a finished run is never run again, and an
-unfinished trial runs its missing seeds at its own value."""
+through the files (``study_lock``) and the claims of their running jobs. A claim whose
+worker stopped writing its heartbeat for ``STALE`` seconds is free again, so a worker
+that starts again goes on where the study stands: a finished run is never run again,
+and an unfinished trial runs its missing seeds at its own value."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
@@ -52,7 +53,7 @@ import sys
 import time
 import uuid
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -62,13 +63,12 @@ import optuna
 import pandas as pd
 import yaml
 from optuna.storages import JournalStorage
-from optuna.storages.journal import JournalFileBackend
+from optuna.storages.journal import JournalFileBackend, JournalFileSymlinkLock
 from optuna.trial import TrialState
 
 from src.data.io import write_json, write_text
 from src.eval.metrics import line_mean_interval
 from src.experiments.config import read_yaml, require_keys
-from src.experiments.run_dir import locked
 from src.experiments.sl.benchmark_baselines import HEADLINE, METRICS, positive_ranks
 from src.experiments.sl.embedding import check_score_loss, load_config
 from src.experiments.sl.embedding_queue import THREADS
@@ -105,6 +105,9 @@ SIDE_NAMES = {"val": "Validation (17)", "test": "Test, all 16",
               "test_without_geneeffect": "Test, 5 without GeneEffect"}  # fmt: skip
 #: Seconds without a heartbeat after which a worker's claims are free again.
 STALE = 300
+#: Seconds after which a study lock is of a stopped worker (``study_lock``); the
+#: longest hold (the benchmark record or the report) takes about a minute.
+LOCK_GRACE = 900
 #: Tries of one job in one worker before the worker leaves it to the next start.
 ATTEMPTS = 2
 #: The training line that dominates the training rows, shown apart in the report.
@@ -525,6 +528,20 @@ def plan(root: Path, search: Mapping[str, Any], base: Mapping[str, Any]) -> list
 # ---------------------------------------------------------------- the worker
 
 
+@contextlib.contextmanager
+def study_lock(root: Path) -> Iterator[None]:
+    """The lock of the study's files across workers. ``fcntl.flock`` on the H20's
+    shared disk holds in one container alone (measured 2026-12-12); a symlink made
+    once holds in both, as the lock of Optuna's journal does. A lock older than
+    ``LOCK_GRACE`` seconds is of a stopped worker and is broken."""
+    lock = JournalFileSymlinkLock(str(root / "study"), grace_period=LOCK_GRACE)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 def heartbeat(root: Path, worker: str) -> None:
     path = root / "workers" / f"{worker}.json"
     path.parent.mkdir(exist_ok=True)
@@ -595,7 +612,7 @@ def work(
                 print(f"FAILED {job.key} ({failed[job.key]} of {ATTEMPTS})", flush=True)
             else:
                 print(f"done {job.key}", flush=True)
-        with locked(root):
+        with study_lock(root):
             jobs = plan(root, search, base)
             claims = live_claims(root, time.time())
             waiting = [
@@ -1186,7 +1203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     search, base = load_search(args.config)
     root = Path(base["output_root"]) / "loss_search" / args.config.stem
     root.mkdir(parents=True, exist_ok=True)
-    with locked(root):
+    with study_lock(root):
         write_benchmark(root, search, base)
     left = work(root, search, base, args.gpus.split(","))
     print(f"SL loss comparison: {root} ({left} jobs left after failures)", flush=True)
