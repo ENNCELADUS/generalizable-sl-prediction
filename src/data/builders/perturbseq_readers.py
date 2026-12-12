@@ -190,8 +190,8 @@ def scperturb_dixit(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     """
     data = ad.read_h5ad(root / spec["path"])
     matrix = sparse.csr_matrix(data.layers["counts"])
-    ensembl = [str(i).split("_", 1)[0] for i in data.var.index]
-    var = _genes(data.var.index, data.var["gene_symbols"], ensembl)
+    ids = data.var["index"].astype(str)  # ENSG…_SYMBOL; the var index is the symbol
+    var = _genes(ids, data.var.index, [i.split("_", 1)[0] for i in ids])
     guide_columns = [c for c in data.obs.columns if c.startswith(("sg", "INTERGENIC"))]
     hits = data.obs[guide_columns].to_numpy(dtype=bool)
     guides = ["|".join(np.asarray(guide_columns)[row]) for row in hits]
