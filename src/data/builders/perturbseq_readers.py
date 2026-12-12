@@ -162,7 +162,7 @@ def scperturb_adamson(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     data = ad.read_h5ad(root / spec["path"])
     matrix = sparse.csr_matrix(data.X)
     var = _genes(
-        data.var["ensembl_id"], data.var["gene_symbol"], data.var["ensembl_id"]
+        data.var["ensembl_id"], data.var.index, data.var["ensembl_id"]
     )
     obs = data.obs
     labels = [adamson_label(str(x)) for x in obs["perturbation"]]
