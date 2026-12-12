@@ -1,0 +1,1953 @@
+{
+ "hgnc": "data/sl_dependency_v0/raw/horlbeck_2018/hgnc_complete_set_20260722.txt",
+ "depmap_model": "data/sl_dependency_v0/raw/depmap_26q1/Model.csv",
+ "target_sum": 10000,
+ "out": "data/perturbseq/v1",
+ "datasets": {
+  "replogle2022_k562_gwps": {
+   "study": "Replogle 2022, Cell (genome-scale Perturb-seq)",
+   "accession": "plus.figshare 20029387",
+   "modality": "CRISPRi",
+   "reader": "replogle_h5ad",
+   "path": "data/sl_dependency_v0/raw/replogle/K562_gwps_raw_singlecell_01.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/replogle/K562_gwps_raw_singlecell_01.h5ad",
+     "url": "https://ndownloader.figshare.com/files/35775507",
+     "md5": "887e3e6a8c8df6eadf7a3030a53c9546"
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "replogle2022_k562_essential": {
+   "study": "Replogle 2022, Cell (genome-scale Perturb-seq)",
+   "accession": "plus.figshare 20029387",
+   "modality": "CRISPRi",
+   "reader": "replogle_h5ad",
+   "path": "data/sl_dependency_v0/raw/replogle/K562_essential_raw_singlecell_01.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/replogle/K562_essential_raw_singlecell_01.h5ad",
+     "url": "https://ndownloader.figshare.com/files/35773219",
+     "md5": "4f1122ce1c7f13299a68df6459a266d3"
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "replogle2022_rpe1_essential": {
+   "study": "Replogle 2022, Cell (genome-scale Perturb-seq)",
+   "accession": "plus.figshare 20029387",
+   "modality": "CRISPRi",
+   "reader": "replogle_h5ad",
+   "path": "data/sl_dependency_v0/raw/extra_single_cell/replogle2022_rpe1/rpe1_raw_singlecell_01.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/replogle2022_rpe1/rpe1_raw_singlecell_01.h5ad",
+     "url": "https://ndownloader.figshare.com/files/35775606",
+     "md5": "6a2a9d0d2bf4ec147f4d1104043b268c"
+    }
+   ],
+   "cell_lines": {
+    "RPE1": {
+     "name": "hTERT-RPE1",
+     "depmap_model_id": "",
+     "cellosaurus_id": "CVCL_4388"
+    }
+   }
+  },
+  "nadig2025_jurkat": {
+   "study": "Nadig 2025, Nat Genet (essential-gene Perturb-seq)",
+   "accession": "GEO GSE264667",
+   "modality": "CRISPRi",
+   "reader": "replogle_h5ad",
+   "path": "data/sl_dependency_v0/raw/nadig_2025/jurkat_raw_singlecell_01.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/nadig_2025/jurkat_raw_singlecell_01.h5ad",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE264667&format=file&file=GSE264667_jurkat_raw_singlecell_01.h5ad",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "JURKAT": {
+     "name": "Jurkat",
+     "depmap_model_id": "ACH-000995",
+     "cellosaurus_id": "CVCL_0065"
+    }
+   }
+  },
+  "nadig2025_hepg2": {
+   "study": "Nadig 2025, Nat Genet (essential-gene Perturb-seq)",
+   "accession": "GEO GSE264667",
+   "modality": "CRISPRi",
+   "reader": "replogle_h5ad",
+   "path": "data/sl_dependency_v0/raw/nadig_2025/hepg2_raw_singlecell_01.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/nadig_2025/hepg2_raw_singlecell_01.h5ad",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE264667&format=file&file=GSE264667_hepg2_raw_singlecell_01.h5ad",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "HEPG2": {
+     "name": "Hep G2",
+     "depmap_model_id": "ACH-000739",
+     "cellosaurus_id": "CVCL_0027"
+    }
+   }
+  },
+  "xatlas_orion_hct116": {
+   "study": "X-Atlas/Orion 2025, Xaira Therapeutics (genome-wide Fix-Cryopreserve Perturb-seq)",
+   "accession": "Hugging Face Xaira-Therapeutics/X-Atlas-Orion",
+   "modality": "CRISPRi",
+   "reader": "xatlas_parquet",
+   "shard_dir": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data",
+   "shard_glob": "HCT116_Batch*.parquet",
+   "n_shards": 109,
+   "gene_metadata": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/metadata/gene_metadata.parquet",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/metadata/gene_metadata.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/metadata/gene_metadata.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch1.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch1.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch2.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch2.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch3.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch3.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch4.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch4.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch5.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch5.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch6.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch6.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch7.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch7.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch8.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch8.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch9.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch9.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch10.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch10.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch11.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch11.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch12.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch12.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch13.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch13.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch14.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch14.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch15.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch15.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch16.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch16.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch17.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch17.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch18.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch18.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch19.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch19.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch20.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch20.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch21.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch21.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch22.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch22.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch23.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch23.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch24.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch24.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch25.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch25.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch26.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch26.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch27.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch27.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch28.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch28.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch29.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch29.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch30.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch30.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch31.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch31.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch32.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch32.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch33.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch33.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch34.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch34.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch35.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch35.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch36.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch36.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch37.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch37.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch38.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch38.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch39.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch39.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch40.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch40.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch41.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch41.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch42.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch42.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch43.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch43.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch44.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch44.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch45.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch45.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch46.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch46.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch47.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch47.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch48.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch48.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch49.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch49.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch50.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch50.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch51.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch51.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch52.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch52.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch53.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch53.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch54.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch54.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch55.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch55.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch56.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch56.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch57.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch57.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch58.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch58.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch59.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch59.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch60.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch60.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch61.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch61.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch62.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch62.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch63.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch63.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch64.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch64.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch65.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch65.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch66.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch66.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch67.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch67.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch68.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch68.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch69.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch69.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch70.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch70.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch71.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch71.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch72.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch72.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch73.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch73.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch74.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch74.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch75.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch75.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch76.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch76.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch77.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch77.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch78.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch78.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch79.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch79.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch80.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch80.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch81.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch81.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch82.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch82.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch83.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch83.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch84.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch84.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch85.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch85.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch86.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch86.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch87.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch87.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch88.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch88.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch89.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch89.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch90.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch90.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch91.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch91.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch92.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch92.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch93.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch93.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch94.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch94.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch95.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch95.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch96.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch96.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch97.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch97.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch98.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch98.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch99.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch99.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch100.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch100.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch101.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch101.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch102.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch102.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch103.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch103.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch104.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch104.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch105.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch105.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch106.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch106.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch107.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch107.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch108.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch108.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HCT116_Batch109.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HCT116_Batch109.parquet",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "HCT116": {
+     "name": "HCT 116",
+     "depmap_model_id": "ACH-000971",
+     "cellosaurus_id": "CVCL_0291"
+    }
+   }
+  },
+  "xatlas_orion_hek293t": {
+   "study": "X-Atlas/Orion 2025, Xaira Therapeutics (genome-wide Fix-Cryopreserve Perturb-seq)",
+   "accession": "Hugging Face Xaira-Therapeutics/X-Atlas-Orion",
+   "modality": "CRISPRi",
+   "reader": "xatlas_parquet",
+   "shard_dir": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data",
+   "shard_glob": "HEK293T_Batch*.parquet",
+   "n_shards": 223,
+   "gene_metadata": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/metadata/gene_metadata.parquet",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/metadata/gene_metadata.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/metadata/gene_metadata.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch1.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch1.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch2.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch2.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch3.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch3.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch4.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch4.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch5.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch5.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch6.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch6.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch7.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch7.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch8.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch8.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch9.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch9.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch10.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch10.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch11.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch11.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch12.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch12.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch13.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch13.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch14.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch14.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch15.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch15.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch16.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch16.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch17.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch17.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch18.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch18.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch19.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch19.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch20.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch20.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch21.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch21.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch22.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch22.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch23.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch23.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch24.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch24.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch25.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch25.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch26.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch26.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch27.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch27.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch28.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch28.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch29.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch29.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch30.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch30.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch31.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch31.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch32.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch32.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch33.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch33.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch34.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch34.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch35.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch35.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch36.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch36.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch37.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch37.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch38.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch38.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch39.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch39.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch40.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch40.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch41.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch41.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch42.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch42.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch43.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch43.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch44.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch44.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch45.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch45.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch46.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch46.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch47.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch47.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch48.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch48.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch49.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch49.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch50.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch50.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch51.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch51.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch52.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch52.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch53.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch53.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch54.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch54.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch55.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch55.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch56.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch56.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch57.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch57.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch58.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch58.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch59.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch59.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch60.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch60.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch61.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch61.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch62.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch62.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch63.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch63.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch64.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch64.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch65.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch65.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch66.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch66.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch67.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch67.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch68.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch68.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch69.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch69.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch70.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch70.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch71.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch71.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch72.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch72.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch73.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch73.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch74.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch74.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch75.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch75.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch76.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch76.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch77.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch77.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch78.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch78.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch79.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch79.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch80.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch80.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch81.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch81.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch82.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch82.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch83.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch83.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch84.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch84.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch85.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch85.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch86.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch86.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch87.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch87.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch88.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch88.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch89.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch89.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch90.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch90.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch91.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch91.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch92.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch92.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch93.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch93.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch94.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch94.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch95.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch95.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch96.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch96.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch97.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch97.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch98.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch98.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch99.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch99.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch100.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch100.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch101.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch101.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch102.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch102.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch103.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch103.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch104.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch104.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch105.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch105.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch106.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch106.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch107.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch107.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch108.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch108.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch109.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch109.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch110.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch110.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch111.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch111.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch112.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch112.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch113.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch113.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch114.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch114.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch115.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch115.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch116.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch116.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch117.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch117.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch118.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch118.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch119.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch119.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch120.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch120.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch121.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch121.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch122.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch122.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch123.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch123.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch124.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch124.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch125.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch125.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch126.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch126.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch127.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch127.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch128.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch128.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch129.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch129.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch130.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch130.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch131.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch131.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch132.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch132.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch133.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch133.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch134.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch134.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch135.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch135.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch136.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch136.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch137.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch137.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch138.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch138.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch139.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch139.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch140.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch140.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch141.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch141.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch142.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch142.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch143.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch143.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch144.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch144.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch145.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch145.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch146.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch146.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch147.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch147.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch148.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch148.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch149.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch149.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch150.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch150.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch151.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch151.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch152.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch152.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch153.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch153.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch154.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch154.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch155.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch155.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch156.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch156.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch157.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch157.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch158.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch158.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch159.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch159.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch160.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch160.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch161.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch161.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch162.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch162.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch163.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch163.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch164.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch164.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch165.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch165.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch166.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch166.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch167.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch167.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch168.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch168.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch169.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch169.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch170.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch170.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch171.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch171.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch172.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch172.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch173.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch173.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch174.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch174.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch175.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch175.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch176.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch176.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch177.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch177.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch178.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch178.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch179.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch179.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch180.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch180.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch181.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch181.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch182.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch182.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch183.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch183.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch184.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch184.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch185.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch185.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch186.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch186.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch187.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch187.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch188.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch188.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch189.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch189.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch190.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch190.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch191.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch191.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch192.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch192.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch193.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch193.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch194.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch194.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch195.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch195.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch196.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch196.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch197.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch197.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch198.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch198.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch199.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch199.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch200.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch200.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch201.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch201.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch202.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch202.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch203.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch203.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch204.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch204.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch205.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch205.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch206.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch206.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch207.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch207.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch208.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch208.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch209.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch209.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch210.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch210.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch211.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch211.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch212.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch212.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch213.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch213.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch214.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch214.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch215.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch215.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch216.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch216.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch217.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch217.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch218.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch218.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch219.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch219.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch220.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch220.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch221.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch221.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch222.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch222.parquet",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/xatlas_orion/X-Atlas-Orion/data/HEK293T_Batch223.parquet",
+     "url": "https://huggingface.co/datasets/Xaira-Therapeutics/X-Atlas-Orion/resolve/main/data/HEK293T_Batch223.parquet",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "HEK293T": {
+     "name": "HEK293T",
+     "depmap_model_id": "",
+     "cellosaurus_id": "CVCL_0063"
+    }
+   }
+  },
+  "norman2019_k562": {
+   "study": "Norman 2019, Science (CRISPRa genetic interaction manifold)",
+   "accession": "GEO GSE133344",
+   "modality": "CRISPRa",
+   "reader": "tenx_norman",
+   "path": "data/sl_second_order/raw/norman2019/GSE133344_filtered",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_second_order/raw/norman2019/GSE133344_filtered_matrix.mtx.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE133344&format=file&file=GSE133344_filtered_matrix.mtx.gz",
+     "md5": null
+    },
+    {
+     "path": "data/sl_second_order/raw/norman2019/GSE133344_filtered_genes.tsv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE133344&format=file&file=GSE133344_filtered_genes.tsv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/sl_second_order/raw/norman2019/GSE133344_filtered_barcodes.tsv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE133344&format=file&file=GSE133344_filtered_barcodes.tsv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/sl_second_order/raw/norman2019/GSE133344_filtered_cell_identities.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE133344&format=file&file=GSE133344_filtered_cell_identities.csv.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "adamson2016_pilot": {
+   "study": "Adamson 2016, Cell (UPR Perturb-seq); scPerturb/pertpy h5ad of GEO GSE90546",
+   "accession": "GEO GSE90546",
+   "modality": "CRISPRi",
+   "reader": "scperturb_adamson",
+   "path": "data/sl_dependency_v0/raw/adamson/adamson_2016_pilot.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/adamson/adamson_2016_pilot.h5ad",
+     "url": "pertpy.data.adamson_2016_pilot",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "adamson2016_upr_perturb_seq": {
+   "study": "Adamson 2016, Cell (UPR Perturb-seq); scPerturb/pertpy h5ad of GEO GSE90546",
+   "accession": "GEO GSE90546",
+   "modality": "CRISPRi",
+   "reader": "scperturb_adamson",
+   "path": "data/sl_dependency_v0/raw/adamson/adamson_2016_upr_perturb_seq.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/adamson/adamson_2016_upr_perturb_seq.h5ad",
+     "url": "pertpy.data.adamson_2016_upr_perturb_seq",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "adamson2016_upr_epistasis": {
+   "study": "Adamson 2016, Cell (UPR Perturb-seq); scPerturb/pertpy h5ad of GEO GSE90546",
+   "accession": "GEO GSE90546",
+   "modality": "CRISPRi",
+   "reader": "scperturb_adamson",
+   "path": "data/sl_dependency_v0/raw/adamson/adamson_2016_upr_epistasis.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/adamson/adamson_2016_upr_epistasis.h5ad",
+     "url": "pertpy.data.adamson_2016_upr_epistasis",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "dixit2016_k562": {
+   "study": "Dixit 2016, Cell (K-562 transcription-factor Perturb-seq); pertpy h5ad of GEO GSE90063",
+   "accession": "GEO GSE90063",
+   "modality": "CRISPRko",
+   "reader": "scperturb_dixit",
+   "path": "data/sl_dependency_v0/raw/dixit/dixit_2016.h5ad",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/dixit/dixit_2016.h5ad",
+     "url": "pertpy.data.dixit_2016",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,353 @@
+"""Readers of the Perturb-seq source files, one function for each deposited layout.
+
+A reader takes its dataset's spec and the root its paths are relative to, and returns
+the source gene table (``source_id``, ``source_symbol``, ``source_ensembl``) and an
+iterator of ``(obs, counts)`` chunks: ``counts`` is cells by source genes (raw UMI),
+``obs`` has the cell barcode as index and the columns ``line`` (a key of the spec's
+``cell_lines``), ``condition``, ``batch``, ``guides`` (the source's guide label),
+``labels`` (one target label for each guide; a control guide is ``control:<kind>``),
+``guide_qc_pass`` and ``n_umi``; any other column a reader
+keeps starts with ``src_``."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+
+import anndata as ad
+import h5py
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+from scipy import io as sio
+from scipy import sparse
+
+from src.data.basal import xatlas_token_rows
+
+CONTROL_PREFIX = "control:"
+CHUNK = 20_000
+
+Chunks = Iterator[tuple[pd.DataFrame, sparse.csr_matrix]]
+Reader = Callable[[Mapping, Path], tuple[pd.DataFrame, Chunks]]
+
+
+def _genes(ids, symbols, ensembl=None) -> pd.DataFrame:
+    ids = [str(i) for i in ids]
+    return pd.DataFrame(
+        {
+            "source_id": ids,
+            "source_symbol": [str(s) for s in symbols],
+            "source_ensembl": [str(e) for e in ensembl]
+            if ensembl is not None
+            else [""] * len(ids),
+        }
+    )
+
+
+def _only_line(spec: Mapping) -> str:
+    (line,) = spec["cell_lines"]
+    return line
+
+
+def _frame(
+    index,
+    spec,
+    labels,
+    guides,
+    counts,
+    *,
+    condition="none",
+    batch="",
+    qc=True,
+    line=None,
+    extra=None,
+) -> pd.DataFrame:
+    obs = pd.DataFrame(
+        {
+            "line": line if line is not None else _only_line(spec),
+            "condition": condition,
+            "batch": batch,
+            "guides": guides,
+            "labels": labels,
+            "guide_qc_pass": qc,
+            "n_umi": np.asarray(counts.sum(axis=1)).ravel(),
+        },
+        index=pd.Index([str(i) for i in index]),
+    )
+    if extra is not None:
+        for column in extra.columns:
+            obs[f"src_{column}"] = extra[column].to_numpy()
+    return obs
+
+
+def _chunked(
+    matrix: sparse.csr_matrix,
+    obs_of: Callable[[slice, sparse.csr_matrix], pd.DataFrame],
+) -> Chunks:
+    for start in range(0, matrix.shape[0], CHUNK):
+        rows = slice(start, min(start + CHUNK, matrix.shape[0]))
+        counts = matrix[rows]
+        yield obs_of(rows, counts), counts
+
+
+def replogle_h5ad(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Replogle 2022 and Nadig 2025 single-cell files.
+
+    Dense raw counts; ``obs.gene`` is the target, ``sgID_AB`` the guide pair,
+    ``gem_group`` the 10x lane; ``non-targeting`` cells are the controls.
+    """
+    path = root / spec["path"]
+    backed = ad.read_h5ad(path, backed="r")
+    var = _genes(backed.var["gene_id"], backed.var["gene_name"], backed.var["gene_id"])
+    source = backed.obs.copy()
+    backed.file.close()
+    keep = [
+        c
+        for c in (
+            "gene_id",
+            "transcript",
+            "gene_transcript",
+            "UMI_count",
+            "mitopercent",
+            "z_gemgroup_UMI",
+            "core_scale_factor",
+        )
+        if c in source
+    ]
+
+    def chunks() -> Chunks:
+        with h5py.File(path, "r") as handle:
+            matrix = handle["X"]
+            for start in range(0, len(source), CHUNK):
+                part = source.iloc[start : start + CHUNK]
+                counts = sparse.csr_matrix(matrix[start : start + len(part)])
+                target = part["gene"].astype(str)
+                labels = [
+                    [CONTROL_PREFIX + "non-targeting"] if t == "non-targeting" else [t]
+                    for t in target
+                ]
+                yield (
+                    _frame(
+                        part["cell_barcode"] if "cell_barcode" in part else part.index,
+                        spec,
+                        labels,
+                        part["sgID_AB"].astype(str).to_numpy(),
+                        counts,
+                        batch=part["gem_group"].astype(str).to_numpy(),
+                        extra=part[keep],
+                    ),
+                    counts,
+                )
+
+    return var, chunks()
+
+
+#: Adamson 2016 control constructs (non-targeting guides, triple non-targeting vector).
+_ADAMSON_CONTROLS = {"62(mod)", "63(mod)", "Gal4-4(mod)", "3x_neg_ctrl"}
+
+
+def adamson_label(label: str) -> list[str]:
+    """Targets of one Adamson 2016 construct label (``ATF6_PERK_pMJ150``)."""
+    if label in ("nan", "*", ""):
+        return []  # no guide, or several guides (scPerturb's ``*``)
+    name = re.sub(r"_p[A-Z]{2}\d+(-\d+)?$", "", label)
+    if name in _ADAMSON_CONTROLS:
+        return [CONTROL_PREFIX + "non-targeting"]
+    return name.removesuffix("_only").split("_")
+
+
+def scperturb_adamson(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Adamson 2016 experiments as scPerturb h5ad files: raw counts in ``X``."""
+    data = ad.read_h5ad(root / spec["path"])
+    matrix = sparse.csr_matrix(data.X)
+    var = _genes(
+        data.var["ensembl_id"], data.var["gene_symbol"], data.var["ensembl_id"]
+    )
+    obs = data.obs
+    labels = [adamson_label(str(x)) for x in obs["perturbation"]]
+    extra = obs[["perturbation", "nperts", "UMI count"]].rename(
+        columns={"UMI count": "guide_umi"}
+    )
+    return var, _chunked(
+        matrix,
+        lambda r, c: _frame(
+            obs["cell_barcode"].iloc[r],
+            spec,
+            labels[r],
+            obs["perturbation"].astype(str).to_numpy()[r],
+            c,
+            extra=extra.iloc[r],
+        ),
+    )
+
+
+def scperturb_dixit(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Dixit 2016 K-562 as a scPerturb h5ad file.
+
+    Raw counts are in ``layers['counts']``; one boolean column for each guide
+    (``sgELK1_1``; ``INTERGENIC…`` guides are the controls).
+    """
+    data = ad.read_h5ad(root / spec["path"])
+    matrix = sparse.csr_matrix(data.layers["counts"])
+    ensembl = [str(i).split("_", 1)[0] for i in data.var.index]
+    var = _genes(data.var.index, data.var["gene_symbols"], ensembl)
+    guide_columns = [c for c in data.obs.columns if c.startswith(("sg", "INTERGENIC"))]
+    hits = data.obs[guide_columns].to_numpy(dtype=bool)
+    guides = ["|".join(np.asarray(guide_columns)[row]) for row in hits]
+    labels = [
+        [
+            CONTROL_PREFIX + "intergenic"
+            if g.startswith("INTERGENIC")
+            else re.sub(r"^sg|_\d+$", "", g)
+            for g in np.asarray(guide_columns)[row]
+        ]
+        for row in hits
+    ]
+    obs = data.obs
+    return var, _chunked(
+        matrix,
+        lambda r, c: _frame(
+            obs.index[r],
+            spec,
+            labels[r],
+            np.asarray(guides)[r],
+            c,
+            batch=obs["batch"].astype(str).to_numpy()[r],
+            extra=obs[["guide"]].iloc[r],
+        ),
+    )
+
+
+def _mtx(path: Path) -> sparse.csr_matrix:
+    """A genes-by-cells Matrix Market file as a cells-by-genes CSR matrix."""
+    return sparse.csr_matrix(sio.mmread(str(path)).T, dtype=np.float32)
+
+
+def _tsv(path: Path) -> pd.DataFrame:
+    return pd.read_csv(path, sep="\t", header=None)
+
+
+def norman_guide_labels(identity: str) -> list[str]:
+    """``SET_KLF1__SET_KLF1`` gives ``[SET, KLF1]``; a ``NegCtrl`` slot is a control."""
+    first = identity.split("__", 1)[0]
+    return [
+        CONTROL_PREFIX + "non-targeting" if part.startswith("NegCtrl") else part
+        for part in first.split("_")
+    ]
+
+
+def tenx_norman(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Norman 2019 (GSE133344): filtered 10x matrix and ``cell_identities.csv``."""
+    base = root / spec["path"]
+    matrix = _mtx(Path(f"{base}_matrix.mtx.gz"))
+    genes = _tsv(Path(f"{base}_genes.tsv.gz"))
+    barcodes = _tsv(Path(f"{base}_barcodes.tsv.gz"))[0].astype(str).to_numpy()
+    identities = (
+        pd.read_csv(f"{base}_cell_identities.csv.gz")
+        .drop_duplicates("cell_barcode")
+        .set_index("cell_barcode")
+    )
+    identity = identities["guide_identity"].reindex(barcodes)
+    labels = [norman_guide_labels(x) if isinstance(x, str) else [] for x in identity]
+    extra = identities.reindex(barcodes)[
+        ["read_count", "UMI_count", "coverage", "good_coverage", "number_of_cells"]
+    ]
+    batch = (
+        identities["gemgroup"]
+        .reindex(barcodes)
+        .fillna(-1)
+        .astype(int)
+        .astype(str)
+        .to_numpy()
+    )
+    qc = (
+        identities["number_of_cells"].reindex(barcodes) == 1
+    ).to_numpy()  # one guide-barcode identity in the droplet
+    return _genes(genes[0], genes[1], genes[0]), _chunked(
+        matrix,
+        lambda r, c: _frame(
+            barcodes[r],
+            spec,
+            labels[r],
+            identity.fillna("").to_numpy()[r],
+            c,
+            batch=batch[r],
+            qc=qc[r],
+            extra=extra.iloc[r],
+        ),
+    )
+
+
+def xatlas_parquet(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """X-Atlas/Orion shards: gene token and count lists for each cell.
+
+    ``gene_target`` is the target, ``Non-Targeting`` cells are the controls and
+    ``pass_guide_filter`` is the source's guide QC.
+    """
+    metadata = pd.read_parquet(root / spec["gene_metadata"]).sort_values(
+        "gene_token_id"
+    )
+    if not np.array_equal(
+        metadata["gene_token_id"].to_numpy(), np.arange(len(metadata))
+    ):
+        raise ValueError("X-Atlas gene tokens are not 0..n-1")
+    var = _genes(metadata["ensembl_id"], metadata["gene_name"], metadata["ensembl_id"])
+    shards = sorted(
+        (root / spec["shard_dir"]).glob(spec["shard_glob"]),
+        key=lambda p: int(re.search(r"Batch(\d+)", p.name).group(1)),
+    )
+    if len(shards) != spec["n_shards"]:
+        raise ValueError(f"{len(shards)} shards found, {spec['n_shards']} expected")
+    columns = [
+        "cell_barcode",
+        "sample",
+        "guide_target",
+        "gene_target",
+        "pass_guide_filter",
+        "n_genes_by_counts",
+        "total_counts",
+        "pct_counts_mt",
+    ]
+
+    def chunks() -> Chunks:
+        for shard in shards:
+            table = pq.read_table(shard)
+            frame = table.select(columns).to_pandas()
+            rows = np.arange(len(frame))
+            cell, token, value = xatlas_token_rows(table, rows)
+            counts = sparse.csr_matrix(
+                (value, (cell, token)), shape=(len(frame), len(var)), dtype=np.float32
+            )
+            target = frame["gene_target"].astype(str)
+            labels = [
+                [CONTROL_PREFIX + "non-targeting"] if t == "Non-Targeting" else [t]
+                for t in target
+            ]
+            index = (
+                frame["sample"].astype(str) + ":" + frame["cell_barcode"].astype(str)
+            )
+            yield (
+                _frame(
+                    index,
+                    spec,
+                    labels,
+                    frame["guide_target"].astype(str).to_numpy(),
+                    counts,
+                    batch=frame["sample"].astype(str).to_numpy(),
+                    qc=(frame["pass_guide_filter"] == 1).to_numpy(),
+                    extra=frame[columns[4:]],
+                ),
+                counts,
+            )
+
+    return var, chunks()
+
+
+READERS: dict[str, Reader] = {
+    "replogle_h5ad": replogle_h5ad,
+    "scperturb_adamson": scperturb_adamson,
+    "scperturb_dixit": scperturb_dixit,
+    "tenx_norman": tenx_norman,
+    "xatlas_parquet": xatlas_parquet,
+}
