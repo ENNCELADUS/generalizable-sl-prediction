@@ -844,6 +844,49 @@ def jiang_pathway(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     )
 
 
+def mixseq_pools(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """McFarland 2020 MIX-seq (figshare 10298696): one 10x folder for each pool of
+    cancer lines, every cell of a pool with the same guide (``pools`` maps a folder to
+    its labels). ``classifications.csv`` gives each cell's line from SNPs
+    (``DepMap_ID``); only ``cell_quality == "normal"`` cells (QC-passing singlets)
+    are kept, because a doublet or low-quality cell has no line."""
+    base = root / spec["path"]
+    genes = None
+    for pool in spec["pools"]:
+        features = _tsv(base / pool / "genes.tsv")
+        if genes is None:
+            genes = features
+        elif not genes.equals(features):
+            raise ValueError(f"{pool}: gene table differs from the first pool's")
+
+    def chunks() -> Chunks:
+        for pool, labels in spec["pools"].items():
+            matrix = _mtx(base / pool / "matrix.mtx")
+            barcodes = _tsv(base / pool / "barcodes.tsv")[0].astype(str)
+            cells = pd.read_csv(base / pool / "classifications.csv")
+            if not cells["barcode"].astype(str).equals(barcodes):
+                raise ValueError(
+                    f"{pool}: classifications.csv rows differ from barcodes"
+                )
+            keep = (cells["cell_quality"] == "normal").to_numpy()
+            cells, counts = cells[keep], matrix[keep]
+            yield (
+                _frame(
+                    [f"{pool}:{b}" for b in cells["barcode"]],
+                    spec,
+                    [list(labels)] * len(cells),
+                    pool,
+                    counts,
+                    batch=pool,
+                    line=cells["DepMap_ID"].to_numpy(),
+                    extra=cells[["singlet_ID", "num_SNPs", "singlet_z_margin"]],
+                ),
+                counts,
+            )
+
+    return _genes(genes[0], genes[1], genes[0]), chunks()
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -859,4 +902,5 @@ READERS: dict[str, Reader] = {
     "count_table_metadata": count_table_metadata,
     "wessels_carpool": wessels_carpool,
     "jiang_pathway": jiang_pathway,
+    "mixseq_pools": mixseq_pools,
 }

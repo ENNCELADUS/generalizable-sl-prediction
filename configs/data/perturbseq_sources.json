@@ -2760,6 +2760,297 @@
     }
    },
    "rds": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TNFA_Perturb_seq.rds.gz"
+  },
+  "mcfarland2020_mixseq_gpx4": {
+   "study": "McFarland 2020, Nat Commun (MIX-seq): GPX4 knockout in a pool of cancer lines, experiment 2",
+   "accession": "figshare 10298696",
+   "modality": "CRISPRko",
+   "reader": "mixseq_pools",
+   "path": "data/sl_dependency_v0/raw/extra_single_cell/mixseq",
+   "pools": {
+    "sgGPX4_1_expt2": [
+     "GPX4"
+    ],
+    "sgGPX4_2_expt2": [
+     "GPX4"
+    ],
+    "sgLACZ_expt2": [
+     "control:non-targeting"
+    ],
+    "sgOR2J2_expt2": [
+     "control:olfactory-receptor-cutting"
+    ]
+   },
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/mixseq/sgGPX4_1_expt2.zip",
+     "url": "https://ndownloader.figshare.com/files/18716408",
+     "md5": "bebd5f407e28895569a52553fa6e019a"
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/mixseq/sgGPX4_2_expt2.zip",
+     "url": "https://ndownloader.figshare.com/files/18716411",
+     "md5": "77dd1543cd3c957bc0b6e818990b7590"
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/mixseq/sgLACZ_expt2.zip",
+     "url": "https://ndownloader.figshare.com/files/18716417",
+     "md5": "b37454c9dddcf345aa70514d0d25c26c"
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/mixseq/sgOR2J2_expt2.zip",
+     "url": "https://ndownloader.figshare.com/files/18716414",
+     "md5": "bad5fe9eb81d6038b82807fd1cc1e7d9"
+    }
+   ],
+   "cell_lines": {
+    "ACH-000018": {
+     "name": "T24",
+     "depmap_model_id": "ACH-000018",
+     "cellosaurus_id": "CVCL_0554"
+    },
+    "ACH-000048": {
+     "name": "TOV-112D",
+     "depmap_model_id": "ACH-000048",
+     "cellosaurus_id": "CVCL_3612"
+    },
+    "ACH-000054": {
+     "name": "HT-1080",
+     "depmap_model_id": "ACH-000054",
+     "cellosaurus_id": "CVCL_0317"
+    },
+    "ACH-000086": {
+     "name": "ACC-MESO-1",
+     "depmap_model_id": "ACH-000086",
+     "cellosaurus_id": "CVCL_5113"
+    },
+    "ACH-000164": {
+     "name": "PANC-1",
+     "depmap_model_id": "ACH-000164",
+     "cellosaurus_id": "CVCL_0480"
+    },
+    "ACH-000174": {
+     "name": "CAL-62",
+     "depmap_model_id": "ACH-000174",
+     "cellosaurus_id": "CVCL_1112"
+    },
+    "ACH-000211": {
+     "name": "Daoy",
+     "depmap_model_id": "ACH-000211",
+     "cellosaurus_id": "CVCL_1167"
+    },
+    "ACH-000217": {
+     "name": "JHH-6",
+     "depmap_model_id": "ACH-000217",
+     "cellosaurus_id": "CVCL_2788"
+    },
+    "ACH-000219": {
+     "name": "A-375",
+     "depmap_model_id": "ACH-000219",
+     "cellosaurus_id": "CVCL_0132"
+    },
+    "ACH-000265": {
+     "name": "KP-4",
+     "depmap_model_id": "ACH-000265",
+     "cellosaurus_id": "CVCL_1338"
+    },
+    "ACH-000302": {
+     "name": "SNU-1077",
+     "depmap_model_id": "ACH-000302",
+     "cellosaurus_id": "CVCL_5007"
+    },
+    "ACH-000323": {
+     "name": "42-MG-BA",
+     "depmap_model_id": "ACH-000323",
+     "cellosaurus_id": "CVCL_1798"
+    },
+    "ACH-000324": {
+     "name": "JHOC-5",
+     "depmap_model_id": "ACH-000324",
+     "cellosaurus_id": "CVCL_4640"
+    },
+    "ACH-000376": {
+     "name": "SF-295",
+     "depmap_model_id": "ACH-000376",
+     "cellosaurus_id": "CVCL_1690"
+    },
+    "ACH-000393": {
+     "name": "HLF",
+     "depmap_model_id": "ACH-000393",
+     "cellosaurus_id": "CVCL_2947"
+    },
+    "ACH-000428": {
+     "name": "UO-31",
+     "depmap_model_id": "ACH-000428",
+     "cellosaurus_id": "CVCL_1911"
+    },
+    "ACH-000457": {
+     "name": "CAL-54",
+     "depmap_model_id": "ACH-000457",
+     "cellosaurus_id": "CVCL_1111"
+    },
+    "ACH-000463": {
+     "name": "NCI-H460",
+     "depmap_model_id": "ACH-000463",
+     "cellosaurus_id": "CVCL_0459"
+    },
+    "ACH-000471": {
+     "name": "Li-7",
+     "depmap_model_id": "ACH-000471",
+     "cellosaurus_id": "CVCL_3840"
+    },
+    "ACH-000510": {
+     "name": "NCI-H1299",
+     "depmap_model_id": "ACH-000510",
+     "cellosaurus_id": "CVCL_0060"
+    },
+    "ACH-000542": {
+     "name": "Hey-A8",
+     "depmap_model_id": "ACH-000542",
+     "cellosaurus_id": "CVCL_8878"
+    },
+    "ACH-000545": {
+     "name": "VM-CUB1",
+     "depmap_model_id": "ACH-000545",
+     "cellosaurus_id": "CVCL_1786"
+    },
+    "ACH-000549": {
+     "name": "SNU-1076",
+     "depmap_model_id": "ACH-000549",
+     "cellosaurus_id": "CVCL_5006"
+    },
+    "ACH-000572": {
+     "name": "G-361",
+     "depmap_model_id": "ACH-000572",
+     "cellosaurus_id": "CVCL_1220"
+    },
+    "ACH-000601": {
+     "name": "MIA PaCa-2",
+     "depmap_model_id": "ACH-000601",
+     "cellosaurus_id": "CVCL_0428"
+    },
+    "ACH-000650": {
+     "name": "IGR-37",
+     "depmap_model_id": "ACH-000650",
+     "cellosaurus_id": "CVCL_2075"
+    },
+    "ACH-000657": {
+     "name": "A2780",
+     "depmap_model_id": "ACH-000657",
+     "cellosaurus_id": "CVCL_0134"
+    },
+    "ACH-000670": {
+     "name": "SBC-5",
+     "depmap_model_id": "ACH-000670",
+     "cellosaurus_id": "CVCL_1679"
+    },
+    "ACH-000685": {
+     "name": "L3.3",
+     "depmap_model_id": "ACH-000685",
+     "cellosaurus_id": "CVCL_8147"
+    },
+    "ACH-000704": {
+     "name": "OAW42",
+     "depmap_model_id": "ACH-000704",
+     "cellosaurus_id": "CVCL_1615"
+    },
+    "ACH-000723": {
+     "name": "YD-10B",
+     "depmap_model_id": "ACH-000723",
+     "cellosaurus_id": "CVCL_8929"
+    },
+    "ACH-000748": {
+     "name": "SJSA-1",
+     "depmap_model_id": "ACH-000748",
+     "cellosaurus_id": "CVCL_1697"
+    },
+    "ACH-000749": {
+     "name": "DMS 273",
+     "depmap_model_id": "ACH-000749",
+     "cellosaurus_id": "CVCL_1176"
+    },
+    "ACH-000762": {
+     "name": "YD-38",
+     "depmap_model_id": "ACH-000762",
+     "cellosaurus_id": "CVCL_L083"
+    },
+    "ACH-000784": {
+     "name": "KYSE-70",
+     "depmap_model_id": "ACH-000784",
+     "cellosaurus_id": "CVCL_1356"
+    },
+    "ACH-000788": {
+     "name": "A2058",
+     "depmap_model_id": "ACH-000788",
+     "cellosaurus_id": "CVCL_1059"
+    },
+    "ACH-000792": {
+     "name": "BFTC-909",
+     "depmap_model_id": "ACH-000792",
+     "cellosaurus_id": "CVCL_1084"
+    },
+    "ACH-000826": {
+     "name": "CAL-12T",
+     "depmap_model_id": "ACH-000826",
+     "cellosaurus_id": "CVCL_1105"
+    },
+    "ACH-000836": {
+     "name": "YD-15",
+     "depmap_model_id": "ACH-000836",
+     "cellosaurus_id": "CVCL_8930"
+    },
+    "ACH-000847": {
+     "name": "HGC-27",
+     "depmap_model_id": "ACH-000847",
+     "cellosaurus_id": "CVCL_1279"
+    },
+    "ACH-000880": {
+     "name": "AGS",
+     "depmap_model_id": "ACH-000880",
+     "cellosaurus_id": "CVCL_0139"
+    },
+    "ACH-000882": {
+     "name": "IGR-1",
+     "depmap_model_id": "ACH-000882",
+     "cellosaurus_id": "CVCL_1303"
+    },
+    "ACH-000896": {
+     "name": "647-V",
+     "depmap_model_id": "ACH-000896",
+     "cellosaurus_id": "CVCL_1049"
+    },
+    "ACH-000903": {
+     "name": "FTC-133",
+     "depmap_model_id": "ACH-000903",
+     "cellosaurus_id": "CVCL_1219"
+    },
+    "ACH-000906": {
+     "name": "ES-2",
+     "depmap_model_id": "ACH-000906",
+     "cellosaurus_id": "CVCL_3509"
+    },
+    "ACH-000936": {
+     "name": "EFO-27",
+     "depmap_model_id": "ACH-000936",
+     "cellosaurus_id": "CVCL_1192"
+    },
+    "ACH-000943": {
+     "name": "RKO",
+     "depmap_model_id": "ACH-000943",
+     "cellosaurus_id": "CVCL_0504"
+    },
+    "ACH-000947": {
+     "name": "OVK18",
+     "depmap_model_id": "ACH-000947",
+     "cellosaurus_id": "CVCL_3770"
+    },
+    "ACH-000961": {
+     "name": "Ishikawa (Heraklio) 02 ER-",
+     "depmap_model_id": "ACH-000961",
+     "cellosaurus_id": "CVCL_6543"
+    }
+   }
   }
  }
 }

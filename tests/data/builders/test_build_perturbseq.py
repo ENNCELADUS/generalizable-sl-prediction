@@ -207,6 +207,64 @@ def test_norman_pairs_and_unassigned_cells(tmp_path: Path) -> None:
     }
 
 
+def test_mixseq_pools_split_cells_by_line_and_drop_doublets(tmp_path: Path) -> None:
+    rng = np.random.default_rng(2)
+    lines = ["ACH-000551", "ACH-000001"]
+    pools = {"sgTP53_expt2": ["TP53"], "sgLACZ_expt2": ["control:non-targeting"]}
+    for pool in pools:
+        folder = tmp_path / "mixseq" / pool
+        folder.mkdir(parents=True)
+        counts = rng.poisson(5, size=(13, len(GENES))).astype(np.float32)
+        sio.mmwrite(str(folder / "matrix.mtx"), sparse.coo_matrix(counts.T))
+        pd.DataFrame([ENSEMBL, GENES]).T.to_csv(
+            folder / "genes.tsv", sep="\t", header=False, index=False
+        )
+        barcodes = [f"b{i}-1" for i in range(13)]
+        pd.Series(barcodes).to_csv(
+            folder / "barcodes.tsv", sep="\t", header=False, index=False
+        )
+        pd.DataFrame(
+            {
+                "barcode": barcodes,
+                "singlet_ID": "X",
+                "num_SNPs": 100,
+                "singlet_z_margin": 5.0,
+                "cell_quality": ["normal"] * 12 + ["doublet"],
+                "DepMap_ID": [lines[i % 2] for i in range(12)] + [None],
+            }
+        ).to_csv(folder / "classifications.csv", index=False)
+    config = _world(tmp_path)
+    pd.DataFrame({"ModelID": lines, "RRID": ["CVCL_0004", "CVCL_0001"]}).to_csv(
+        tmp_path / "Model.csv", index=False
+    )
+    config["datasets"]["mix"] = {
+        **_k562("CRISPRko", "mixseq_pools", "mixseq"),
+        "pools": pools,
+        "cell_lines": {
+            line: {"name": f"L{i}", "depmap_model_id": line, "cellosaurus_id": rrid}
+            for i, (line, rrid) in enumerate(zip(lines, ["CVCL_0004", "CVCL_0001"]))
+        },
+    }
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(config))
+
+    assert main(["--spec", str(spec), "--root", str(tmp_path), "build"]) == 0
+
+    cells = ad.read_h5ad(tmp_path / "out/cells/mix.h5ad")
+    assert len(cells) == 24  # the two doublets are dropped
+    assert (
+        cells.obs.groupby(["cell_line", "perturbation"], observed=True).size().tolist()
+        == [6] * 4
+    )
+    bulk = ad.read_h5ad(tmp_path / "out/pseudobulk/mix.h5ad")
+    assert sorted(zip(bulk.obs["cell_line"], bulk.obs["perturbation"])) == [
+        ("L0", "TP53"),
+        ("L0", "control"),
+        ("L1", "TP53"),
+        ("L1", "control"),
+    ]
+
+
 def test_a_wrong_cellosaurus_id_stops_the_build(tmp_path: Path) -> None:
     _replogle_file(tmp_path, np.random.default_rng(2))
     config = _world(tmp_path)
