@@ -21,6 +21,7 @@ from collections import Counter
 from multiprocessing import Pool
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 SCAFFOLD_RC = "GCTCTAAAAC"  # reverse complement of the scaffold start
@@ -99,26 +100,55 @@ def _genome(path: Path):
 MAX_SITES = 20  # per chromosome; a spacer above it (a base run, a repeat) is no guide
 
 
+_BASE = np.full(256, 4, dtype=np.uint8)
+_BASE[np.frombuffer(b"ACGT", dtype=np.uint8)] = np.arange(4, dtype=np.uint8)
+
+
+def _code(sequence: str) -> int:
+    value = 0
+    for base in sequence:
+        value = value * 4 + "ACGT".index(base)
+    return value
+
+
 def _search(item: tuple[str, str, list[str]]) -> list[tuple]:
+    """Sites of every spacer on one chromosome: the 2-bit code of the k-mer at each
+    position, looked up in the sorted codes of the probes of length k."""
     chrom, sequence, spacers = item
-    rows = []
+    bases = _BASE[np.frombuffer(sequence.encode("ascii"), dtype=np.uint8)]
+    unknown = np.concatenate([[0], np.cumsum(bases == 4, dtype=np.int64)])
+    bases = (bases & 3).astype(np.uint64)
+    probes: dict[int, dict[int, tuple[str, str]]] = {}
     for spacer in spacers:
         for strand, probe in (("+", spacer), ("-", reverse_complement(spacer))):
-            sites = []
-            at = sequence.find(probe)
-            while at >= 0:
-                if len(sites) == MAX_SITES:
-                    sites = [(spacer, chrom, -1, strand, "many")]
-                    break
+            probes.setdefault(len(probe), {})[_code(probe)] = (spacer, strand)
+    rows = []
+    for k, wanted in probes.items():
+        n = len(bases) - k + 1
+        if n <= 0:
+            continue
+        code = np.zeros(n, dtype=np.uint64)
+        for j in range(k):
+            code = (code << np.uint64(2)) | bases[j : j + n]
+        targets = np.array(sorted(wanted), dtype=np.uint64)
+        index = np.minimum(np.searchsorted(targets, code), len(targets) - 1)
+        clean = unknown[k : k + n] == unknown[:n]
+        starts = np.flatnonzero((targets[index] == code) & clean)
+        found: dict[tuple[str, str], list[int]] = {}
+        for at, value in zip(starts.tolist(), code[starts].tolist()):
+            found.setdefault(wanted[value], []).append(at)
+        for (spacer, strand), sites in found.items():
+            if len(sites) > MAX_SITES:
+                rows.append((spacer, chrom, -1, strand, "many"))
+                continue
+            for at in sites:
                 if strand == "+":
-                    pam = sequence[at + len(probe) : at + len(probe) + 3]
-                    cut = at + len(probe) - 3
+                    pam = sequence[at + k : at + k + 3]
+                    cut = at + k - 3
                 else:
                     pam = reverse_complement(sequence[max(at - 3, 0) : at])
                     cut = at + 3
-                sites.append((spacer, chrom, cut, strand, pam))
-                at = sequence.find(probe, at + 1)
-            rows += sites
+                rows.append((spacer, chrom, cut, strand, pam))
     return rows
 
 
