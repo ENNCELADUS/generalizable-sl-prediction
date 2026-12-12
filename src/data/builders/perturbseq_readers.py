@@ -26,6 +26,8 @@ from scipy import sparse
 from src.data.basal import xatlas_token_rows
 
 CONTROL_PREFIX = "control:"
+#: Separates a target from its own modality in a label: ``CEBPB@CRISPRa``.
+MODALITY_SEP = "@"
 CHUNK = 20_000
 
 Chunks = Iterator[tuple[pd.DataFrame, sparse.csr_matrix]]

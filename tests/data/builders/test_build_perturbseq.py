@@ -207,3 +207,15 @@ def test_guide_label_parsers() -> None:
         "SET",
         "control:non-targeting",
     ]
+
+
+def test_a_label_can_carry_its_own_modality() -> None:
+    from src.data.builders.build_perturbseq import Genes
+
+    hgnc = pd.DataFrame(
+        {"symbol": GENES, "ensembl_gene_id": ENSEMBL, "prev_symbol": "", "alias_symbol": ""}
+    )
+    genes = Genes(hgnc)
+    targets, control, n = genes.targets(["TP53@CRISPRi", "KIF11@CRISPRa", "control:nt"])
+    assert targets == (("KIF11", "CRISPRa"), ("TP53", "CRISPRi")) and control == "nt"
+    assert n == 3

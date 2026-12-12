@@ -32,7 +32,7 @@ from scipy import sparse
 
 from src.data.basal import require_raw_counts
 from src.data.builders.build_sl_screen_benchmark import symbol_mapper
-from src.data.builders.perturbseq_readers import CONTROL_PREFIX, READERS
+from src.data.builders.perturbseq_readers import CONTROL_PREFIX, MODALITY_SEP, READERS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,8 +46,10 @@ CELL_COLUMNS = (
     "condition",
     "batch",
     "guides",
+    "perturbation",
     "targets",
     "target_ensembl",
+    "target_modality",
     "n_targets",
     "perturbation_class",
     "control_type",
@@ -100,15 +102,20 @@ class Genes:
             raise ValueError("source gene ids must be unique")
         return var
 
-    def targets(self, labels: Sequence[str]) -> tuple[tuple[str, ...], str, int]:
-        """``(targets, control_type, n_labels)`` of one cell's per-guide labels."""
-        genes = sorted(
-            {
-                self.current(label)
-                for label in labels
-                if not label.startswith(CONTROL_PREFIX)
-            }
-        )
+    def targets(
+        self, labels: Sequence[str]
+    ) -> tuple[tuple[tuple[str, str], ...], str, int]:
+        """``(targets, control_type, n_labels)`` of one cell's per-guide labels.
+
+        A target is ``(symbol, modality)``; a label ``GENE@CRISPRa`` names its own
+        modality, a plain ``GENE`` leaves it empty (the dataset's modality).
+        """
+        found = set()
+        for label in labels:
+            if label.startswith(CONTROL_PREFIX):
+                continue
+            gene, _, modality = label.partition(MODALITY_SEP)
+            found.add((self.current(gene), modality))
         controls = sorted(
             {
                 label[len(CONTROL_PREFIX) :]
@@ -116,7 +123,7 @@ class Genes:
                 if label.startswith(CONTROL_PREFIX)
             }
         )
-        return tuple(genes), "|".join(controls), len(labels)
+        return tuple(sorted(found)), "|".join(controls), len(labels)
 
 
 def perturbation_class(n_targets: int, n_labels: int) -> str:
@@ -135,7 +142,13 @@ def standard_obs(
     if unknown:
         raise ValueError(f"{dataset}: cell lines not in the spec: {sorted(unknown)}")
     parsed = [genes.targets(labels) for labels in source_obs["labels"]]
-    targets = ["+".join(t) for t, _, _ in parsed]
+    classes = [perturbation_class(len(t), n) for t, _, n in parsed]
+    perturbation = [
+        {"control": "control", "unassigned": ""}.get(
+            k, "+".join(g + (f"({m})" if m else "") for g, m in t)
+        )
+        for (t, _, _), k in zip(parsed, classes)
+    ]
     obs = pd.DataFrame(
         {
             "dataset": dataset,
@@ -148,18 +161,25 @@ def standard_obs(
             "condition": source_obs["condition"].astype(str).to_numpy(),
             "batch": source_obs["batch"].astype(str).to_numpy(),
             "guides": source_obs["guides"].astype(str).to_numpy(),
-            "targets": targets,
+            "perturbation": perturbation,
+            "targets": ["+".join(g for g, _ in t) for t, _, _ in parsed],
             "target_ensembl": [
-                "+".join(genes.ensembl_of.get(g, "") for g in t) for t, _, _ in parsed
+                "+".join(genes.ensembl_of.get(g, "") for g, _ in t)
+                for t, _, _ in parsed
+            ],
+            "target_modality": [
+                "+".join(m or spec["modality"] for _, m in t) for t, _, _ in parsed
             ],
             "n_targets": np.array([len(t) for t, _, _ in parsed], dtype=np.int16),
-            "perturbation_class": [perturbation_class(len(t), n) for t, _, n in parsed],
+            "perturbation_class": classes,
             "control_type": [c for _, c, _ in parsed],
             "guide_qc_pass": source_obs["guide_qc_pass"].astype(bool).to_numpy(),
             "n_umi": source_obs["n_umi"].astype(np.float64).to_numpy(),
         },
         index=pd.Index(source_obs.index.astype(str), name="barcode"),
     )
+    if tuple(obs.columns) != CELL_COLUMNS:
+        raise AssertionError("standard cell columns out of order")
     extra = [c for c in source_obs.columns if c.startswith("src_")]
     return pd.concat([obs, source_obs[extra].set_axis(obs.index)], axis=1)
 
@@ -225,9 +245,7 @@ class Pseudobulk:
 
     def _rows(self, obs: pd.DataFrame) -> np.ndarray:
         control = (obs["perturbation_class"] == "control").to_numpy()
-        perturbation = np.where(
-            control, "control", obs["targets"].astype(str).to_numpy()
-        )
+        perturbation = obs["perturbation"].astype(str).to_numpy()
         guide = np.where(
             ~control & self.by_guide, obs["guides"].astype(str).to_numpy(), ""
         )
@@ -255,6 +273,9 @@ class Pseudobulk:
                         "guide": key[3],
                         "targets": "" if control[i] else cell["targets"],
                         "target_ensembl": "" if control[i] else cell["target_ensembl"],
+                        "target_modality": ""
+                        if control[i]
+                        else cell["target_modality"],
                         "n_targets": 0 if control[i] else int(cell["n_targets"]),
                         "perturbation_class": cell["perturbation_class"],
                         "n_cells": 0,
