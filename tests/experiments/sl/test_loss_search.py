@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import optuna
 import pytest
 import yaml
 
@@ -191,6 +192,7 @@ def write_run(job: loss_search.Job) -> None:
             "test_without_geneeffect": WITHOUT_GENEEFFECT,
             "stage_one": {"test": {"lines": 11, "spearman": 0.3 + 0.01 * seed}},
             "reproduced": dict.fromkeys(METRICS, 0.0),
+            "provenance": {"git_revision": "abc", "split_sha256": "def"},
         }
         (job.run_dir / "test_metrics.json").write_text(json.dumps(test))
         return
@@ -203,7 +205,8 @@ def write_run(job: loss_search.Job) -> None:
     metrics = {
         "run_id": job.run_id,
         "validation_only": True,
-        "counts": {"rows": {"train": 100, "val": 50, "test": 40}},
+        "counts": {"rows": {"train": 100, "val": 50, "test": 40}, "training_rows": 90},
+        "provenance": {"git_revision": "abc", "split_sha256": "def"},
         "sl_lines": line_rows(VAL, "val"),
         "phases": [
             phase("frozen", ordinal, f"draw{seed}"),
@@ -349,12 +352,34 @@ def test_a_trial_asked_without_its_value_is_failed_and_its_preset_asked_again(tm
     search, base, root = setup(tmp_path)
     study = loss_search.open_study(root, "ordinal_bce", search)
     study.ask()  # the first preset, stopped before its suggestion
-    jobs = loss_search.plan(root, search, base)
+    jobs, finished = loss_search.plan(root, search, base)
+    assert not finished
     keys = {j.run_id for j in jobs}
     assert f"{root.name}_ordinal_bce_trial01_seed0" in keys
     study = loss_search.open_study(root, "ordinal_bce", search)
     asked = [t.params["weight"] for t in study.trials if t.params]
     assert sorted(asked) == sorted([0.10, 0.03, 0.30])
+
+
+def test_a_stop_between_two_enqueues_keeps_every_preset(tmp_path, monkeypatch):
+    search, base, root = setup(tmp_path)
+    enqueue = optuna.Study.enqueue_trial
+    calls = []
+
+    def stop_after_one(self, params, *args, **kwargs):
+        if calls:
+            raise KeyboardInterrupt
+        calls.append(params)
+        enqueue(self, params, *args, **kwargs)
+
+    monkeypatch.setattr(optuna.Study, "enqueue_trial", stop_after_one)
+    with pytest.raises(KeyboardInterrupt):
+        loss_search.open_study(root, "ordinal_bce", search)
+    monkeypatch.setattr(optuna.Study, "enqueue_trial", enqueue)
+    study = loss_search.open_study(root, "ordinal_bce", search)
+    again = loss_search.open_study(root, "ordinal_bce", search)  # adds nothing
+    fixed = [t.system_attrs["fixed_params"]["weight"] for t in again.trials]
+    assert fixed == [0.10, 0.03, 0.30] and len(study.trials) == 3
 
 
 def test_a_changed_run_config_is_refused(tmp_path):

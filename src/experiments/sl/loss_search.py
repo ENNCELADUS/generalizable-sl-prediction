@@ -50,6 +50,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections import Counter
@@ -103,8 +104,10 @@ CONTRASTS = [
 SIDES = ("val", "test", "test_without_geneeffect")
 SIDE_NAMES = {"val": "Validation (17)", "test": "Test, all 16",
               "test_without_geneeffect": "Test, 5 without GeneEffect"}  # fmt: skip
-#: Seconds without a heartbeat after which a worker's claims are free again.
-STALE = 300
+#: Seconds between two heartbeats of a worker, and without one after which its
+#: claims are free again.
+HEARTBEAT = 20
+STALE = 600
 #: Seconds after which a study lock is of a stopped worker (``study_lock``); the
 #: longest hold (the benchmark record or the report) takes about a minute.
 LOCK_GRACE = 900
@@ -353,19 +356,32 @@ def storage(root: Path) -> JournalStorage:
 
 
 def open_study(root: Path, name: str, search: Mapping[str, Any]) -> optuna.Study:
-    """The study of ``name`` (its sampler is set at each ask: ``sampler``). A new
-    study gets its presets, in order."""
+    """The study of ``name`` (its sampler is set at each ask: ``sampler``). Until
+    its first trial of TPE is asked, each preset that no live trial holds (a new
+    study, a stop between two enqueues, a preset asked and failed) is enqueued
+    again, in the order of the config."""
     study = optuna.create_study(
         study_name=name,
         storage=storage(root),
         direction="maximize",
         load_if_exists=True,
-        sampler=sampler(search, 0),
+        sampler=sampler(root, name, search),
     )
-    if not study.trials:
-        for value in search["studies"][name]["presets"]:
-            study.enqueue_trial({PARAMETER[name]: float(value)})
+    enqueue_presets(study, name, search)
     return study
+
+
+def enqueue_presets(study: optuna.Study, name: str, search: Mapping[str, Any]) -> None:
+    live = [t for t in study.trials if t.state != TrialState.FAIL]
+    if all("fixed_params" in t.system_attrs for t in live):
+        held = Counter(
+            float(t.system_attrs["fixed_params"][PARAMETER[name]]) for t in live
+        )
+        for value in map(float, search["studies"][name]["presets"]):
+            if held[value]:
+                held[value] -= 1
+            else:
+                study.enqueue_trial({PARAMETER[name]: value})
 
 
 def trial_value(
@@ -403,15 +419,9 @@ def settle(
     running = []
     for trial in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
         if PARAMETER[name] not in trial.params:
-            # asked but stopped before its suggestion: no run has its value
+            # asked but stopped before its suggestion: no run has its value (a
+            # preset is enqueued again by ``open_study``)
             study.tell(trial.number, state=TrialState.FAIL)
-            fixed = (
-                trial.system_attrs["fixed_params"]
-                if "fixed_params" in trial.system_attrs
-                else None
-            )
-            if fixed is not None:  # a preset is asked again
-                study.enqueue_trial(fixed)
             continue
         jobs = trial_jobs(root, base, search, name, trial)
         if not all(job.done for job in jobs):
@@ -442,27 +452,49 @@ def trial_jobs(
             for s in search["seeds"]]  # fmt: skip
 
 
-def sampler(search: Mapping[str, Any], number: int) -> optuna.samplers.TPESampler:
-    """The TPE sampler of the ask of trial ``number``: ``startup_trials`` finished
-    trials before TPE, and a seed from ``sampler_seed`` and the trial number. The
-    suggestion then depends on the finished trials alone, whichever worker asks and
-    after any restart, and each trial has draws of its own (one seed for every ask
-    gives the same candidates again, and TPE suggests a value twice)."""
-    seed = np.random.SeedSequence([int(search["sampler_seed"]), number])
-    return optuna.samplers.TPESampler(
+def sampler(
+    root: Path, name: str, search: Mapping[str, Any]
+) -> optuna.samplers.TPESampler:
+    """The TPE sampler of a study: ``startup_trials`` finished trials before TPE,
+    seeded ``sampler_seed``, its random streams where the study's last ask left
+    them (``samplers/<study>.json``, ``save_sampler``). The asks of a study are one
+    seeded stream, as in one process that never stops, whichever worker asks."""
+    out = optuna.samplers.TPESampler(
         n_startup_trials=int(search["startup_trials"]),
-        seed=int(seed.generate_state(1)[0]),
+        seed=int(search["sampler_seed"]),
     )
+    path = root / "samplers" / f"{name}.json"
+    if path.is_file():
+        for rng, state in zip(streams(out), json.loads(path.read_text())):
+            kind, keys, pos, gauss, cached = state
+            rng.set_state((kind, np.asarray(keys, dtype=np.uint32), pos, gauss, cached))
+    return out
 
 
-def ask(study: optuna.Study, name: str, search: Mapping[str, Any]) -> list[Any]:
+def streams(sampler: optuna.samplers.TPESampler) -> list[np.random.RandomState]:
+    """The random streams of a TPE sampler (Optuna 5): its own and that of its
+    random startup sampler."""
+    return [sampler._rng.rng, sampler._random_sampler._rng.rng]
+
+
+def save_sampler(root: Path, name: str, sampler: optuna.samplers.TPESampler) -> None:
+    states = []
+    for rng in streams(sampler):
+        kind, keys, pos, gauss, cached = rng.get_state()
+        states.append([kind, keys.tolist(), int(pos), int(gauss), float(cached)])
+    write_json(root / "samplers" / f"{name}.json", states)
+
+
+def ask(
+    root: Path, study: optuna.Study, name: str, search: Mapping[str, Any]
+) -> list[Any]:
     """The next trials of a study with none running: every waiting preset at once,
     or one trial of TPE."""
     spec = search["studies"][name]
     waiting = len(study.get_trials(deepcopy=False, states=(TrialState.WAITING,)))
     out = []
     for _ in range(max(1, waiting)):
-        study.sampler = sampler(search, len(study.trials))
+        study.sampler = sampler(root, name, search)
         trial = study.ask()
         trial.suggest_float(
             PARAMETER[name],
@@ -470,6 +502,7 @@ def ask(study: optuna.Study, name: str, search: Mapping[str, Any]) -> list[Any]:
             float(spec["high"]),
             log=bool(spec["log"]),
         )
+        save_sampler(root, name, study.sampler)
         out.append(study.get_trials(deepcopy=False)[trial.number])
     return out
 
@@ -495,25 +528,31 @@ def select(studies: Mapping[str, optuna.Study]) -> dict[str, Any]:
     return out
 
 
-def plan(root: Path, search: Mapping[str, Any], base: Mapping[str, Any]) -> list[Job]:
+def plan(
+    root: Path, search: Mapping[str, Any], base: Mapping[str, Any]
+) -> tuple[list[Job], bool]:
     """Every job of the study that has not finished, from where the study stands
     (call it under the study's lock): the controls' seeds; each study's running
     trials, after it tells the finished ones and asks the next; after every
-    validation run, ``selected.json`` (once) and the 15 test jobs."""
+    validation run, ``selected.json`` (once) and the 15 test jobs. Returns them and
+    whether the study is finished (every test job done): no job left can also mean
+    a run that finished after its trial was read, for the next call to tell."""
     jobs = control_jobs(root, base, search)
     studies = {}
     for name in STUDIES:
         study = studies[name] = open_study(root, name, search)
         running = settle(root, study, name, search, base)
+        enqueue_presets(study, name, search)  # a preset that settle failed
         if not running and len(complete(study)) < int(search["trials"]):
-            running = ask(study, name, search)
+            running = ask(root, study, name, search)
         for trial in running:
             jobs += trial_jobs(root, base, search, name, trial)
         write_search(root, name, study, search)
-    if any(not job.done for job in jobs) or any(
+    pending = [job for job in jobs if not job.done]
+    if pending or any(
         len(complete(s)) < int(search["trials"]) for s in studies.values()
     ):
-        return [job for job in jobs if not job.done]
+        return pending, False
     path = root / "selected.json"
     if not path.is_file():
         write_json(path, select(studies))
@@ -522,7 +561,8 @@ def plan(root: Path, search: Mapping[str, Any], base: Mapping[str, Any]) -> list
     for name, chosen in selected.items():
         trial = studies[name].trials[chosen["trial"]]
         tests += trial_jobs(root, base, search, name, trial, "test")
-    return [job for job in tests if not job.done]
+    pending = [job for job in tests if not job.done]
+    return pending, not pending
 
 
 # ---------------------------------------------------------------- the worker
@@ -598,25 +638,52 @@ def work(
     optuna.logging.set_verbosity(optuna.logging.WARNING)  # a study is read each poll
     worker = uuid.uuid4().hex[:12]
     (root / "claims").mkdir(parents=True, exist_ok=True)
+    # the heartbeat stops with the process alone (and its runs stop with it), not
+    # while the loop waits for the study lock
+    stop = threading.Event()
+    heartbeat(root, worker)
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT):
+            heartbeat(root, worker)
+
+    threading.Thread(target=beat, daemon=True).start()
+    try:
+        return worker_loop(root, search, base, gpus, poll, start, worker)
+    finally:
+        stop.set()
+
+
+def worker_loop(
+    root: Path,
+    search: Mapping[str, Any],
+    base: Mapping[str, Any],
+    gpus: Sequence[str],
+    poll: float,
+    start: Any,
+    worker: str,
+) -> int:
     running: dict[Any, tuple[str, Job, Any]] = {}
     free, failed = list(gpus), Counter()
     while True:
-        heartbeat(root, worker)
         for process in [p for p in running if p.poll() is not None]:
             gpu, job, handle = running.pop(process)
             handle.close()
             free.append(gpu)
-            (root / "claims" / f"{job.key}.claim").unlink(missing_ok=True)
+            claim = root / "claims" / f"{job.key}.claim"
+            if claim.is_file() and claim.read_text().strip() == worker:
+                claim.unlink()
             if process.returncode != 0 or not job.done:
                 failed[job.key] += 1
                 print(f"FAILED {job.key} ({failed[job.key]} of {ATTEMPTS})", flush=True)
             else:
                 print(f"done {job.key}", flush=True)
         with study_lock(root):
-            jobs = plan(root, search, base)
+            jobs, finished = plan(root, search, base)
             claims = live_claims(root, time.time())
+            taken = set(claims) | {job.key for _, job, _ in running.values()}
             waiting = [
-                j for j in jobs if j.key not in claims and failed[j.key] < ATTEMPTS
+                j for j in jobs if j.key not in taken and failed[j.key] < ATTEMPTS
             ]
             while free and waiting:
                 job, gpu = waiting.pop(0), free.pop(0)
@@ -624,7 +691,6 @@ def work(
                 process, handle = start(job, gpu, root)
                 running[process] = (gpu, job, handle)
                 print(f"start {job.key} on GPU {gpu}", flush=True)
-            finished = not jobs
             if finished and not (root / "report" / "results.md").is_file():
                 write_report(root, search, base)
         if finished and not running:
@@ -672,12 +738,17 @@ def write_search(
             f"{'yes' if r['preset'] else ''} | {r['value']:.4f} | {seeds} |"
         )
     shown = [r for r in records if r["preset"]]
-    if records and shown:
+    # the first preset by its value: a preset asked again has a later number
+    proposal = float(search["studies"][name]["presets"][0])
+    first = [r for r in shown if r["params"][PARAMETER[name]] == proposal]
+    if records and first:
+        first = first[0]
         best = max(records, key=lambda r: (r["value"], -r["trial"]))
-        first = min(shown, key=lambda r: r["trial"])
         best_preset = max(shown, key=lambda r: (r["value"], -r["trial"]))
         summary |= {
             "best": best["trial"],
+            "first_preset": first["trial"],
+            "best_preset": best_preset["trial"],
             "gain_over_best_preset": best["value"] - best_preset["value"],
             "gain_over_first_preset": best["value"] - first["value"],
         }
@@ -714,16 +785,20 @@ def arm_runs(
     return out
 
 
-def line_values(test: Mapping[str, Any], metric: str) -> dict[str, pd.Series]:
+def line_values(
+    train: Mapping[str, Any], test: Mapping[str, Any], metric: str
+) -> dict[str, pd.Series]:
     """One run's per-line value of ``metric`` (a metric or the mean of the four) on
-    each of ``SIDES``."""
-    table = pd.DataFrame(test["sl_lines"])
-    table["four"] = table[METRICS].mean(axis=1, skipna=False)
+    each of ``SIDES``: validation from the run's own ``metrics.json`` (the values
+    that chose its trial), the test sides from ``test_metrics.json``."""
     column = "four" if metric == "four" else metric
-    out = {
-        s: table[table["split"] == s].set_index("model_id")[column]
-        for s in ("val", "test")
-    }
+
+    def side(record: Mapping[str, Any], split: str) -> pd.Series:
+        table = pd.DataFrame(record["sl_lines"])
+        table["four"] = table[METRICS].mean(axis=1, skipna=False)
+        return table[table["split"] == split].set_index("model_id")[column]
+
+    out = {"val": side(train, "val"), "test": side(test, "test")}
     out["test_without_geneeffect"] = out["test"][
         out["test"].index.isin(test["test_without_geneeffect"])
     ]
@@ -731,10 +806,12 @@ def line_values(test: Mapping[str, Any], metric: str) -> dict[str, pd.Series]:
 
 
 def seed_lines(
-    tests: Sequence[Mapping[str, Any]], metric: str
+    trains: Sequence[Mapping[str, Any]],
+    tests: Sequence[Mapping[str, Any]],
+    metric: str,
 ) -> dict[str, pd.DataFrame]:
     """Lines x seeds of ``metric`` on each side."""
-    per = [line_values(t, metric) for t in tests]
+    per = [line_values(a, b, metric) for a, b in zip(trains, tests)]
     return {s: pd.concat([p[s] for p in per], axis=1) for s in SIDES}
 
 
@@ -759,7 +836,10 @@ def write_report(
     means = {}
     for arm in runs:
         means[arm] = {
-            m: {s: t.mean(axis=1) for s, t in seed_lines(tests[arm], m).items()}
+            m: {
+                s: t.mean(axis=1)
+                for s, t in seed_lines(trains[arm], tests[arm], m).items()
+            }
             for m in ["four", *METRICS]
         }
         tables["arms"][arm] = {
@@ -835,8 +915,8 @@ def write_report(
         for side in SIDES:
             gap = (means[arm]["four"][side] - means[control]["four"][side]).dropna()
             low, high = line_mean_interval(gap.to_numpy(), repeats=reps, seed=0)
-            arms = seed_lines(tests[arm], "four")[side]
-            controls = seed_lines(tests[control], "four")[side]
+            arms = seed_lines(trains[arm], tests[arm], "four")[side]
+            controls = seed_lines(trains[control], tests[control], "four")[side]
             seeds = [float((arms.iloc[:, k] - controls.iloc[:, k]).mean())
                      for k in range(arms.shape[1])]  # fmt: skip
             tables["contrasts"].append(
@@ -905,9 +985,8 @@ def search_summary(root: Path, tables: dict[str, Any]) -> list[str]:
     for name in STUDIES:
         summary = json.loads((root / "search" / f"{name}.json").read_text())
         records = {r["trial"]: r for r in summary["trials"]}
-        presets = [r for r in records.values() if r["preset"]]
-        first = min(presets, key=lambda r: r["trial"])
-        best_preset = max(presets, key=lambda r: (r["value"], -r["trial"]))
+        first = records[summary["first_preset"]]
+        best_preset = records[summary["best_preset"]]
         best = records[summary["best"]]
         tables["search"][name] = summary
         out.append(
@@ -1133,11 +1212,7 @@ def group_reading(rows: pd.DataFrame) -> dict[str, Any]:
                 record[name] = float(credit.sum() / inside.sum())
         for name, label in (("rho_pos", 1), ("rho_neg", 0)):
             part = screen[(screen["label"] == label) & np.isfinite(screen["z"])]
-            if (
-                len(part) >= 3
-                and part["z"].nunique() > 1
-                and part["logit"].nunique() > 1
-            ):
+            if part["z"].nunique() > 1 and part["logit"].nunique() > 1:
                 record[name] = float(part["logit"].corr(part["z"], method="spearman"))
             else:
                 undefined += 1
@@ -1159,13 +1234,21 @@ def run_records(
     tests: Mapping[str, Sequence[Mapping[str, Any]]],
     tables: dict[str, Any],
 ) -> list[str]:
-    """The provenance: the benchmark record, the eligible rows by side (the same in
-    every run, or each count listed), the run ids and the reproduced validation
-    metrics."""
+    """The provenance: the benchmark record, the rows each run read by side with the
+    rows it dropped and its training rows (the same in every run, or each count
+    listed), the code revisions and split digests, the run ids and the reproduced
+    validation metrics."""
     benchmark = json.loads((root / "benchmark.json").read_text())
-    counts = {a: [json.dumps(t["counts"]["rows"], sort_keys=True) for t in r]
-              for a, r in trains.items()}  # fmt: skip
+    counts = {
+        a: [json.dumps([t["counts"]["rows"], t["counts"]["training_rows"]],
+                       sort_keys=True) for t in r]
+        for a, r in trains.items()
+    }  # fmt: skip
     same = len({c for v in counts.values() for c in v}) == 1
+    origins = {
+        json.dumps(t["provenance"], sort_keys=True)
+        for r in (*trains.values(), *tests.values()) for t in r
+    }  # fmt: skip
     worst = max(
         abs(v) for r in tests.values() for t in r for v in t["reproduced"].values()
     )
@@ -1173,6 +1256,7 @@ def run_records(
         "benchmark": benchmark,
         "same_rows": same,
         "rows": counts,
+        "provenance": sorted(map(json.loads, origins), key=str),
         "largest_reproduced_difference": worst,
         "runs": {a: [j.run_id for j in r] for a, r in runs.items()},
     }
@@ -1186,8 +1270,11 @@ def run_records(
         f"`{benchmark['labels_sha256'][:16]}…`): "
         f"{benchmark['rows']:,} rows, {benchmark['screens']} screens, "
         f"{benchmark['lines']} lines; split `{benchmark['split']}`; checks "
-        f"{benchmark['checks']}. Eligible rows by side: {rows}; "
-        f"{'the same in every run' if same else differ}. Largest difference of a "
+        f"{benchmark['checks']}. Rows read by side (and dropped): {rows}; "
+        f"{'the same in every run' if same else differ}. Code revisions and split "
+        f"digests of the runs: {len(origins)} "
+        f"({'one' if len(origins) == 1 else 'MORE THAN ONE, see tables.json'}). "
+        "Largest difference of a "
         f"validation metric when a checkpoint was scored again: {worst:.2e}. Run "
         "ids: `tables.json`.",
     ]

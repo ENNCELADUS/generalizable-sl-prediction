@@ -292,7 +292,7 @@ from torch.nn import functional as F
 from src.data.io import jsonable, write_json, write_text
 from src.eval.accuracy import wide_accuracy
 from src.experiments.config import read_yaml, require_keys
-from src.experiments.run_dir import bind
+from src.experiments.run_dir import bind, git_revision
 from src.experiments.sl.benchmark_baselines import (
     LIST_KEYS,
     METRICS,
@@ -3844,6 +3844,7 @@ def run(
         ],
         "score_values": result["score_values"],
         "resources": resources(started, device),
+        "provenance": provenance(config),
     }
     write_json(run_dir / "metrics.json", jsonable(metrics))
     if not validation_only:  # the report's tables read the test side
@@ -3857,6 +3858,16 @@ def resources(started: float, device: str) -> dict[str, Any]:
     if torch.device(device).type == "cuda":
         peak = torch.cuda.max_memory_allocated() / 2**30
     return {"seconds": time.monotonic() - started, "peak_memory_gib": peak}
+
+
+def provenance(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The code revision and the split file's digest of a run: ``score_test``
+    restores a checkpoint only with the split membership it was trained on."""
+    split = Path(config["split"]).read_bytes()
+    return {
+        "git_revision": git_revision(),
+        "split_sha256": hashlib.sha256(split).hexdigest(),
+    }
 
 
 def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
@@ -3879,6 +3890,9 @@ def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
     checkpoint = torch.load(run_dir / "best.pt", map_location=device)
     if checkpoint["config"] != jsonable(config):
         raise ValueError(f"{run_dir}/best.pt was trained with another config")
+    now = provenance(config)
+    if now["split_sha256"] != stored["provenance"]["split_sha256"]:
+        raise ValueError(f"{config['split']} changed after {run_dir} was trained")
     torch.manual_seed(int(config["seed"]))
     data, base, counts = load_data(config, torch.device(device))
     model = build_model(config, data)
@@ -3887,15 +3901,20 @@ def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         data.live.refresh(model.encoder, data, range(len(data.live.counts)))
     pairs = pair_rows(data, config)
     rows, top_k = data.rows, int(config["top_k"])
-    scores = pair_scores(model, data, pairs, np.arange(len(rows)), config)
     measured = list(base.gene_effect.index)
-    sl = sl_metrics(rows, scores, top_k, measured)
-    reproduced = {m: sl["val"][m] - stored["sl"]["val"][m] for m in METRICS}
+    # validation is scored and checked first: a failed restoration scores no test row
+    val = np.flatnonzero((rows["split"] == "val").to_numpy())
+    again = sl_metrics(
+        rows.iloc[val], pair_scores(model, data, pairs, val, config), top_k
+    )
+    reproduced = {m: again["val"][m] - stored["sl"]["val"][m] for m in METRICS}
     if max(abs(v) for v in reproduced.values()) > REPRODUCED:
         raise ValueError(
             f"{run_dir}: the restored checkpoint does not give the run's validation "
             f"metrics (differences {reproduced})"
         )
+    scores = pair_scores(model, data, pairs, np.arange(len(rows)), config)
+    sl = sl_metrics(rows, scores, top_k, measured)
     sides = {s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
              for s in ("train", "val", "test")}  # fmt: skip
     labelled = [m for group in sides.values() for m in group
@@ -3912,6 +3931,7 @@ def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         ),
         "reproduced": reproduced,
         "test_without_geneeffect": [m for m in sides["test"] if m not in measured],
+        "provenance": now,
     }
     write_json(out, jsonable(metrics))
     return run_dir

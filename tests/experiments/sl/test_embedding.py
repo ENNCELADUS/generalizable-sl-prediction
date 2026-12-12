@@ -3391,7 +3391,8 @@ def test_a_validation_only_run_scores_no_test_row_until_its_checkpoint_is_scored
         row_draw="distinct_root", score_loss=ordinal(0.1), max_epochs=2,
         steps_per_epoch=3,
     ) | {"output_root": str(tmp_path), "task": "embedding", "alignment": None,
-         "line_term": None}  # fmt: skip
+         "line_term": None, "split": str(tmp_path / "split.json")}  # fmt: skip
+    (tmp_path / "split.json").write_text("{}")
     run_dir = embedding.run(config, "search_run", "cpu", validation_only=True)
     metrics = json.loads((run_dir / "metrics.json").read_text())
     assert metrics["validation_only"] is True
@@ -3406,9 +3407,14 @@ def test_a_validation_only_run_scores_no_test_row_until_its_checkpoint_is_scored
     assert set(rows["split"]) == {"val"} and {"score", "logit", "label"} <= set(rows)
     assert metrics["phases"][0]["first_draw"] and metrics["score_values"]["by_study"]
     assert metrics["resources"]["seconds"] > 0
+    assert metrics["provenance"]["split_sha256"]
     assert not (run_dir / "test_metrics.json").exists()
     with pytest.raises(ValueError, match="another config"):
         embedding.score_test(config | {"top_k": 7}, "search_run", "cpu")
+    (tmp_path / "split.json").write_text('{"moved": 1}')
+    with pytest.raises(ValueError, match="changed after"):
+        embedding.score_test(config, "search_run", "cpu")
+    (tmp_path / "split.json").write_text("{}")
     embedding.score_test(config, "search_run", "cpu")
     test = json.loads((run_dir / "test_metrics.json").read_text())
     assert max(abs(v) for v in test["reproduced"].values()) < 1e-9
