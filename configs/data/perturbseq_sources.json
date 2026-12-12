@@ -2291,6 +2291,28 @@
      "cellosaurus_id": "CVCL_0004"
     }
    }
+  },
+  "datlinger2017_jurkat": {
+   "study": "Datlinger 2017, Nat Methods (CROP-seq, T-cell receptor pathway)",
+   "accession": "GEO GSE92872",
+   "modality": "CRISPRko",
+   "reader": "datlinger_dge",
+   "path": "data/perturbseq/raw/datlinger2017/GSE92872_CROP-seq_Jurkat_TCR.digital_expression.csv.gz",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/datlinger2017/GSE92872_CROP-seq_Jurkat_TCR.digital_expression.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE92872&format=file&file=GSE92872_CROP-seq_Jurkat_TCR.digital_expression.csv.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "Jurkat": {
+     "name": "Jurkat",
+     "depmap_model_id": "ACH-000995",
+     "cellosaurus_id": "CVCL_0065"
+    }
+   }
   }
  }
 }

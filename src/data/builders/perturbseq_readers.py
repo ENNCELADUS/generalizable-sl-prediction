@@ -611,6 +611,37 @@ def tenx_h5_calls(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return var, chunks()
 
 
+def datlinger_dge(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Datlinger 2017 (GSE92872): a genes-by-cells Drop-seq table whose first five
+    rows give each cell's condition, replicate, barcode, guide and target
+    (``CTRL`` for the non-targeting guides)."""
+    table = pd.read_csv(root / spec["path"], header=[0, 1, 2, 3, 4], index_col=0)
+    table = table.drop(index="GENE", errors="ignore")
+    meta = table.columns.to_frame(index=False)
+    meta.columns = ["condition", "replicate", "cell", "grna", "gene"]
+    matrix = sparse.csr_matrix(table.to_numpy(dtype=np.float32).T)
+    labels = [
+        [CONTROL_PREFIX + "non-targeting"] if g == "CTRL" else [g] for g in meta["gene"]
+    ]
+    index = (
+        meta["condition"] + ":" + meta["replicate"] + ":" + meta["cell"]
+    ).to_numpy()
+    batch = meta["replicate"].to_numpy()
+    genes = table.index.astype(str)
+    return _genes(genes, genes), _chunked(
+        matrix,
+        lambda r, c: _frame(
+            index[r],
+            spec,
+            labels[r],
+            meta["grna"].to_numpy()[r],
+            c,
+            condition=meta["condition"].to_numpy()[r],
+            batch=batch[r],
+        ),
+    )
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -622,4 +653,5 @@ READERS: dict[str, Reader] = {
     "h5seurat": h5seurat,
     "pacalin_crisprai": pacalin_crisprai,
     "tenx_h5_calls": tenx_h5_calls,
+    "datlinger_dge": datlinger_dge,
 }
