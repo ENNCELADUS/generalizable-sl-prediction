@@ -39,6 +39,7 @@ wheels/
 *~
 .DS_Store
 .claude/
+.codex/
 
 # Data files
 *.h5ad
