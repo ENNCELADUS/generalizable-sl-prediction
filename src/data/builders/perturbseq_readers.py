@@ -172,7 +172,7 @@ def scperturb_adamson(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return var, _chunked(
         matrix,
         lambda r, c: _frame(
-            obs["cell_barcode"].iloc[r],
+            obs.index[r],
             spec,
             labels[r],
             obs["perturbation"].astype(str).to_numpy()[r],
