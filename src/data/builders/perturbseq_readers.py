@@ -887,6 +887,88 @@ def mixseq_pools(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return _genes(genes[0], genes[1], genes[0]), chunks()
 
 
+def spacer_labels(table: pd.DataFrame) -> dict[str, str]:
+    """The label of each spacer from ``guide_reads map``: the gene at its cut site, a
+    non-targeting control when it is not in the genome, a cutting control when it
+    cuts outside any gene. Fails when one spacer cuts in two genes."""
+    labels = {}
+    for spacer, rows in table.groupby("spacer"):
+        sites = set(rows["site"])
+        genes = set(rows["gene_name"].dropna()) - {""}
+        if len(genes) > 1:
+            raise ValueError(f"spacer {spacer} cuts in {sorted(genes)}")
+        if genes:
+            labels[spacer] = genes.pop()
+        elif sites == {"not_in_genome"}:
+            labels[spacer] = CONTROL_PREFIX + "non-targeting"
+        else:
+            labels[spacer] = CONTROL_PREFIX + "intergenic-cutting"
+    return labels
+
+
+def call_guides(umis: pd.DataFrame, min_umis: int, min_fraction: float) -> pd.Series:
+    """The called spacers of each cell: at least ``min_umis`` UMIs and at least
+    ``min_fraction`` of the cell's UMIs of mapped spacers."""
+    share = umis["umis"] / umis.groupby("barcode")["umis"].transform("sum")
+    called = umis[(umis["umis"] >= min_umis) & (share >= min_fraction)]
+    return called.groupby("barcode")["spacer"].agg(sorted)
+
+
+def eccite_guide_umis(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """GSE206490 (MCF-7 ECCITE-seq): GEO's genes-by-cells ``counts.csv`` (no gene
+    column; rows in ``features.tsv`` order) for each sample, with guide calls made by
+    ``guide_reads`` from the raw guide reads (``umis``) and its spacer map
+    (``spacers``); only spacers in the map count."""
+    labels_of = spacer_labels(pd.read_csv(root / spec["spacers"]))
+    genes = None
+    for sample in spec["samples"]:
+        features = _tsv(root / sample["features"])
+        if genes is None:
+            genes = features
+        elif not genes.equals(features):
+            raise ValueError(f"{sample['features']}: genes differ from the first")
+
+    def chunks() -> Chunks:
+        for sample in spec["samples"]:
+            table = pd.read_csv(root / sample["counts"], dtype=np.float32)
+            if len(table) != len(genes):
+                raise ValueError(
+                    f"{sample['counts']}: {len(table)} rows, not {len(genes)}"
+                )
+            matrix = sparse.csr_matrix(table.to_numpy().T)
+            barcodes = table.columns.astype(str)
+            umis = pd.read_csv(root / sample["umis"])
+            umis = umis[umis["spacer"].isin(labels_of)]
+            called = call_guides(umis, spec["min_umis"], spec["min_fraction"])
+            spacers = called.reindex(barcodes.str.removesuffix("-1"))
+            labels = [
+                sorted({labels_of[s] for s in v}) if isinstance(v, list) else []
+                for v in spacers
+            ]
+            guides = [";".join(v) if isinstance(v, list) else "" for v in spacers]
+            total = umis.groupby("barcode")["umis"].sum()
+            yield (
+                _frame(
+                    [f"{sample['batch']}:{b}" for b in barcodes],
+                    spec,
+                    labels,
+                    guides,
+                    matrix,
+                    batch=sample["batch"],
+                    extra=pd.DataFrame(
+                        {
+                            "guide_umis": total.reindex(barcodes.str.removesuffix("-1"))
+                            .fillna(0)
+                            .to_numpy()
+                        }
+                    ),
+                ),
+                matrix,
+            )
+
+    return _genes(genes[0], genes[1], genes[0]), chunks()
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -903,4 +985,5 @@ READERS: dict[str, Reader] = {
     "wessels_carpool": wessels_carpool,
     "jiang_pathway": jiang_pathway,
     "mixseq_pools": mixseq_pools,
+    "eccite_guide_umis": eccite_guide_umis,
 }
