@@ -110,8 +110,8 @@ exit 0
 
 - Published checksums: the three figshare files (Replogle 2022 K-562 genome-wide and essential, RPE1) and the four
   MIX-seq experiment 2 files match their MD5; the two GSE206490 guide-read files from ENA match ENA's MD5; the 332 X-Atlas shards match the SHA-256 of the Hugging Face repository. GEO publishes no checksum; the GEO
-  files downloaded in parts match GEO's sizes, and `source_checksums.csv` records MD5 and SHA-256 of all 384 source
-  files (287 GB).
+  files downloaded in parts match GEO's sizes, and `source_checksums.csv` records MD5 and SHA-256 of all 391 source
+  files (290 GB).
 - Every build re-read its cells file (cell count, UMI total) and its pseudobulk (included UMI) before the files took
   their final names; every chunk passed the raw-count check.
 - Knockdown: X-Atlas HCT116 keeps 0.28 and HEK293T 0.49 of the target, where Xaira reports 75.4% and 51.5% knockdown.
