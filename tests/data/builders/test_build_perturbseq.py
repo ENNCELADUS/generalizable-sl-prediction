@@ -75,7 +75,7 @@ def _replogle_file(
         },
         index=[f"c{i}-1" for i in range(len(targets))],
     )
-    var = pd.DataFrame({"gene_id": ENSEMBL, "gene_name": GENES}, index=ENSEMBL)
+    var = pd.DataFrame({"gene_name": GENES}, index=pd.Index(ENSEMBL, name="gene_id"))
     ad.AnnData(X=counts, obs=obs, var=var).write_h5ad(root / "replogle.h5ad")
     return counts, targets
 

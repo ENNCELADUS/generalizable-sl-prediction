@@ -99,7 +99,8 @@ def replogle_h5ad(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     """
     path = root / spec["path"]
     backed = ad.read_h5ad(path, backed="r")
-    var = _genes(backed.var["gene_id"], backed.var["gene_name"], backed.var["gene_id"])
+    ids = backed.var.index  # the release keeps gene_id as the var index
+    var = _genes(ids, backed.var["gene_name"], ids)
     source = backed.obs.copy()
     backed.file.close()
     keep = [
