@@ -19,6 +19,7 @@ import anndata as ad
 import h5py
 import numpy as np
 import pandas as pd
+import rdata
 import pyarrow.parquet as pq
 from scipy import io as sio
 from scipy import sparse
@@ -767,6 +768,93 @@ def wessels_carpool(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return var, chunks()
 
 
+def _deref(obj):
+    while obj is not None and obj.info.type.name == "REF":
+        obj = obj.referenced_object
+    return obj
+
+
+def _slots(obj) -> dict:
+    """An R object's attributes (an S4 object's slots) by name."""
+    out, node = {}, obj.attributes
+    while node is not None and node.info.type.name == "LIST":
+        tag = _deref(node.tag)
+        while tag.info.type.name == "SYM":
+            tag = _deref(tag.value)
+        out[tag.value.decode()] = node.value[0]
+        node = node.value[1] if len(node.value) > 1 else None
+    return out
+
+
+def _strings(obj) -> np.ndarray:
+    return np.array([_deref(v).value.decode() for v in obj.value])
+
+
+def seurat_v3_rds(path: Path) -> tuple[sparse.csr_matrix, np.ndarray, pd.DataFrame]:
+    """Cells-by-genes counts, gene symbols and ``meta.data`` of a Seurat v3 RDS
+    file, read with ``rdata`` (no R): the active assay's ``counts`` dgCMatrix."""
+    parsed = rdata.parser.parse_file(path, extension="gz")
+    top = _slots(parsed.object)
+    counts = _slots(_slots(top["assays"].value[0])["counts"])
+    n_genes, n_cells = (int(x) for x in counts["Dim"].value)
+    genes, cells = (_strings(d) for d in counts["Dimnames"].value)
+    matrix = sparse.csc_matrix(
+        (
+            counts["x"].value.astype(np.float32),
+            counts["i"].value,
+            counts["p"].value,
+        ),
+        shape=(n_genes, n_cells),
+    ).T.tocsr()
+    meta = rdata.conversion.SimpleConverter().convert(top["meta.data"])
+    if not (meta.index.astype(str) == cells).all():
+        raise ValueError(f"{path}: meta.data rows differ from the count columns")
+    return matrix, genes, meta
+
+
+def jiang_pathways(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Jiang 2025 (GSE281048): one Seurat RDS for each pathway stimulus, each with
+    six lines (``cell_type``); ``gene`` is the target (``NT`` the non-targeting
+    guides), ``guide`` the guide, ``pathway`` the condition."""
+    files = [root / f for f in spec["rds"]]
+    first = seurat_v3_rds(files[0])
+    genes = first[1]
+
+    def chunks() -> Chunks:
+        loaded = first
+        for i, path in enumerate(files):
+            if i:
+                loaded = seurat_v3_rds(path)
+                if not np.array_equal(loaded[1], genes):
+                    raise ValueError(f"{path}: gene list differs from the first file's")
+            matrix, _, meta = loaded
+            labels = [
+                [CONTROL_PREFIX + "non-targeting"] if g == "NT" else [g]
+                for g in meta["gene"].astype(str)
+            ]
+            condition = meta["pathway"].astype(str).to_numpy()
+            index = condition + ":" + meta.index.astype(str).to_numpy()
+            extra = meta[["sample", "Batch_info", "mixscale_score", "percent.mito"]]
+            for start in range(0, matrix.shape[0], CHUNK):
+                r = slice(start, min(start + CHUNK, matrix.shape[0]))
+                counts = matrix[r]
+                obs = _frame(
+                    index[r],
+                    spec,
+                    labels[r],
+                    meta["guide"].astype(str).to_numpy()[r],
+                    counts,
+                    condition=condition[r],
+                    batch=meta["sample_ID"].astype(str).to_numpy()[r],
+                    line=meta["cell_type"].astype(str).to_numpy()[r],
+                    extra=extra.iloc[r],
+                )
+                yield obs, counts
+            loaded = None
+
+    return _genes(genes, genes), chunks()
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -781,4 +869,5 @@ READERS: dict[str, Reader] = {
     "datlinger_dge": datlinger_dge,
     "count_table_metadata": count_table_metadata,
     "wessels_carpool": wessels_carpool,
+    "jiang_pathways": jiang_pathways,
 }
