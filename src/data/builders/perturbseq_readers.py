@@ -642,6 +642,44 @@ def datlinger_dge(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     )
 
 
+def count_table_metadata(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """A genes-by-cells count table and a per-cell metadata table whose
+    ``target_column`` names the target (``control_targets`` are controls) and whose
+    ``guide_column`` names the guide; cells without metadata are dropped by the
+    source and absent here (Papalexi 2021, GSE153056)."""
+    table = pd.read_csv(root / spec["counts"], sep="\t", index_col=0)
+    meta = pd.read_csv(root / spec["metadata"], sep="\t", index_col=0)
+    meta = meta.reindex(table.columns)
+    if meta[spec["target_column"]].isna().mean() > 0.01:
+        raise ValueError(f"{spec['counts']}: over 1% of the cells lack metadata")
+    matrix = sparse.csr_matrix(table.to_numpy(dtype=np.float32).T)
+    controls = set(spec["control_targets"])
+    labels = [
+        []
+        if not isinstance(t, str)
+        else [CONTROL_PREFIX + "non-targeting"]
+        if t in controls
+        else [t]
+        for t in meta[spec["target_column"]]
+    ]
+    barcodes = table.columns.astype(str).to_numpy()
+    guides = meta[spec["guide_column"]].fillna("").astype(str).to_numpy()
+    batch = meta[spec["batch_column"]].fillna("").astype(str).to_numpy()
+    genes = table.index.astype(str)
+    return _genes(genes, genes), _chunked(
+        matrix,
+        lambda r, c: _frame(
+            barcodes[r],
+            spec,
+            labels[r],
+            guides[r],
+            c,
+            condition=spec["condition"],
+            batch=batch[r],
+        ),
+    )
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -654,4 +692,5 @@ READERS: dict[str, Reader] = {
     "pacalin_crisprai": pacalin_crisprai,
     "tenx_h5_calls": tenx_h5_calls,
     "datlinger_dge": datlinger_dge,
+    "count_table_metadata": count_table_metadata,
 }

@@ -2313,6 +2313,41 @@
      "cellosaurus_id": "CVCL_0065"
     }
    }
+  },
+  "papalexi2021_thp1": {
+   "study": "Papalexi 2021, Nat Genet (ECCITE-seq of PD-L1 regulators, pooled screen)",
+   "accession": "GEO GSE153056 (GSM4633614)",
+   "modality": "CRISPRko",
+   "reader": "count_table_metadata",
+   "counts": "data/perturbseq/raw/papalexi2021/GSE153056_RAW/GSM4633614_ECCITE_cDNA_counts.tsv.gz",
+   "metadata": "data/perturbseq/raw/papalexi2021/GSE153056_ECCITE_metadata.tsv.gz",
+   "target_column": "gene",
+   "guide_column": "guide_ID",
+   "batch_column": "replicate",
+   "control_targets": [
+    "NT"
+   ],
+   "condition": "IFN-gamma",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/papalexi2021/GSE153056_RAW.tar",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE153056&format=file&file=GSE153056_RAW.tar",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/papalexi2021/GSE153056_ECCITE_metadata.tsv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE153056&format=file&file=GSE153056_ECCITE_metadata.tsv.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "THP1": {
+     "name": "THP-1",
+     "depmap_model_id": "ACH-000146",
+     "cellosaurus_id": "CVCL_0006"
+    }
+   }
   }
  }
 }
