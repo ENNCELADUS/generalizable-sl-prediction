@@ -1829,7 +1829,6 @@
    "accession": "GEO GSE133344",
    "modality": "CRISPRa",
    "reader": "tenx_identities",
-   "path": "data/sl_second_order/raw/norman2019/GSE133344_filtered",
    "pseudobulk_by": "targets",
    "files": [
     {
@@ -1861,7 +1860,12 @@
     }
    },
    "guide_labels": "norman",
-   "identities": "data/sl_second_order/raw/norman2019/GSE133344_filtered_cell_identities.csv.gz"
+   "identities": "data/sl_second_order/raw/norman2019/GSE133344_filtered_cell_identities.csv.gz",
+   "matrix": "data/sl_second_order/raw/norman2019/GSE133344_filtered_matrix.mtx.gz",
+   "features": "data/sl_second_order/raw/norman2019/GSE133344_filtered_genes.tsv.gz",
+   "barcodes": "data/sl_second_order/raw/norman2019/GSE133344_filtered_barcodes.tsv.gz",
+   "batch_column": "gemgroup",
+   "condition": "none"
   },
   "adamson2016_pilot": {
    "study": "Adamson 2016, Cell (UPR Perturb-seq); scPerturb/pertpy h5ad of GEO GSE90546",
@@ -2183,8 +2187,7 @@
    "accession": "GEO GSE132080",
    "modality": "CRISPRi",
    "reader": "tenx_identities",
-   "guide_labels": "jost",
-   "path": "data/perturbseq/raw/jost2020/GSE132080_10X",
+   "guide_labels": "guide_list",
    "pseudobulk_by": "guides",
    "files": [
     {
@@ -2220,7 +2223,12 @@
      "cellosaurus_id": "CVCL_0004"
     }
    },
-   "identities": "data/perturbseq/raw/jost2020/GSE132080_cell_identities.csv.gz"
+   "identities": "data/perturbseq/raw/jost2020/GSE132080_cell_identities.csv.gz",
+   "matrix": "data/perturbseq/raw/jost2020/GSE132080_10X_matrix.mtx.gz",
+   "features": "data/perturbseq/raw/jost2020/GSE132080_10X_genes.tsv.gz",
+   "barcodes": "data/perturbseq/raw/jost2020/GSE132080_10X_barcodes.tsv.gz",
+   "batch_column": "gemgroup",
+   "condition": "none"
   },
   "elbrolosy2026_k562_ilf3": {
    "study": "El-Brolosy 2026 (GEO GSE256096; Perturb-seq of RNA-binding and stress genes in wild-type and ILF3-knockout K-562)",
@@ -2346,6 +2354,62 @@
      "name": "THP-1",
      "depmap_model_id": "ACH-000146",
      "cellosaurus_id": "CVCL_0006"
+    }
+   }
+  },
+  "wessels2023_thp1_pairs": {
+   "study": "Wessels 2023, Nat Methods (Cas13d CaRPool-seq, combinatorial gene pairs)",
+   "accession": "GEO GSE213957",
+   "modality": "Cas13d",
+   "reader": "wessels_carpool",
+   "path": "data/perturbseq/raw/wessels2023/extracted/THP1-CaRPool-seq_and_HEK293FTstabRNA.GEXGDO",
+   "metadata": "data/perturbseq/raw/wessels2023/GSE213957_THP1-CaRPool-seq.metadata.tsv.gz",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/wessels2023/GSE213957_THP1-CaRPool-seq_and_GSE213957_HEX293FTstabRNA.tar.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE213957&format=file&file=GSE213957_THP1-CaRPool-seq_and_GSE213957_HEX293FTstabRNA.tar.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/wessels2023/GSE213957_THP1-CaRPool-seq.metadata.tsv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE213957&format=file&file=GSE213957_THP1-CaRPool-seq.metadata.tsv.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "THP1": {
+     "name": "THP-1",
+     "depmap_model_id": "ACH-000146",
+     "cellosaurus_id": "CVCL_0006"
+    }
+   }
+  },
+  "sunshine2023_calu3_sarscov2": {
+   "study": "Sunshine 2023, Nat Commun (Perturb-seq of SARS-CoV-2 host factors)",
+   "accession": "GEO GSE208240",
+   "modality": "CRISPRi",
+   "reader": "tenx_identities",
+   "guide_labels": "guide_list",
+   "matrix": "data/perturbseq/raw/sunshine2023/extracted/matrix.mtx.gz",
+   "features": "data/perturbseq/raw/sunshine2023/extracted/features.tsv.gz",
+   "barcodes": "data/perturbseq/raw/sunshine2023/extracted/barcodes.tsv.gz",
+   "identities": "data/perturbseq/raw/sunshine2023/extracted/cell_identities.csv",
+   "batch_column": "gem_group",
+   "condition": "SARS-CoV-2 exposed",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/sunshine2023/GSE208240_CRISPRi_perturbseq_sarscov2_filtered.tar.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE208240&format=file&file=GSE208240_CRISPRi_perturbseq_sarscov2_filtered.tar.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "Calu3": {
+     "name": "Calu-3",
+     "depmap_model_id": "ACH-000392",
+     "cellosaurus_id": "CVCL_0609"
     }
    }
   }

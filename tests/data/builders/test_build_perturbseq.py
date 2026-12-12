@@ -13,9 +13,10 @@ from scipy import sparse
 from src.data.builders.build_perturbseq import main
 from src.data.builders.perturbseq_readers import (
     adamson_label,
-    jost_guide_labels,
+    guide_list_labels,
     norman_guide_labels,
     pacalin_label,
+    wessels_label,
 )
 
 GENES = ["G0", "G1", "G2", "G3", "TP53", "KIF11"]
@@ -173,7 +174,12 @@ def test_norman_pairs_and_unassigned_cells(tmp_path: Path) -> None:
     config["datasets"]["norman"] = {
         **norman,
         "guide_labels": "norman",
+        "matrix": "GSE133344_filtered_matrix.mtx.gz",
+        "features": "GSE133344_filtered_genes.tsv.gz",
+        "barcodes": "GSE133344_filtered_barcodes.tsv.gz",
         "identities": "GSE133344_filtered_cell_identities.csv.gz",
+        "batch_column": "gemgroup",
+        "condition": "none",
     }
     spec = tmp_path / "spec.json"
     spec.write_text(json.dumps(config))
@@ -236,7 +242,10 @@ def test_a_label_can_carry_its_own_modality() -> None:
     assert targets == (("KIF11", "CRISPRa"), ("TP53", "CRISPRi")) and control == "nt"
     assert n == 3
     assert pacalin_label("FOSL1-a|NKX2-1-i") == ["FOSL1@CRISPRa", "NKX2-1@CRISPRi"]
-    assert jost_guide_labels("GNB2L1_GNB2L1_+_180670873.23-P1P2_13") == ["GNB2L1"]
-    assert jost_guide_labels("neg_ctrl_non-targeting_00028") == [
-        "control:non-targeting"
+    assert guide_list_labels("GNB2L1_GNB2L1_+_180670873.23-P1P2_13") == ["GNB2L1"]
+    assert guide_list_labels("IRF3_+_501.23-P1P2_CR1-cs1;non-targeting_01") == [
+        "IRF3",
+        "control:non-targeting",
     ]
+    assert guide_list_labels("n/a") == []
+    assert wessels_label("EP300_g1:NT_g2") == ["EP300", "control:non-targeting"]

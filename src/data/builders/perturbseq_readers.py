@@ -238,26 +238,33 @@ def norman_guide_labels(identity: str) -> list[str]:
     ]
 
 
-def jost_guide_labels(identity: str) -> list[str]:
-    """``GNB2L1_GNB2L1_+_180670873.23-P1P2_13`` gives ``[GNB2L1]``; ``neg_ctrl_*`` is
-    a control. The suffix (``_00`` matched, others mismatched) stays in ``guides``."""
-    if identity.startswith("neg_ctrl"):
-        return [CONTROL_PREFIX + "non-targeting"]
-    return [identity.split("_", 1)[0]]
+def guide_list_labels(identity: str) -> list[str]:
+    """A ``;``-joined guide list, each guide named ``GENE_...``:
+    ``IRF3_+_50168857.23-P1P2_CR1-cs1;IRF9_...`` gives ``[IRF3, IRF9]``;
+    ``neg_ctrl_*`` and ``non-targeting_*`` guides are controls; ``n/a`` is none.
+    The guide suffix (Jost 2020: ``_00`` matched, others mismatched) stays in
+    ``guides``."""
+    if identity == "n/a":
+        return []
+    return [
+        CONTROL_PREFIX + "non-targeting"
+        if guide.startswith(("neg_ctrl", "non-targeting"))
+        else guide.split("_", 1)[0]
+        for guide in identity.split(";")
+    ]
 
 
-GUIDE_LABELS = {"norman": norman_guide_labels, "jost": jost_guide_labels}
+GUIDE_LABELS = {"norman": norman_guide_labels, "guide_list": guide_list_labels}
 
 
 def tenx_identities(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     """A filtered 10x matrix and the Weissman lab's ``cell_identities.csv``
-    (Norman 2019, Jost 2020); ``guide_labels`` names the parser of
-    ``guide_identity``."""
+    (Norman 2019, Jost 2020, Sunshine 2023); ``guide_labels`` names the parser of
+    ``guide_identity``, ``batch_column`` the GEM group column."""
     parse = GUIDE_LABELS[spec["guide_labels"]]
-    base = root / spec["path"]
-    matrix = _mtx(Path(f"{base}_matrix.mtx.gz"))
-    genes = _tsv(Path(f"{base}_genes.tsv.gz"))
-    barcodes = _tsv(Path(f"{base}_barcodes.tsv.gz"))[0].astype(str).to_numpy()
+    matrix = _mtx(root / spec["matrix"])
+    genes = _tsv(root / spec["features"])
+    barcodes = _tsv(root / spec["barcodes"])[0].astype(str).to_numpy()
     identities = (
         pd.read_csv(root / spec["identities"])
         .drop_duplicates("cell_barcode")
@@ -269,7 +276,7 @@ def tenx_identities(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
         ["read_count", "UMI_count", "coverage", "good_coverage", "number_of_cells"]
     ]
     batch = (
-        identities["gemgroup"]
+        identities[spec["batch_column"]]
         .reindex(barcodes)
         .fillna(-1)
         .astype(int)
@@ -287,6 +294,7 @@ def tenx_identities(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
             labels[r],
             identity.fillna("").to_numpy()[r],
             c,
+            condition=spec["condition"],
             batch=batch[r],
             qc=qc[r],
             extra=extra.iloc[r],
@@ -680,6 +688,60 @@ def count_table_metadata(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunk
     )
 
 
+def wessels_label(array: str) -> list[str]:
+    """``EP300_g1:GSE1_g2`` gives ``[EP300, GSE1]``; ``NT`` guides are controls."""
+    return [
+        CONTROL_PREFIX + "non-targeting" if gene == "NT" else gene
+        for gene in (part.rsplit("_", 1)[0] for part in array.split(":"))
+    ]
+
+
+def wessels_carpool(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Wessels 2023 (GSE213957): Cas13d CaRPool-seq in THP-1, one 10x matrix for
+    each lane (``<prefix><n>``) and the authors' cell table, whose ``CRISPR.Array``
+    names a cell's guide array. Only the cells of that table are THP-1 cells; the
+    lanes' other cells (a HEK293FT experiment) are left out."""
+    meta = pd.read_csv(root / spec["metadata"], sep="\t", index_col=0)
+    genes = None
+    parts = []
+    for lane in sorted(meta["TenX.Lane"].unique()):
+        base = root / f"{spec['path']}{lane[1:]}"
+        features = _tsv(Path(f"{base}.features.tsv.gz"))
+        expression = (features[2] == "Gene Expression").to_numpy()
+        if genes is None:
+            genes = features[expression]
+        elif not genes[0].equals(features[expression][0]):
+            raise ValueError(f"{base}: gene table differs from the first lane's")
+        barcodes = _tsv(Path(f"{base}.barcodes.tsv.gz"))[0].astype(str)
+        index = pd.Index(lane + "_" + barcodes)
+        cells = meta.index[meta["TenX.Lane"] == lane]
+        position = index.get_indexer(cells)
+        if (position < 0).any():
+            raise ValueError(f"{base}: {(position < 0).sum()} cells have no barcode")
+        matrix = _mtx(Path(f"{base}.matrix.mtx.gz"))[:, expression][position]
+        parts.append((matrix, meta.loc[cells]))
+    var = _genes(genes[0], genes[1], genes[0])
+    extra_columns = ["Guide.Class", "GenePair", "UMI.g1", "UMI.g2", "HTO"]
+
+    def chunks() -> Chunks:
+        for matrix, cells in parts:
+            labels = [wessels_label(a) for a in cells["CRISPR.Array"]]
+            yield (
+                _frame(
+                    cells.index,
+                    spec,
+                    labels,
+                    cells["CRISPR.Array"].to_numpy(),
+                    matrix,
+                    batch=cells["TenX.Lane"].to_numpy(),
+                    extra=cells[extra_columns],
+                ),
+                matrix,
+            )
+
+    return var, chunks()
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -693,4 +755,5 @@ READERS: dict[str, Reader] = {
     "tenx_h5_calls": tenx_h5_calls,
     "datlinger_dge": datlinger_dge,
     "count_table_metadata": count_table_metadata,
+    "wessels_carpool": wessels_carpool,
 }
