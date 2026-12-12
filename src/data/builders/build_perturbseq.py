@@ -302,7 +302,8 @@ class Pseudobulk:
         obs["mean_umi"] = obs.pop("umi_sum") / n
         mean_log = np.vstack(self.logs) / n[:, None]
         delta = np.full_like(mean_log, np.nan)
-        for _, rows in obs.groupby(["cell_line", "condition"], observed=True).groups.items():
+        groups = obs.groupby(["cell_line", "condition"], observed=True).groups
+        for _, rows in groups.items():
             rows = np.asarray(rows)
             control = rows[obs.loc[rows, "perturbation"].to_numpy() == "control"]
             if len(control):
@@ -397,15 +398,15 @@ def build_dataset(
         "target_sum": config["target_sum"],
     }
     writer.close(obs, var, uns)
-    tmp.rename(cells_path)
     pseudo = bulk.anndata(var)
     pseudo.uns.update(uns)
-    pseudo.write_h5ad(bulk_path)
     included = (
         obs["guide_qc_pass"].to_numpy()
         & (obs["perturbation_class"] != "unassigned").to_numpy()
     )
-    _verify(cells_path, len(obs), total, pseudo, obs.loc[included, "n_umi"].sum())
+    _verify(tmp, len(obs), total, pseudo, obs.loc[included, "n_umi"].sum())
+    tmp.rename(cells_path)
+    pseudo.write_h5ad(bulk_path)  # last: its presence marks a dataset as built
     return {"dataset": name, "cells": len(obs), "genes": len(var)}
 
 
