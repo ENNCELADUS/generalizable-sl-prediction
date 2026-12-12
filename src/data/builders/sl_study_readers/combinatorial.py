@@ -5,6 +5,7 @@ it raises ValueError when a file does not have the expected shape. Gene symbols 
 as the file gives them.
 """
 
+import io
 import re
 import zipfile
 from pathlib import Path
@@ -664,7 +665,40 @@ def read_Du2017(raw):
     )
 
 
+def read_Hayward2026(raw):
+    """Use the two within-line integrations, never the pooled or time-point sheets."""
+    path = _f(raw, "Hayward2026", "41587_2026_3339_MOESM3_ESM.zip")
+    with zipfile.ZipFile(path) as archive:
+        data = archive.read(
+            "Supplementary tables and source data/Supplementary_Table_3.xlsx"
+        )
+    frames = []
+    with pd.ExcelFile(io.BytesIO(data)) as book:
+        for line, sheet in (("MCF10A", "3-3 MCF10A_int"), ("RPE-1", "3-6 RPE-1_int")):
+            d = book.parse(sheet)
+            if not d.GENE_PAIR.str.fullmatch(r"[^_]+_[^_]+", na=False).all():
+                raise ValueError(f"invalid Hayward pair in {sheet}")
+            pair = d.GENE_PAIR.str.split("_", expand=True)
+            score, fdr = d["GI_z-score"], d.FDR_negative
+            if not (np.isfinite(score) & fdr.between(0, 1)).all():
+                raise ValueError(f"invalid Hayward statistics in {sheet}")
+            frames.append(
+                _out(
+                    "Hayward2026",
+                    line,
+                    pair[0],
+                    pair[1],
+                    score,
+                    fdr,
+                    (score < 0) & (fdr < 0.1),
+                    "",
+                )
+            )
+    return pd.concat(frames, ignore_index=True)
+
+
 READERS = {
+    "Hayward2026": read_Hayward2026,
     "Fong2024": read_Fong2024,
     "GonatopoulosPournatzis2020": read_GonatopoulosPournatzis2020,
     "Koferle2022": read_Koferle2022,

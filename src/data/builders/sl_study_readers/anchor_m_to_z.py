@@ -6,6 +6,7 @@ raises ValueError when the file does not have the expected shape.
 
 import io
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -909,6 +910,80 @@ def read_Tuano2023_2300(raw):
 
 def read_Tuano2023_2301(raw):
     return _tuano(raw, 2301)
+
+
+def _brunello_symbol(value):
+    # Excel converted MARCH, SEPT and DEC symbols to the first of a month.
+    if isinstance(value, datetime):
+        if (
+            value.day != 1
+            or not 2001 <= value.year <= 2015
+            or value.month not in (3, 9, 12)
+        ):
+            raise ValueError(f"unexpected Brunello date {value}")
+        return {3: "MARCH", 9: "SEPT", 12: "DEC"}[value.month] + str(value.year - 2000)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"invalid Brunello symbol {value}")
+    return value
+
+
+def read_Maric2025(raw):
+    """Day 16 has all genes. Positive LFC means depletion in the EXO1 knockout."""
+    path = _f(raw, "Maric2025", "41467_2025_63349_MOESM5_ESM.xlsx")
+    d = _sheet(path, "SD2 - day 16 WT vs EXO1 KO", keep_default_na=False)
+    d = d[~d.id.isin(["control", "EXO1"])]
+    score, fdr = d["pos|lfc"], d["pos|fdr"]
+    if not (np.isfinite(score) & fdr.between(0, 1)).all():
+        raise ValueError("invalid Maric statistics")
+    return _out(
+        "Maric2025",
+        "Maric2025|eHAP|EXO1",
+        "eHAP",
+        "EXO1",
+        "EXO1 KO",
+        d.id.map(_brunello_symbol),
+        score,
+        fdr,
+        (score > 0) & (fdr < 0.05),
+        "",
+    )
+
+
+def read_SchootUiterkamp2026(raw):
+    """S1C names the SL hits. The paper swaps the SL and SV counts in its text."""
+    path = _f(raw, "SchootUiterkamp2026", "41467_2026_79311_MOESM21_ESM.xlsx")
+    with pd.ExcelFile(path) as book:
+
+        def genes(sheet):
+            return set(
+                book.parse(sheet, header=1, usecols=["Gene"], keep_default_na=False)[
+                    "Gene"
+                ]
+            )
+
+        tested = genes("Data S1A. Raw screen counts") - {
+            "LacZ",
+            "EGFP",
+            "luciferase",
+            "TRIP13",
+        }
+        sl = genes("Data S1C. SL hits counts")
+        sv = genes("Data S1B. SV hits counts")
+    if "" in tested or not sl or not sv or sl & sv or not (sl | sv) <= tested:
+        raise ValueError("inconsistent TRIP13 hit lists")
+    partners = pd.Series(sorted(tested))
+    return _out(
+        "SchootUiterkamp2026",
+        "SchootUiterkamp2026|RPE-1|TRIP13",
+        "RPE-1",
+        "TRIP13",
+        "TRIP13 KO in TP53 KO",
+        partners,
+        np.nan,
+        np.nan,
+        partners.isin(sl),
+        "",
+    )
 
 
 READERS = {

@@ -148,3 +148,70 @@ def test_a_supplement_study_drops_a_pair_another_study_labels_in_its_line():
         ["ACH-1", "A", "B"], ["ACH-1", "A", "C"], ["ACH-2", "B", "A"]
     ]  # fmt: skip
     assert dropped == {"Billmann2026": 1}
+
+
+def test_hayward_uses_only_integrated_line_sheets(tmp_path):
+    import io
+    import zipfile
+
+    root = tmp_path / "sl_studies/raw/Hayward2026"
+    root.mkdir(parents=True)
+    book = io.BytesIO()
+    with pd.ExcelWriter(book, engine="openpyxl") as writer:
+        for sheet in ("3-3 MCF10A_int", "3-6 RPE-1_int", "3-9 RPE-1_MCF10A_int"):
+            pd.DataFrame(
+                {
+                    "GENE_PAIR": ["A_B", "C_D", "E_F"],
+                    "GI_z-score": [-4, 4, -2],
+                    "FDR_negative": [0.01, 0.01, 0.1],
+                }
+            ).to_excel(writer, sheet_name=sheet, index=False)
+    with zipfile.ZipFile(root / "41587_2026_3339_MOESM3_ESM.zip", "w") as z:
+        z.writestr(
+            "Supplementary tables and source data/Supplementary_Table_3.xlsx",
+            book.getvalue(),
+        )
+    rows = READERS["Hayward2026"](tmp_path)
+    assert rows.groupby("line").label.apply(list).to_dict() == {
+        "MCF10A": [1, 0, 0],
+        "RPE-1": [1, 0, 0],
+    }
+
+
+def test_maric_restores_dates_and_uses_wt_over_ko(tmp_path):
+    root = tmp_path / "sl_studies/raw/Maric2025"
+    root.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "id": ["control", "EXO1", pd.Timestamp("2007-09-01"), "A", "B", "CTRL"],
+            "pos|lfc": [1, 1, 2, -2, 1, 1],
+            "pos|fdr": [0, 0, 0.01, 0.01, 0.05, 0.4],
+        }
+    ).to_excel(
+        root / "41467_2025_63349_MOESM5_ESM.xlsx",
+        sheet_name="SD2 - day 16 WT vs EXO1 KO",
+        index=False,
+    )
+    rows = READERS["Maric2025"](tmp_path)
+    assert dict(zip(rows.gene_b, rows.label)) == {"SEPT7": 1, "A": 0, "B": 0, "CTRL": 0}
+
+
+def test_trip13_uses_gene_calls_not_guide_counts(tmp_path):
+    root = tmp_path / "sl_studies/raw/SchootUiterkamp2026"
+    root.mkdir(parents=True)
+    with pd.ExcelWriter(root / "41467_2026_79311_MOESM21_ESM.xlsx") as writer:
+        for sheet, genes in [
+            (
+                "Data S1A. Raw screen counts",
+                ["LacZ", "EGFP", "luciferase", "TRIP13", "A", "A", "B", "C"],
+            ),
+            ("Data S1B. SV hits counts", ["B"]),
+            ("Data S1C. SL hits counts", ["A", "A"]),
+        ]:
+            pd.DataFrame({"Gene": genes}).to_excel(
+                writer, sheet_name=sheet, startrow=1, index=False
+            )
+    rows = READERS["SchootUiterkamp2026"](tmp_path)
+    assert rows.gene_b.tolist() == ["A", "B", "C"]
+    assert rows.label.tolist() == [1, 0, 0]
+    assert rows.score.isna().all()
