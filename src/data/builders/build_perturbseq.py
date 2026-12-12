@@ -533,10 +533,10 @@ def summary(config: Mapping, out: Path) -> str:
                     f"cells_{k}": int(counts.get(k, 0))
                     for k in ("control", "single", "double", "multiple", "unassigned")
                 },
-                "target_sets": perturbed["targets"].nunique(),
+                "target_sets": perturbed["perturbation"].nunique(),
                 "single_genes": singles["targets"].nunique(),
                 "double_pairs": perturbed.loc[
-                    perturbed["n_targets"] == 2, "targets"
+                    perturbed["n_targets"] == 2, "perturbation"
                 ].nunique(),
                 "median_cells_per_profile": float(perturbed["n_cells"].median())
                 if len(perturbed)
