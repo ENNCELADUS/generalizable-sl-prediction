@@ -4,7 +4,8 @@ and applies that row's label rule, returning one row per (list, gene pair) with 
 columns of ``COLUMNS``; gene symbols stay as the file spells them and the builder maps
 them. A reader raises when a file's shape is not what it expects. The core screens
 wrap the three-screen benchmark's readers; the other modules hold the label-rule
-readers written per study group on 2026-10-29."""
+readers written per study group on 2026-10-29; ``gi_map`` the HAP1 GI map of
+Billmann 2026."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from src.data.builders.sl_study_readers import (
     combinatorial,
     combinatorial_slkb,
     core_screens,
+    gi_map,
 )
 
 COLUMNS = core_screens.COLUMNS
@@ -26,7 +28,8 @@ Reader = Callable[[Path], pd.DataFrame]
 
 READERS: dict[str, Reader] = {}
 for _module in (
-    core_screens, combinatorial_slkb, combinatorial, anchor_a_to_l, anchor_m_to_z
+    core_screens, combinatorial_slkb, combinatorial, anchor_a_to_l, anchor_m_to_z,
+    gi_map,
 ):  # fmt: skip
     for _name, _reader in vars(_module).items():
         if _name.startswith("read_") and _module.__name__ == getattr(

@@ -6,7 +6,8 @@ each gene to its 26Q1 GeneEffect symbol, and write one row per (list, gene pair)
 its rule's ``condition`` (``genetic``, ``treatment``, ``gain`` or ``group``).
 Constructs of one pair in one list are merged: SL when any is, negative only when every
 one is called negative. An anchor that is not a gene (``drug:<name>``) keeps its name.
-Sides come later, from the SL split."""
+The rows of a ``SUPPLEMENTS`` study drop a pair that another study labels in the same
+line. Sides come later, from the SL split."""
 
 from __future__ import annotations
 
@@ -23,6 +24,9 @@ from src.data.io import write_json, write_parquet
 from src.data.depmap import depmap_symbol
 
 LINE = re.compile(r"^(?P<line>.*?)\s*\[(?P<model_id>ACH-\d{6})\]$")
+#: Genome-scale maps that add pairs to a line and never a second label of a pair that
+#: another study labels there (SL protocol §23): the HAP1 map of Billmann 2026.
+SUPPLEMENTS = frozenset({"Billmann2026"})
 
 
 def line_map(rules: pd.DataFrame) -> dict[tuple[str, str], str]:
@@ -57,6 +61,19 @@ def merge_constructs(rows: pd.DataFrame) -> pd.DataFrame:
     )
     merged.loc[merged["label"].notna(), "unlabelled_reason"] = ""
     return merged.reset_index()
+
+
+def drop_supplement_pairs(rows: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """``rows`` without the rows of a ``SUPPLEMENTS`` study whose line and unordered
+    pair another study labels (any label, also none), and the dropped rows by study."""
+    a, b = rows["gene_a"], rows["gene_b"]
+    keys = pd.MultiIndex.from_arrays(
+        [rows["model_id"], a.where(a < b, b), b.where(a < b, a)]
+    )
+    extra = rows["study_id"].isin(SUPPLEMENTS).to_numpy()
+    drop = extra & keys.isin(keys[~extra].unique())
+    dropped = rows.loc[drop, "study_id"].value_counts().to_dict()
+    return rows[~drop].reset_index(drop=True), {k: int(v) for k, v in dropped.items()}
 
 
 def build(
@@ -117,7 +134,7 @@ def build(
         swap, ["screen_gene_b", "screen_gene_a"]
     ].to_numpy()
     rows = rows[rows["gene_a"] != rows["gene_b"]]
-    rows = merge_constructs(rows)
+    rows, dropped = drop_supplement_pairs(merge_constructs(rows))
     lists = (
         rows.groupby(
             ["study_id", "design", "condition", "list_id", "line", "model_id"]
@@ -150,6 +167,7 @@ def build(
             + (rows["gene_b"] != rows["screen_gene_b"]).sum()
         ),
         "studies": studies,
+        "supplement_rows_of_pairs_another_study_labels": dropped,
         "rules_not_ready": rules[rules["status"] != "ready"]
         .groupby("study_id")["status"]
         .agg(lambda x: "; ".join(sorted(set(x))))

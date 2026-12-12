@@ -104,3 +104,47 @@ def test_every_ready_rule_has_its_own_reader():
     ready = rules[rules["status"] == "ready"]
     assert ready["reader"].is_unique and set(ready["reader"]) == set(READERS)
     assert set(ready["condition"]) <= {"genetic", "treatment", "gain", "group"}
+
+
+def test_billmann_reader_keeps_qgi_fdr_and_the_study_s_calls(tmp_path):
+    from src.data.builders.sl_study_readers import gi_map
+
+    library = ["G0", "G1", "G2", "G3", "G4"]
+    qgi = pd.DataFrame(
+        {gi_map.ARRAY: library, "Q_001_min": [-3.0, -2.0, 2.0, float("nan"), 0.1]}
+    )
+    fdr = pd.DataFrame({gi_map.ARRAY: library, "Q_001_min": [0.01, 0.5, 0.01, 1, 0.9]})
+    # the study calls G0 (negative) and G2 (positive); G1 is strong and not called
+    calls = pd.DataFrame(
+        {"library_gene": ["G0", "G2"], "query_screen": ["Q_001_min"] * 2}
+    )
+    path = tmp_path / gi_map.FILE
+    path.parent.mkdir(parents=True)
+    with pd.ExcelWriter(path) as book:
+        qgi.to_excel(book, sheet_name=gi_map.SHEET, index=False)
+        fdr.to_excel(book, sheet_name=gi_map.FDR_SHEET, index=False)
+        calls.to_excel(book, sheet_name=gi_map.CALLS, index=False)
+    out = READERS["Billmann2026"](tmp_path).set_index("gene_b")
+    assert tuple(out.columns) == tuple(c for c in COLUMNS if c != "gene_b")
+    assert list(out.index) == ["G0", "G1", "G2", "G4"]  # no row without a qGI score
+    assert (out["list_id"] == "Billmann2026|HAP1|Q_001_min").all()
+    assert (out["gene_a"] == "Q").all() and (out["line"] == "HAP1").all()
+    assert out["label"].tolist() == [1, 0, 0, 0]
+    assert out.loc["G1", ["score", "fdr"]].tolist() == [-2.0, 0.5]
+
+
+def test_a_supplement_study_drops_a_pair_another_study_labels_in_its_line():
+    rows = pd.DataFrame(
+        {
+            "study_id": ["S", "Billmann2026", "Billmann2026", "Billmann2026"],
+            "model_id": ["ACH-1", "ACH-1", "ACH-1", "ACH-2"],
+            "gene_a": ["A", "B", "A", "B"],
+            "gene_b": ["B", "A", "C", "A"],
+        }
+    )
+    kept, dropped = builder.drop_supplement_pairs(rows)
+    # the same unordered pair in the same line goes; another pair or line stays
+    assert kept[["model_id", "gene_a", "gene_b"]].values.tolist() == [
+        ["ACH-1", "A", "B"], ["ACH-1", "A", "C"], ["ACH-2", "B", "A"]
+    ]  # fmt: skip
+    assert dropped == {"Billmann2026": 1}
