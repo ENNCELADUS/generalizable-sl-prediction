@@ -551,6 +551,66 @@ def pacalin_crisprai(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     )
 
 
+def guide_gene(guide: str) -> str:
+    """``ACTA1-2`` gives ``ACTA1``; ``non-targeting_3-1`` is a control."""
+    gene = guide.rsplit("-", 1)[0]
+    if gene.startswith("non-targeting"):
+        return CONTROL_PREFIX + "non-targeting"
+    return gene
+
+
+def tenx_h5_calls(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Cell Ranger H5 matrices with Cell Ranger's ``protospacer_calls_per_cell`` files
+    (El-Brolosy 2026, GSE256096). ``matrices`` lists, for each H5, its ``condition``
+    and the GEM-well suffix that each call file's barcodes take in it."""
+    parts = []
+    genes = None
+    for entry in spec["matrices"]:
+        matrix, barcodes, features = tenx_h5(root / entry["h5"])
+        if genes is None:
+            genes = features
+        elif not genes["id"].equals(features["id"]):
+            raise ValueError(f"{entry['h5']}: gene table differs from the first H5's")
+        calls = []
+        for path, suffix in entry["calls"].items():
+            table = pd.read_csv(root / path)
+            core = table["cell_barcode"].str.replace(r"-\d+$", "", regex=True)
+            calls.append(table.set_index(core + "-" + suffix))
+        calls = pd.concat(calls)
+        if not calls.index.is_unique:
+            raise ValueError(f"{entry['h5']}: a barcode has two guide calls")
+        missing = (~calls.index.isin(barcodes)).mean()
+        if missing > 0.01:
+            raise ValueError(f"{entry['h5']}: {missing:.1%} of the calls have no cell")
+        parts.append((entry["condition"], matrix, barcodes, calls.reindex(barcodes)))
+    var = _genes(genes["id"], genes["name"], genes["id"])
+
+    def chunks() -> Chunks:
+        for condition, matrix, barcodes, calls in parts:
+            guides = calls["feature_call"].fillna("").astype(str).to_numpy()
+            labels = [
+                [guide_gene(g) for g in x.split("|")] if x else [] for x in guides
+            ]
+            extra = calls[["num_features", "num_umis"]]
+            for start in range(0, matrix.shape[0], CHUNK):
+                r = slice(start, min(start + CHUNK, matrix.shape[0]))
+                counts = matrix[r]
+                index = [f"{condition}:{b}" for b in barcodes[r]]
+                obs = _frame(
+                    index,
+                    spec,
+                    labels[r],
+                    guides[r],
+                    counts,
+                    condition=condition,
+                    batch=[b.rsplit("-", 1)[1] for b in barcodes[r]],
+                    extra=extra.iloc[r],
+                )
+                yield obs, counts
+
+    return var, chunks()
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -561,4 +621,5 @@ READERS: dict[str, Reader] = {
     "guide_table": guide_table,
     "h5seurat": h5seurat,
     "pacalin_crisprai": pacalin_crisprai,
+    "tenx_h5_calls": tenx_h5_calls,
 }

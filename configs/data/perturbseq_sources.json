@@ -2221,6 +2221,76 @@
     }
    },
    "identities": "data/perturbseq/raw/jost2020/GSE132080_cell_identities.csv.gz"
+  },
+  "elbrolosy2026_k562_ilf3": {
+   "study": "El-Brolosy 2026 (GEO GSE256096; Perturb-seq of RNA-binding and stress genes in wild-type and ILF3-knockout K-562)",
+   "accession": "GEO GSE256096",
+   "modality": "CRISPRko",
+   "reader": "tenx_h5_calls",
+   "matrices": [
+    {
+     "h5": "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_filtered_feature_bc_matrix.h5",
+     "condition": "wild-type",
+     "calls": {
+      "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_MB1_protospacer_calls_per_cell.csv.gz": "1",
+      "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_MB2_protospacer_calls_per_cell.csv.gz": "3",
+      "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_MB3_protospacer_calls_per_cell.csv.gz": "2"
+     }
+    },
+    {
+     "h5": "data/perturbseq/raw/elbrolosy2026/GSE256096_ILF3_KO_filtered_feature_bc_matrix.h5",
+     "condition": "ILF3-knockout",
+     "calls": {
+      "data/perturbseq/raw/elbrolosy2026/GSE256096_ILF3_KO_d8_1_protospacer_calls_per_cell.csv.gz": "2",
+      "data/perturbseq/raw/elbrolosy2026/GSE256096_ILF3_KO_d8_2_protospacer_calls_per_cell.csv.gz": "1"
+     }
+    }
+   ],
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_filtered_feature_bc_matrix.h5",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_WT_filtered_feature_bc_matrix.h5",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_ILF3_KO_filtered_feature_bc_matrix.h5",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_ILF3_KO_filtered_feature_bc_matrix.h5",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_MB1_protospacer_calls_per_cell.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_WT_MB1_protospacer_calls_per_cell.csv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_MB2_protospacer_calls_per_cell.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_WT_MB2_protospacer_calls_per_cell.csv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_WT_MB3_protospacer_calls_per_cell.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_WT_MB3_protospacer_calls_per_cell.csv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_ILF3_KO_d8_1_protospacer_calls_per_cell.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_ILF3_KO_d8_1_protospacer_calls_per_cell.csv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/elbrolosy2026/GSE256096_ILF3_KO_d8_2_protospacer_calls_per_cell.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE256096&format=file&file=GSE256096_ILF3_KO_d8_2_protospacer_calls_per_cell.csv.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
   }
  }
 }
