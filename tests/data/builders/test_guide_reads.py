@@ -119,6 +119,10 @@ def test_spacers_map_to_the_gene_at_their_cut_site(tmp_path: Path) -> None:
     )
     mapped["guide"] = mapped["spacer"]
     assert guide_labels(mapped) == {SPACER: "GPX4", other: "control:non-targeting"}
+    short = mapped.assign(
+        spacer=mapped["spacer"].str[:17], guide=mapped["guide"].str[:17]
+    )
+    assert guide_labels(short) == {}
     intergenic = mapped[mapped["cut"] == 206]
     assert guide_labels(intergenic) == {SPACER: "control:intergenic-cutting"}
 

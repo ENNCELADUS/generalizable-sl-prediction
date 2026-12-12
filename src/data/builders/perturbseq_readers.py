@@ -902,8 +902,8 @@ def guide_labels(table: pd.DataFrame) -> dict[str, str]:
     PAM: the gene of the sites (coding-exon sites first), or a cutting control when
     no site is in a gene. A head not in the genome is a non-targeting control, unless
     it is near a spacer with an NGG site: then it is a read error of a targeting
-    guide. A read error, a head at many sites or at sites in two genes, and a head
-    with sites but none before an NGG get no label."""
+    guide. A read error, a head shorter than 18 bases, at many sites or at sites in
+    two genes, and a head with sites but none before an NGG get no label."""
     table = table.assign(ngg=table["pam"].fillna("").str.fullmatch("[ACGT]GG"))
     targeted = set(table.loc[table["ngg"], "spacer"])
     heads = table[table["spacer"] == table["guide"]]
@@ -912,7 +912,8 @@ def guide_labels(table: pd.DataFrame) -> dict[str, str]:
         sites = rows[rows["ngg"]]
         coding = sites[sites["site"] == "coding_exon"]
         genes = set((coding if len(coding) else sites)["gene_name"].dropna()) - {""}
-        if "many_sites" in set(rows["site"]) or len(genes) > 1:
+        short = len(guide) < 18  # a shorter read has chance sites in the genome
+        if short or "many_sites" in set(rows["site"]) or len(genes) > 1:
             unlabelled += 1
         elif genes:
             labels[guide] = genes.pop()

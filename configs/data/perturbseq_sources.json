@@ -3072,8 +3072,8 @@
     }
    ],
    "spacers": "data/perturbseq/raw/gse206490/derived/spacer_genes.csv",
-   "min_umis": "TBD",
-   "min_fraction": "TBD",
+   "min_umis": 10,
+   "min_fraction": 0.2,
    "pseudobulk_by": "targets",
    "files": [
     {
