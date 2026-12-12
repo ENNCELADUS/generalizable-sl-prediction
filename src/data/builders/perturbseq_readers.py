@@ -161,9 +161,7 @@ def scperturb_adamson(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     """Adamson 2016 experiments as scPerturb h5ad files: raw counts in ``X``."""
     data = ad.read_h5ad(root / spec["path"])
     matrix = sparse.csr_matrix(data.X)
-    var = _genes(
-        data.var["ensembl_id"], data.var.index, data.var["ensembl_id"]
-    )
+    var = _genes(data.var["ensembl_id"], data.var.index, data.var["ensembl_id"])
     obs = data.obs
     labels = [adamson_label(str(x)) for x in obs["perturbation"]]
     extra = obs[["perturbation", "nperts", "UMI count"]].rename(
@@ -344,10 +342,100 @@ def xatlas_parquet(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return var, chunks()
 
 
+def tenx_h5(path: Path) -> tuple[sparse.csr_matrix, np.ndarray, pd.DataFrame]:
+    """Cells-by-genes counts, barcodes and gene table of a Cell Ranger filtered H5 file
+    (Gene Expression features only)."""
+    with h5py.File(path, "r") as handle:
+        m = handle["matrix"]
+        n_genes, n_cells = (int(x) for x in m["shape"][:])
+        matrix = sparse.csr_matrix(
+            (m["data"][:].astype(np.float32), m["indices"][:], m["indptr"][:]),
+            shape=(n_cells, n_genes),
+        )
+        barcodes = m["barcodes"][:].astype(str)
+        features = pd.DataFrame(
+            {k: m["features"][k][:].astype(str) for k in ("id", "name", "feature_type")}
+        )
+    expression = (features["feature_type"] == "Gene Expression").to_numpy()
+    return matrix[:, expression], barcodes, features[expression].reset_index(drop=True)
+
+
+def _match_barcodes(wanted: pd.Index, barcodes: np.ndarray, where: str) -> np.ndarray:
+    """Positions in ``barcodes`` of each ``wanted`` barcode, with or without a ``-N``
+    suffix on either side; fewer than 99% matched raises."""
+    for strip in (False, True):
+        keys = pd.Index(
+            [re.sub(r"-\d+$", "", b) for b in barcodes] if strip else barcodes
+        )
+        want = pd.Index([re.sub(r"-\d+$", "", b) for b in wanted] if strip else wanted)
+        if keys.is_unique:
+            position = keys.get_indexer(want)
+            if (position >= 0).mean() >= 0.99:
+                return position
+    raise ValueError(f"{where}: under 99% of the guide calls match a matrix barcode")
+
+
+def maffa_lines(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Maffa 2026 (figshare 33273600): one 10x H5 matrix for each line.
+
+    SCEPTRE's per-cell guide calls give ``assigned_grna`` and ``assigned_ko``;
+    olfactory-receptor cutting controls are flagged ``control_guide``; ``pass_qc`` is
+    the source's QC. Cells without a call are unassigned.
+    """
+    base = root / spec["path"]
+    manifest = pd.read_csv(base / "single_cell_data/raw_data_file_manifest.csv")
+    genes = None
+    parts = []
+    for line, matrix_file in zip(manifest["CellLine"], manifest["GeneExpression"]):
+        matrix, barcodes, features = tenx_h5(base / "single_cell_data" / matrix_file)
+        if genes is None:
+            genes = features
+        elif not genes["id"].equals(features["id"]):
+            raise ValueError(f"{line}: gene table differs from the first line's")
+        parts.append((line, matrix, barcodes))
+    var = _genes(genes["id"], genes["name"], genes["id"])
+
+    def chunks() -> Chunks:
+        for line, matrix, barcodes in parts:
+            calls = pd.read_csv(base / f"processed/sceptre/{line}/cells.csv")
+            position = _match_barcodes(
+                pd.Index(calls["barcode"].astype(str)), barcodes, line
+            )
+            calls = calls[position >= 0].set_axis(position[position >= 0])
+            called = calls.reindex(np.arange(len(barcodes)))
+            assigned = called["assigned_ko"].notna().to_numpy()
+            control = called["control_guide"].fillna(False).astype(bool).to_numpy()
+            labels = [
+                []
+                if not a
+                else [CONTROL_PREFIX + "olfactory-receptor-cutting"]
+                if c
+                else [str(k)]
+                for a, c, k in zip(assigned, control, called["assigned_ko"])
+            ]
+            extra = called[["assigned_ko", "grna_max_umi", "grna_n_umis", "ChrArm"]]
+            yield (
+                _frame(
+                    [f"{line}:{b}" for b in barcodes],
+                    spec,
+                    labels,
+                    called["assigned_grna"].fillna("").astype(str).to_numpy(),
+                    matrix,
+                    qc=called["pass_qc"].fillna(False).astype(bool).to_numpy(),
+                    line=line,
+                    extra=extra,
+                ),
+                matrix,
+            )
+
+    return var, chunks()
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
     "scperturb_dixit": scperturb_dixit,
     "tenx_norman": tenx_norman,
     "xatlas_parquet": xatlas_parquet,
+    "maffa_lines": maffa_lines,
 }

@@ -1948,6 +1948,108 @@
      "cellosaurus_id": "CVCL_0004"
     }
    }
+  },
+  "maffa2026_16_lines": {
+   "study": "Maffa 2026, bioRxiv (Dissecting context-dependent cancer vulnerabilities using Perturb-seq)",
+   "accession": "figshare 33273600",
+   "modality": "CRISPRko",
+   "reader": "maffa_lines",
+   "path": "data/sl_dependency_v0/raw/extra_single_cell/figshare33273600",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/figshare33273600/single_cell_data.zip",
+     "url": "https://figshare.com/articles/dataset/33273600",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/figshare33273600/processed.zip",
+     "url": "https://figshare.com/articles/dataset/33273600",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "C4I": {
+     "name": "C-4 I",
+     "depmap_model_id": "ACH-001334",
+     "cellosaurus_id": "CVCL_2253"
+    },
+    "HCT15": {
+     "name": "HCT-15",
+     "depmap_model_id": "ACH-000997",
+     "cellosaurus_id": "CVCL_0292"
+    },
+    "HKGZCC": {
+     "name": "HKGZ-CC",
+     "depmap_model_id": "ACH-001852",
+     "cellosaurus_id": "CVCL_E329"
+    },
+    "JVE127": {
+     "name": "JVE-127",
+     "depmap_model_id": "ACH-002659",
+     "cellosaurus_id": "CVCL_EG22"
+    },
+    "KMRC20": {
+     "name": "KMRC-20",
+     "depmap_model_id": "ACH-000250",
+     "cellosaurus_id": "CVCL_2986"
+    },
+    "KYSE140": {
+     "name": "KYSE-140",
+     "depmap_model_id": "ACH-000823",
+     "cellosaurus_id": "CVCL_1347"
+    },
+    "KYSE450": {
+     "name": "KYSE-450",
+     "depmap_model_id": "ACH-000865",
+     "cellosaurus_id": "CVCL_1353"
+    },
+    "MG63": {
+     "name": "MG-63",
+     "depmap_model_id": "ACH-000359",
+     "cellosaurus_id": "CVCL_0426"
+    },
+    "ONE58": {
+     "name": "ONE58",
+     "depmap_model_id": "ACH-001992",
+     "cellosaurus_id": "CVCL_2671"
+    },
+    "RPMI7951": {
+     "name": "RPMI-7951",
+     "depmap_model_id": "ACH-000348",
+     "cellosaurus_id": "CVCL_1666"
+    },
+    "SKGII": {
+     "name": "SKG-II",
+     "depmap_model_id": "ACH-001652",
+     "cellosaurus_id": "CVCL_2794"
+    },
+    "SLR23": {
+     "name": "SLR 23",
+     "depmap_model_id": "ACH-000246",
+     "cellosaurus_id": "CVCL_V609"
+    },
+    "SNU8": {
+     "name": "SNU-8",
+     "depmap_model_id": "ACH-000460",
+     "cellosaurus_id": "CVCL_5096"
+    },
+    "T3M5": {
+     "name": "T3M-5",
+     "depmap_model_id": "ACH-002042",
+     "cellosaurus_id": "CVCL_8064"
+    },
+    "U343": {
+     "name": "U343",
+     "depmap_model_id": "ACH-000036",
+     "cellosaurus_id": "CVCL_4773"
+    },
+    "UMRC3": {
+     "name": "UM-RC-3",
+     "depmap_model_id": "ACH-001687",
+     "cellosaurus_id": "CVCL_2740"
+    }
+   }
   }
  }
 }
