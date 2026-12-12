@@ -496,6 +496,47 @@ def h5seurat(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     )
 
 
+def pacalin_label(group: str) -> list[str]:
+    """``FOSL1-a|GATA1-i`` gives ``[FOSL1@CRISPRa, GATA1@CRISPRi]``."""
+    if group == "Non-Targeting":
+        return [CONTROL_PREFIX + "non-targeting"]
+    modality = {"a": "CRISPRa", "i": "CRISPRi"}
+    return [
+        f"{gene}{MODALITY_SEP}{modality[kind]}"
+        for gene, kind in (part.rsplit("-", 1) for part in group.split("|"))
+    ]
+
+
+def pacalin_crisprai(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Pacalin 2024 (GSE220974): K-562 CRISPRa and CRISPRi in one cell. The authors'
+    ``guide_group2`` names each cell's perturbation (``-a`` activation, ``-i``
+    interference); ``guide_group`` lists its guides; ``orig.ident`` is the library."""
+    base = root / spec["path"]
+    matrix = _mtx(Path(f"{base}_RNA_matrix.mtx.gz"))
+    genes = _tsv(Path(f"{base}_RNA_features.tsv.gz"))
+    barcodes = _tsv(Path(f"{base}_RNA_barcodes.tsv.gz"))[0].astype(str).to_numpy()
+    meta = pd.read_csv(f"{base}_K562_cell_metadata.csv.gz").set_index("cell")
+    meta = meta.reindex(barcodes)
+    labels = [
+        pacalin_label(g) if isinstance(g, str) else [] for g in meta["guide_group2"]
+    ]
+    guides = meta["guide_group"].fillna("").astype(str).to_numpy()
+    batch = meta["orig.ident"].fillna("").astype(str).to_numpy()
+    extra = meta[["batch", "guide_group2", "nCount_gRNA", "num_features_gRNA"]]
+    return _genes(genes[0], genes[1]), _chunked(
+        matrix,
+        lambda r, c: _frame(
+            barcodes[r],
+            spec,
+            labels[r],
+            guides[r],
+            c,
+            batch=batch[r],
+            extra=extra.iloc[r],
+        ),
+    )
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -505,4 +546,5 @@ READERS: dict[str, Reader] = {
     "maffa_lines": maffa_lines,
     "guide_table": guide_table,
     "h5seurat": h5seurat,
+    "pacalin_crisprai": pacalin_crisprai,
 }

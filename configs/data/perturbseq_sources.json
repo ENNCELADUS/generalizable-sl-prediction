@@ -2138,6 +2138,43 @@
      "cellosaurus_id": "CVCL_0186"
     }
    }
+  },
+  "pacalin2024_k562_crisprai": {
+   "study": "Pacalin 2024, Nat Biotechnol (bidirectional CRISPRa and CRISPRi Perturb-seq)",
+   "accession": "GEO GSE220974",
+   "modality": "CRISPRa+CRISPRi",
+   "reader": "pacalin_crisprai",
+   "path": "data/perturbseq/raw/pacalin2024/GSE220974",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/pacalin2024/GSE220974_RNA_matrix.mtx.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE220974&format=file&file=GSE220974_RNA_matrix.mtx.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/pacalin2024/GSE220974_RNA_features.tsv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE220974&format=file&file=GSE220974_RNA_features.tsv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/pacalin2024/GSE220974_RNA_barcodes.tsv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE220974&format=file&file=GSE220974_RNA_barcodes.tsv.gz",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/pacalin2024/GSE220974_K562_cell_metadata.csv.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE220974&format=file&file=GSE220974_K562_cell_metadata.csv.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
   }
  }
 }

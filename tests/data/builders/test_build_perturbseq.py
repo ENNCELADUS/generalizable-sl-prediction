@@ -11,7 +11,11 @@ from scipy import io as sio
 from scipy import sparse
 
 from src.data.builders.build_perturbseq import main
-from src.data.builders.perturbseq_readers import adamson_label, norman_guide_labels
+from src.data.builders.perturbseq_readers import (
+    adamson_label,
+    norman_guide_labels,
+    pacalin_label,
+)
 
 GENES = ["G0", "G1", "G2", "G3", "TP53", "KIF11"]
 ENSEMBL = [f"ENSG{i:011d}" for i in range(len(GENES))]
@@ -213,9 +217,16 @@ def test_a_label_can_carry_its_own_modality() -> None:
     from src.data.builders.build_perturbseq import Genes
 
     hgnc = pd.DataFrame(
-        {"symbol": GENES, "ensembl_gene_id": ENSEMBL, "prev_symbol": "", "alias_symbol": ""}
+        {
+            "symbol": GENES,
+            "ensembl_gene_id": ENSEMBL,
+            "prev_symbol": "",
+            "alias_symbol": "",
+        }
     )
     genes = Genes(hgnc)
-    targets, control, n = genes.targets(["TP53@CRISPRi", "KIF11@CRISPRa", "control:nt"])
+    labels = ["TP53@CRISPRi", "KIF11@CRISPRa", "control:nt"]
+    targets, control, n = genes.targets(labels)
     assert targets == (("KIF11", "CRISPRa"), ("TP53", "CRISPRi")) and control == "nt"
     assert n == 3
+    assert pacalin_label("FOSL1-a|NKX2-1-i") == ["FOSL1@CRISPRa", "NKX2-1@CRISPRi"]
