@@ -10,7 +10,7 @@ import pytest
 from scipy import io as sio
 from scipy import sparse
 
-from src.data.builders.build_perturbseq import main
+from src.data.builders.build_perturbseq import main, target_remaining
 from src.data.builders.perturbseq_readers import (
     adamson_label,
     guide_list_labels,
@@ -127,6 +127,9 @@ def test_build_writes_raw_cells_and_control_matched_pseudobulk(tmp_path: Path) -
     np.testing.assert_allclose(bulk.layers["counts"][row], counts[tp53].sum(0))
     assert bulk.obs.loc[bulk.obs["perturbation"] == "TP53", "target_delta"].iloc[0] < -3
     assert bulk.obs.loc[bulk.obs["perturbation"] == "TP53", "n_cells"].iloc[0] == 25
+    remaining = dict(zip(bulk.obs["perturbation"], target_remaining(bulk)))
+    assert remaining["TP53"] == 0.0 and abs(remaining["KIF11"] - 1.0) < 0.2
+    assert np.isnan(remaining["control"])
 
     assert main(["--spec", str(spec), "--root", str(tmp_path), "summary"]) == 0
     table = pd.read_csv(tmp_path / "out/datasets.csv")

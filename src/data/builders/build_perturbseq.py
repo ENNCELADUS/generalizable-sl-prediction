@@ -515,6 +515,30 @@ def _markdown(table: pd.DataFrame) -> str:
     return "\n".join("| " + " | ".join(row) + " |" for row in rows)
 
 
+def target_remaining(pseudo: ad.AnnData) -> np.ndarray:
+    """For each single-target profile, its target's share of the UMIs over the share
+    in the control row of the same line and condition (NaN where there is no
+    control, the target is not a measured gene or the control has none of it).
+    Unlike ``target_delta`` it does not shrink for a lowly expressed target."""
+    obs = pseudo.obs
+    position = {s: i for i, s in enumerate(pseudo.var["symbol"])}
+    share = (
+        pseudo.layers["counts"] / (obs["n_cells"] * obs["mean_umi"]).to_numpy()[:, None]
+    )
+    control = {}
+    keys = list(zip(obs["cell_line"], obs["condition"]))
+    for i, (key, perturbation) in enumerate(zip(keys, obs["perturbation"])):
+        if perturbation == "control":
+            control[key] = i
+    out = np.full(len(obs), np.nan)
+    for i, (key, targets, n) in enumerate(zip(keys, obs["targets"], obs["n_targets"])):
+        gene = position.get(targets) if n == 1 else None
+        row = control.get(key)
+        if gene is not None and row is not None and share[row, gene] > 0:
+            out[i] = share[i, gene] / share[row, gene]
+    return out
+
+
 def summary(config: Mapping, out: Path) -> str:
     """Write ``perturbations.parquet``, ``datasets.csv`` and ``coverage.md``."""
     profiles, rows = [], []
@@ -525,7 +549,10 @@ def summary(config: Mapping, out: Path) -> str:
                 {"dataset": name, "study": spec["study"], "status": "not built"}
             )
             continue
-        obs = ad.read_h5ad(path, backed="r").obs.copy()
+        pseudo = ad.read_h5ad(path)
+        obs = pseudo.obs.copy()
+        obs["target_remaining"] = target_remaining(pseudo)
+        del pseudo
         cells = ad.read_h5ad(out / "cells" / f"{name}.h5ad", backed="r")
         profiles.append(obs)
         perturbed = obs[obs["perturbation"] != "control"]
@@ -554,6 +581,9 @@ def summary(config: Mapping, out: Path) -> str:
                 if len(perturbed)
                 else 0.0,
                 "median_target_delta_single": float(singles["target_delta"].median()),
+                "median_target_remaining_single": float(
+                    singles["target_remaining"].median()
+                ),
                 "status": "built",
             }
         )
