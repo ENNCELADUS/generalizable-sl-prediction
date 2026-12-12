@@ -302,7 +302,7 @@ class Pseudobulk:
         obs["mean_umi"] = obs.pop("umi_sum") / n
         mean_log = np.vstack(self.logs) / n[:, None]
         delta = np.full_like(mean_log, np.nan)
-        for _, rows in obs.groupby(["cell_line", "condition"]).groups.items():
+        for _, rows in obs.groupby(["cell_line", "condition"], observed=True).groups.items():
             rows = np.asarray(rows)
             control = rows[obs.loc[rows, "perturbation"].to_numpy() == "control"]
             if len(control):
@@ -381,7 +381,7 @@ def build_dataset(
         writer.append(counts)
         bulk.add(obs, counts)
         parts.append(obs)
-        total += float(counts.sum())
+        total += float(counts.data.sum(dtype=np.float64))
         _LOGGER.info("%s: %d cells", name, writer.n_rows)
     obs = pd.concat(parts)
     obs.index = pd.Index([f"{name}:{b}" for b in obs.index], name="cell_id")
@@ -420,7 +420,7 @@ def _verify(
     with h5py.File(cells_path, "r") as f:
         shape = tuple(f["X"].attrs["shape"])
         written = sum(
-            float(f["X/data"][i : i + (1 << 26)].sum())
+            float(f["X/data"][i : i + (1 << 26)].sum(dtype=np.float64))
             for i in range(0, f["X/data"].shape[0], 1 << 26)
         )
     if shape[0] != n_cells or not np.isclose(written, total, rtol=1e-9):
@@ -532,7 +532,7 @@ def summary(config: Mapping, out: Path) -> str:
         all_profiles = pd.concat(profiles)
         per_line = (
             all_profiles[all_profiles["perturbation"] != "control"]
-            .groupby(["cell_line", "depmap_model_id"])
+            .groupby(["cell_line", "depmap_model_id"], observed=True)
             .agg(
                 datasets=("dataset", "nunique"),
                 target_sets=("targets", "nunique"),
