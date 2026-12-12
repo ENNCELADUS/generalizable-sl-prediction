@@ -21,6 +21,7 @@ prints every command's arguments.
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-search` | one worker of an Optuna search of the SL model's hyperparameters (`sl.search`): each trial is one `sl-embedding` run for each fold of a cross-validation over the training and validation lines, the folds at the same time, one GPU for a run; the study is `outputs/sl/search/<config stem>/` (`results.md`, `best.yaml`) | the GPUs of `--gpus`, one for each run | [Hyperparameter search](#hyperparameter-search-sl-protocol-22) |
+| `sl-loss-search` | one worker of the SL loss comparison on benchmark v2 (`sl.loss_search`): two fixed controls and three Optuna studies of one loss coefficient each on the fixed SL split, seeds 0, 1 and 2 for each setting, every run `sl-embedding --validation-only`; then the test scoring of the 15 chosen checkpoints (`sl-embedding --score-test`) and the report; the study is `outputs/sl/loss_search/<config stem>/` | the GPUs of `--gpus`, one for each run | [Loss comparison](#loss-comparison-on-benchmark-v2-sl-protocol-25) |
 | `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the FDR-controlled reporter, contrastive natural-loss and gated DNA partner-loss channels (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
 | `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
@@ -1162,3 +1163,25 @@ PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-search configs/sl/s
   > outputs/launches/search_structure_$(hostname).log 2>&1 &
 ```
 
+### Loss comparison on benchmark v2 (SL protocol §25)
+
+`configs/sl/v2_losses.yaml`: five objectives of the pair loss on `configs/sl/v2_losses_base.yaml` (trial 39 of the
+structure search, full precision). Hard cross-entropy and the full soft target are fixed controls; the asymmetric
+soft target, the confidence-weighted cross-entropy and the ordinal term are one Optuna study each (three presets,
+then TPE, 10 trials). Every setting runs at seeds 0, 1 and 2 on the fixed SL split, with no fold and no test row
+(`sl-embedding --validation-only`); a trial's value is told after its three seeds finish. Then `selected.json`
+freezes each study's best trial, its three checkpoints and the controls' six are scored on test once
+(`sl-embedding --score-test`: the checkpoint is restored and must give the run's validation metrics again), and
+`report/results.md` is written. A worker runs whichever job is next on its free GPUs; workers on both containers
+share the study through its files. A worker that starts again goes on from where the study stands: a finished run
+does not run again (the claims of a stopped worker are free after 5 minutes). One worker on each container:
+
+```bash
+mkdir -p outputs/launches
+PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-loss-search configs/sl/v2_losses.yaml --gpus 0,1,2,3 \
+  > outputs/launches/v2_losses_$(hostname).log 2>&1 < /dev/null &
+```
+
+The study is `outputs/sl/loss_search/v2_losses/`: `benchmark.json` (the labels' checksum and the rebuild checks),
+`search/<study>.md` (every told trial), `trials/`, `selected.json`, `report/` and `logs/<run id>.<train|test>.log`.
+The runs are `outputs/sl/embedding/v2_losses_<arm>[_trial<NN>]_seed<N>/` with `best.pt` (with the LoRA).

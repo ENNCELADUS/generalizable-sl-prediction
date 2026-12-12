@@ -2669,3 +2669,42 @@ No model results in §23 or earlier use the rebuilt labels.
 [Lin](https://doi.org/10.64898/2025.12.18.695201) remains pending as `Lin2025_modules`.
 The [PMC supplement](https://pmc.ncbi.nlm.nih.gov/articles/PMC12724552/) lists the data separately.
 The cited GitHub repository returned 404. The methods PDF supplies no per-line score tables.
+
+## 25. Loss comparison on benchmark v2 (2026-12-12)
+
+**Question.** Do the quantitative screen scores improve the ranking of the binary SL calls in held-out lines when
+they enter the loss in another way than the full soft target? Design: `docs/specs/2026-12-12-sl-v2-losses-design.md`
+(local). The user approved five objectives, three seeds for every setting, a loss-only Optuna search on the fixed
+split, and no cross-validation. This study overrides the two-new-arm limit and the seed-0 promotion rule for this
+comparison alone.
+
+**Shared model.** `configs/sl/v2_losses_base.yaml`: trial 39 of the structure search (§22.2), copied at full precision
+(Stack-Large with a LoRA of rank 8, width 256, a cell-token hidden width of 1,024, the pair head in two parts,
+`row_draw: distinct_root`, the learning rates, phases and GeneEffect weight of the trial) on the rebuilt labels (§24).
+Only the objective, the seed and the run id differ between the 96 runs. No earlier run or score is reused.
+
+**Objectives** (q: the average rank of a training row's oriented score in its class of its screen over the finite
+scores, `row_values.class_percentile`; `u`: the not-called knots of the soft target; b(z, t) = softplus(z) − tz):
+
+| Objective | Pair loss of a visit of a line | Coefficient |
+| --- | --- | --- |
+| Hard cross-entropy | mean b(z, y) | — |
+| Full soft target (primary baseline) | mean b(z, t), t = u(q) for not called, the called knots for called | — |
+| Asymmetric soft target | mean b(z, t), t = a u(q) for not called, 1 for called | a in [0.25, 2]; presets 1, 0.5, 1.5 |
+| Confidence-weighted cross-entropy | sum w b(z, y) / sum w, w = 1 − 2a u(q) for not called, 1 for called | a in [0.25, 2]; presets 1, 0.5, 1.5 |
+| Cross-entropy plus ordinal term | mean b(z, y) + λ sum_g (n_g / n) R_g | λ in [0.01, 0.5], log; presets 0.10, 0.03, 0.30; gap 0.5 |
+
+R_g is the mean softplus(z_j − z_i) over the ordered pairs of sampled rows of one screen and one class with finite q
+and q_i − q_j ≥ 0.5 (0 without one). A row without q keeps its hard label and weight 1 and has no comparison. The
+draws, the benchmark labels and the evaluation do not change; each objective applies in both phases of stage two.
+
+**Search** (`src/experiments/sl/loss_search.py`, `configs/sl/v2_losses.yaml`). One Optuna study for each of the
+three coefficients, TPE with three startup trials (seeded from 42 and the trial number, so a restart or another
+worker gives the same suggestion), the three presets first and at the same time, then seven trials asked one after
+the other. The value of a trial is told after its three seeds finish: the mean over the 17 validation lines of each
+line's mean over seeds and the four metrics. The normalized AUPRC on validation still selects each run's epoch and
+phase. Each study's best trial (the earliest on a tie) is frozen in `selected.json`; the 15 checkpoints of the five
+arms are then scored on test once from `best.pt` (the restored model must give its validation metrics again), with
+no retraining or ensembling. 96 training runs: 2 × 3 controls and 3 × 10 × 3 search runs.
+
+**Status (2026-12-12).** Implemented and launched on the H20; study `outputs/sl/loss_search/v2_losses/`. No result.

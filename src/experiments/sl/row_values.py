@@ -1,11 +1,14 @@
 """Values of a benchmark row that come from the training labels alone (the root-cause
 plan, ``docs/specs/2026-12-09-sl-root-cause-improvement-design.md`` §4 and §4.1).
 
-``oriented_z``: the continuous score of a training row in its screen. ``soft_target``:
-the target of the pair loss. ``pair_lookup``: what the other training lines say of a
-row's pair. ``training`` is a boolean mask of the rows (``conditional.training_rows``:
-the training lines' genetic screens with both classes); no value reads a row outside
-it, so a validation or test label never enters a value.
+``oriented_z``: the continuous score of a training row in its screen.
+``class_percentile``: its percentile in its class of its screen. ``soft_target``: the
+target of the pair loss. ``confidence_weight``: the weight of a row in the
+confidence-weighted cross-entropy. ``pair_lookup``: what the other training lines say
+of a row's pair. ``training`` is a boolean mask of the rows
+(``conditional.training_rows``: the training lines' genetic screens with both
+classes); no value reads a row outside it, so a validation or test label never enters
+a value.
 """
 
 from __future__ import annotations
@@ -44,7 +47,13 @@ def oriented_z(rows: pd.DataFrame, training: np.ndarray) -> np.ndarray:
     no value of a screen reads another line. NaN for a row outside ``training``, a
     row without a score, and a screen without spread or in which the two classes
     tie."""
-    training = _training(rows, training)
+    return screen_oriented_z(rows, _training(rows, training))
+
+
+def screen_oriented_z(rows: pd.DataFrame, within: np.ndarray) -> np.ndarray:
+    """``oriented_z`` on the rows of the mask ``within`` with no check of their side:
+    for a report on held-out rows only, never for a value that a model reads."""
+    training = np.asarray(within, dtype=bool)
     frame = rows.loc[training, ["list_id", "label"]]
     score = rows.loc[training, "score"].astype(float)
     centred = score - score.groupby(frame["list_id"]).transform("median")
@@ -55,6 +64,39 @@ def oriented_z(rows: pd.DataFrame, training: np.ndarray) -> np.ndarray:
     sign = np.sign(called - other)
     out = np.full(len(rows), np.nan)
     out[training] = (z * sign.where(sign != 0)).to_numpy()
+    return out
+
+
+def class_percentile(rows: pd.DataFrame, training: np.ndarray) -> np.ndarray:
+    """q of each training row: the average rank of its oriented score (``oriented_z``)
+    among the finite scores of its class (called SL, not called) in its screen, over
+    their number (tied scores share a rank). NaN where the oriented score is NaN."""
+    return percentile_of(rows, oriented_z(rows, training))
+
+
+def percentile_of(rows: pd.DataFrame, z: np.ndarray) -> np.ndarray:
+    """The class percentile of ``class_percentile`` for any oriented score ``z``."""
+    by = [rows["list_id"].to_numpy(), rows["label"].to_numpy(float)]
+    return pd.Series(z).groupby(by).rank(pct=True).to_numpy()
+
+
+def confidence_weight(
+    rows: pd.DataFrame,
+    training: np.ndarray,
+    scale: float,
+    not_called: Sequence[Sequence[float]],
+) -> np.ndarray:
+    """The raw weight of each row in the confidence-weighted cross-entropy:
+    ``1 - 2 scale u(q)`` for a not-called row with a class percentile q, with ``u``
+    the piecewise-linear map of the knots ``not_called`` (as in ``soft_target``); 1
+    for a called row, a row without q and a row outside ``training``."""
+    label = rows["label"].to_numpy(float)
+    q = class_percentile(rows, training)
+    out = np.ones(len(rows))
+    at = (label == 0) & np.isfinite(q)
+    out[at] = 1 - 2 * scale * np.interp(q[at], *np.asarray(not_called, float).T)
+    if not (out > 0).all():
+        raise ValueError("a confidence weight is 0 or below: lower the scale")
     return out
 
 
@@ -72,8 +114,7 @@ def soft_target(
     nearest knot (``KEEP_CALLS``: a called row keeps 1). A row without an oriented
     score and a row outside ``training`` keep their label."""
     label = rows["label"].to_numpy(float)
-    z = pd.Series(oriented_z(rows, training))
-    rank = z.groupby([rows["list_id"].to_numpy(), label]).rank(pct=True).to_numpy()
+    rank = class_percentile(rows, training)
     out = label.copy()
     for value, knots in ((0, not_called), (1, called)):
         at = (label == value) & np.isfinite(rank)

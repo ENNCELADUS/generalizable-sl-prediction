@@ -92,6 +92,7 @@ stage_two:
   line_draw: line
   row_draw: distinct_root
   focal_gamma: null
+  score_loss: null
   geneeffect_weights:
   - 1.0890363852210585
 eval:

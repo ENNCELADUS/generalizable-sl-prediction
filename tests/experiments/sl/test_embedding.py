@@ -17,7 +17,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from src.experiments.sl import embedding
+from src.experiments.sl import embedding, row_values
 from src.experiments.sl.benchmark_baselines import HEADLINE, sl_metrics
 from src.experiments.sl.conditional import training_rows
 
@@ -42,7 +42,7 @@ CONFIG = {
                   "clip_norm": None, "ema_decay": None, "cross_line": None,
                   "soft_target": None, "mining": None, "line_draw": "line",
                   "row_draw": "replacement",
-                  "focal_gamma": None,
+                  "focal_gamma": None, "score_loss": None,
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
@@ -3110,3 +3110,313 @@ def test_the_row_draw_key_is_checked(tmp_path):
         path.write_text(text.replace(old, new))
         with pytest.raises(ValueError, match="row_draw"):
             embedding.load_config(path)
+
+
+# The SL loss comparison on benchmark v2 (docs/specs/2026-12-12-sl-v2-losses-design.md)
+KNOTS = [[0.25, 0.0], [0.65, 0.015], [0.875, 0.11], [0.975, 0.21]]
+CALLED = [[0.25, 0.56], [0.75, 1.0]]
+FULL = {"not_called": KNOTS, "called": CALLED}
+
+
+def weighted(scale: float) -> dict:
+    return {"form": "weighted", "scale": scale, "not_called": KNOTS}
+
+
+def ordinal(weight: float, gap: float = 0.5) -> dict:
+    return {"form": "ordinal", "weight": weight, "gap": gap}
+
+
+def loss_and_visits(data, config, seed=0):
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    visits: list = []
+    loss = embedding.pair_loss(
+        model, data, pairs, config, torch.Generator().manual_seed(seed), 0, None, visits
+    )
+    return loss, visits, pairs
+
+
+def test_hard_and_full_soft_targets_give_the_loss_of_before(monkeypatch):
+    """Hard BCE and the full soft target keep ``target_loss`` on the label or on
+    ``row_values.soft_target``; the visit records change no draw and no value."""
+    data = distinct_world()
+    seen = []
+    plain = embedding.target_loss
+
+    def recorded(scores, target, gamma):
+        seen.append(target.clone())
+        return plain(scores, target, gamma)
+
+    monkeypatch.setattr(embedding, "target_loss", recorded)
+    for soft in (None, FULL):
+        config = stage_two(row_draw="distinct_root", soft_target=soft)
+        seen.clear()
+        loss, visits, pairs = loss_and_visits(data, config)
+        torch.manual_seed(0)
+        model = embedding.build_model(config, data)
+        again = embedding.pair_loss(
+            model, data, embedding.pair_rows(data, config), config,
+            torch.Generator().manual_seed(0),
+        )  # fmt: skip
+        assert torch.equal(loss, again)
+        expected = pairs.label if soft is None else torch.tensor(
+            row_values.soft_target(data.rows, training_rows(data.rows), KNOTS, CALLED),
+            dtype=torch.float32,
+        )  # fmt: skip
+        for visit, target in zip(visits, seen):
+            assert torch.equal(target, expected[torch.tensor(visit["at"])])
+
+
+def test_the_asymmetric_target_at_scale_one_is_the_full_target_on_not_called_rows():
+    from src.experiments.sl import loss_search
+
+    data = scored_world()
+    base = stage_two(soft_target=FULL)
+    config = loss_search.arm_config(base, "asymmetric_soft_target", 1.0)
+    full = embedding.pair_rows(data, base).target
+    asym = embedding.pair_rows(data, config).target
+    label = embedding.pair_rows(data, base).label
+    assert torch.equal(asym[label == 0], full[label == 0])
+    assert (asym[label == 1] == 1).all() and (full[label == 1] < 1).any()
+    half = embedding.pair_rows(
+        data, loss_search.arm_config(base, "asymmetric_soft_target", 0.5)
+    ).target
+    assert torch.allclose(half[label == 0], 0.5 * full[label == 0])
+
+
+def test_the_confidence_weighted_loss_normalizes_its_weights():
+    data = scored_world()
+    config = stage_two(score_loss=weighted(1.0))
+    pairs = embedding.pair_rows(data, config)
+    keep = torch.tensor(training_rows(data.rows))
+    assert (pairs.weight > 0).all() and (pairs.weight[~keep] == 1).all()
+    assert (pairs.weight[pairs.label == 1] == 1).all()
+    assert (pairs.weight[keep & (pairs.label == 0)] < 1).any()
+    at = torch.nonzero(keep).squeeze(1)[:60]
+    scores = torch.randn(len(at), requires_grad=True)
+    parts = {}
+    loss = embedding.score_loss(
+        scores, at, pairs, config["stage_two"]["score_loss"], parts
+    )
+    b = F.binary_cross_entropy_with_logits(scores, pairs.label[at], reduction="none")
+    w = pairs.weight[at]
+    assert float(loss) == pytest.approx(float((w * b).sum() / w.sum()))
+    assert parts["weight"] == pytest.approx(float(w.mean()))
+    # unit weights: hard BCE
+    pairs.weight = torch.ones_like(pairs.weight)
+    unit = embedding.score_loss(scores, at, pairs, weighted(1.0))
+    assert float(unit) == pytest.approx(float(b.mean()))
+
+
+def test_the_weighted_gradient_at_zero_equals_the_asymmetric_target_s():
+    """Before the normalization, at z = 0: d(w b(z, 0))/dz = 0.5 w = 0.5 - a u, the
+    gradient of b(z, a u) of the asymmetric soft target at equal a."""
+    from src.experiments.sl import loss_search
+
+    data = scored_world()
+    base = stage_two(soft_target=FULL)
+    for a in (0.5, 1.0, 2.0):
+        weights = embedding.pair_rows(
+            data, loss_search.arm_config(base, "confidence_weighted_bce", a)
+        ).weight
+        targets = embedding.pair_rows(
+            data, loss_search.arm_config(base, "asymmetric_soft_target", a)
+        ).target
+        label = torch.tensor(data.rows["label"].to_numpy(np.float32))
+        z = torch.zeros(len(label), requires_grad=True)
+        (
+            weights * F.binary_cross_entropy_with_logits(z, label, reduction="none")
+        ).sum().backward()
+        zc = torch.zeros(len(label), requires_grad=True)
+        F.binary_cross_entropy_with_logits(zc, targets, reduction="sum").backward()
+        negative = label == 0
+        assert torch.allclose(z.grad[negative], zc.grad[negative], atol=1e-6)
+
+
+def brute_ordinal(scores, q, screen, label, gap):
+    n, total = len(scores), 0.0
+    for g in {(int(s), int(c)) for s, c in zip(screen, label)}:
+        members = [i for i in range(n) if (int(screen[i]), int(label[i])) == g]
+        pairs = [(i, j) for i in members for j in members
+                 if np.isfinite(q[i] + q[j]) and q[i] - q[j] >= gap - 1e-9]  # fmt: skip
+        if pairs:
+            r = np.mean([np.log1p(np.exp(scores[j] - scores[i])) for i, j in pairs])
+            total += len(members) / n * r
+    return total
+
+
+def test_the_ordinal_term_compares_rows_of_one_screen_and_class_alone():
+    q = torch.tensor([0.9, 0.4, 0.2, np.nan, 0.95, 0.45, 0.1, 0.8], dtype=torch.float64)
+    screen = torch.tensor([0, 0, 0, 0, 1, 1, 1, 0])
+    label = torch.tensor([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+    scores = torch.tensor([0.3, -0.2, 0.5, 2.0, 0.1, 0.0, 1.0, -1.0])
+    term, used, count = embedding.ordinal_term(scores, q, screen, label, 0.5)
+    # screen 0, not called: (0.9, 0.4), (0.9, 0.2); screen 1: (0.95, 0.45), (0.95, 0.1)
+    assert count == 4
+    assert used.tolist() == [True, True, True, False, True, True, True, False]
+    assert float(term) == pytest.approx(
+        brute_ordinal(scores.numpy(), q.numpy(), screen, label, 0.5)
+    )
+    # the gap: exactly 0.5 is compared, 0.49 is not
+    two = torch.tensor([0.0, 0.0])
+    edge = torch.tensor([0.75, 0.25], dtype=torch.float64)
+    assert embedding.ordinal_term(two, edge, two.long(), two, 0.5)[2] == 1
+    near = torch.tensor([0.74, 0.25], dtype=torch.float64)
+    assert embedding.ordinal_term(two, near, two.long(), two, 0.5)[2] == 0
+    # the direction: the stronger row above is cheaper than below
+    right = torch.tensor([2.0, -2.0])
+    wrong = torch.tensor([-2.0, 2.0])
+    low = embedding.ordinal_term(right, edge, two.long(), two, 0.5)[0]
+    high = embedding.ordinal_term(wrong, edge, two.long(), two, 0.5)[0]
+    assert high > low
+    # no comparison: 0, and the loss is the cross-entropy alone
+    none = embedding.ordinal_term(
+        scores, torch.full_like(q, np.nan), screen, label, 0.5
+    )
+    assert float(none[0]) == 0 and none[2] == 0 and not none[1].any()
+
+
+def test_the_ordinal_loss_is_hard_bce_without_comparisons_and_keeps_the_draw():
+    data = distinct_world()
+    hard = stage_two(row_draw="distinct_root")
+    loss_hard, visits_hard, _ = loss_and_visits(data, hard)
+    config = stage_two(row_draw="distinct_root", score_loss=ordinal(0.1))
+    loss_e, visits_e, pairs = loss_and_visits(data, config)
+    weight_d = stage_two(row_draw="distinct_root", score_loss=weighted(1.0))
+    _, visits_d, _ = loss_and_visits(data, weight_d)
+    # the same lines and rows in every visit
+    for a, b, c in zip(visits_hard, visits_e, visits_d):
+        assert a["line"] == b["line"] == c["line"] and a["at"] == b["at"] == c["at"]
+    assert embedding.draw_digest(visits_hard) == embedding.draw_digest(visits_e)
+    assert sum(v["comparisons"] for v in visits_e) > 0
+    assert loss_e > loss_hard
+    # every percentile gone: no comparison, the hard loss
+    pairs.percentile = torch.full_like(pairs.percentile, np.nan)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    same = embedding.pair_loss(
+        model, data, pairs, config, torch.Generator().manual_seed(0)
+    )
+    assert float(same) == pytest.approx(float(loss_hard))
+
+
+def test_held_out_scores_change_no_score_loss():
+    data = distinct_world()
+    for spec in (weighted(1.0), ordinal(0.3)):
+        config = stage_two(row_draw="distinct_root", score_loss=spec)
+        before, *_ = loss_and_visits(data, config)
+        changed = copy.copy(data)
+        held = data.rows["split"] != "train"
+        changed.rows = data.rows.assign(
+            score=np.where(held, -5 * data.rows["score"] + 1, data.rows["score"])
+        )
+        after, *_ = loss_and_visits(changed, config)
+        assert torch.equal(before, after)
+
+
+def test_stage_two_trains_with_each_score_loss_and_records_its_visits():
+    data = distinct_world()
+    for spec in (weighted(1.5), ordinal(0.1)):
+        config = stage_two(
+            row_draw="distinct_root", score_loss=spec, max_epochs=2, steps_per_epoch=3
+        )
+        torch.manual_seed(0)
+        model = embedding.build_model(config, data)
+        pairs = embedding.pair_rows(data, config)
+        record = {}
+        _, best, history = embedding.fit_pairs(
+            model, data, pairs, config, torch.Generator().manual_seed(0), None,
+            record=record,
+        )  # fmt: skip
+        assert np.isfinite(best) and len(history) == 2
+        assert history[0]["visits"]["visits"] == 3 * 4
+        assert record["steps"] == 6 and record["first_draw"] is not None
+        assert sum(v["visits"] for v in record["lines"].values()) == 6 * 4
+        if spec["form"] == "ordinal":
+            assert "comparisons" in history[0]["visits"]
+            assert "empty_visits" in history[0]["visits"]
+
+
+def test_the_score_loss_keys_are_checked(tmp_path):
+    import yaml
+
+    base = embedding.read_yaml(Path("configs/sl/v2_losses_base.yaml"))
+    assert base["stage_two"]["score_loss"] is None
+    path = tmp_path / "config.yaml"
+
+    def load(soft, score):
+        config = copy.deepcopy(base)
+        config["stage_two"] |= {"soft_target": soft, "score_loss": score}
+        path.write_text(yaml.safe_dump(config))
+        return embedding.load_config(path)
+
+    cases = [
+        ({"form": "weighted", "scale": 1.0}, "missing"),
+        (weighted(3.0), "weight 1 - 2 scale"),
+        (ordinal(0.1, 1.5), "gap"),
+        (ordinal(0.0), "weight above 0"),
+        ({"form": "focal"}, "form"),
+    ]
+    for spec, message in cases:
+        with pytest.raises(ValueError, match=message):
+            load(None, spec)
+    assert load(None, ordinal(0.1))["stage_two"]["score_loss"] == ordinal(0.1)
+    # the soft target and a score loss are one objective at a time
+    with pytest.raises(ValueError, match="score_loss needs soft_target"):
+        load(FULL, weighted(1.0))
+
+
+def test_a_validation_only_run_scores_no_test_row_until_its_checkpoint_is_scored(
+    tmp_path, monkeypatch
+):
+    """A search run scores the training and validation lines alone and keeps its
+    model; ``score_test`` restores it, gives the run's validation metrics again and
+    scores the test lines once."""
+    data = distinct_world()
+    measured = [m for m in data.lines if m.startswith("train")] + ["test0", "test1"]
+    base = dataclasses.make_dataclass("Base", ["gene_effect", "definitions"])(
+        pd.DataFrame(0.0, index=measured, columns=data.genes), None
+    )
+    monkeypatch.setattr(
+        embedding, "load_data", lambda config, device: (copy.deepcopy(data), base, {})
+    )
+    monkeypatch.setattr(
+        embedding, "stage_one_metrics",
+        lambda predicted, truth, definitions, sides: {
+            s: {"lines": len(v)} for s, v in sides.items()
+        },
+    )  # fmt: skip
+    config = stage_two(
+        row_draw="distinct_root", score_loss=ordinal(0.1), max_epochs=2,
+        steps_per_epoch=3,
+    ) | {"output_root": str(tmp_path), "task": "embedding", "alignment": None,
+         "line_term": None}  # fmt: skip
+    run_dir = embedding.run(config, "search_run", "cpu", validation_only=True)
+    metrics = json.loads((run_dir / "metrics.json").read_text())
+    assert metrics["validation_only"] is True
+    assert set(metrics["sl"]) == {"train", "val"}
+    assert set(metrics["stage_one"]) == {"train", "val"}
+    assert {r["split"] for r in metrics["sl_lines"]} == {"val"}
+    assert len(metrics["sl_lines"]) == SIDES["val"]
+    assert not (run_dir / "results.md").exists()
+    for path in (run_dir / "scores").glob("*.parquet"):
+        assert not pd.read_parquet(path)["model_id"].str.startswith("test").any(), path
+    rows = pd.read_parquet(run_dir / "scores" / "validation_rows.parquet")
+    assert set(rows["split"]) == {"val"} and {"score", "logit", "label"} <= set(rows)
+    assert metrics["phases"][0]["first_draw"] and metrics["score_values"]["by_study"]
+    assert metrics["resources"]["seconds"] > 0
+    assert not (run_dir / "test_metrics.json").exists()
+    with pytest.raises(ValueError, match="another config"):
+        embedding.score_test(config | {"top_k": 7}, "search_run", "cpu")
+    embedding.score_test(config, "search_run", "cpu")
+    test = json.loads((run_dir / "test_metrics.json").read_text())
+    assert max(abs(v) for v in test["reproduced"].values()) < 1e-9
+    assert test["sl"]["val"] == pytest.approx(metrics["sl"]["val"])
+    assert test["sl"]["test"]["lines"] == SIDES["test"]
+    assert test["test_without_geneeffect"] == ["test2", "test3"]
+    assert test["sl"]["test_without_geneeffect"]["lines"] == 2
+    scored = pd.read_parquet(run_dir / "test" / "scores" / "embedding.parquet")
+    assert scored["model_id"].str.startswith("test").any()
+    with pytest.raises(FileExistsError, match="once"):
+        embedding.score_test(config, "search_run", "cpu")

@@ -198,6 +198,16 @@ shuffled order without replacement (``epoch_steps``; needs ``line_draw: line``,
 ``stage_two.focal_gamma`` (``null`` for none): the
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
+``stage_two.score_loss`` (``null`` for none; the design
+``docs/specs/2026-12-12-sl-v2-losses-design.md``): the pair loss reads each training
+row's class percentile q (``row_values.class_percentile``) with the 0/1 label as its
+target, in both phases of stage two (``score_loss``); the draws do not change.
+``{form: weighted, scale, not_called}``: the confidence-weighted cross-entropy, each
+not-called row with q at the weight ``1 - 2 scale u(q)`` (``u``: the knots
+``not_called``; ``row_values.confidence_weight``), the loss of a visit of a line
+``sum(w b) / sum(w)``. ``{form: ordinal, weight, gap}``: the cross-entropy plus
+``weight`` times the ordinal term of the visit (``ordinal_term``). It needs
+``soft_target``, ``mining``, ``focal_gamma`` and ``line_term`` null.
 
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
@@ -260,10 +270,12 @@ from __future__ import annotations
 import argparse
 import copy
 import functools
+import hashlib
 import itertools
 import json
 import logging
 import math
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -282,7 +294,10 @@ from src.eval.accuracy import wide_accuracy
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
 from src.experiments.sl.benchmark_baselines import (
+    LIST_KEYS,
     METRICS,
+    line_records,
+    list_records,
     sl_metrics,
 )
 from src.experiments.sl.live_encoder import LiveCells, read_counts
@@ -294,6 +309,8 @@ from src.experiments.sl.conditional import (
 )
 from src.experiments.sl.row_values import (
     KEEP_CALLS,
+    class_percentile,
+    confidence_weight,
     lookup_width,
     other_line_values,
     pair_lookup,
@@ -333,7 +350,7 @@ SECTIONS = {
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "cross_line",
                   "soft_target", "mining", "line_draw", "row_draw", "focal_gamma",
-                  "geneeffect_weights"},
+                  "score_loss", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
 #: The name of the pair lookup's term among the model's pair channel terms.
@@ -344,6 +361,14 @@ MINING_SCOPES = ("not_called", "every_row")
 #: The mining telemetry counts a not-called row as a near miss above this percentile
 #: of the oriented score among the not-called rows of its screen.
 NEAR_MISS = 0.9
+#: The rounding allowed below the ordinal term's gap (``ordinal_term``).
+GAP_TOLERANCE = 1e-9
+#: The keys of each form of ``stage_two.score_loss``.
+SCORE_FORMS = {"weighted": {"form", "scale", "not_called"},
+               "ordinal": {"form", "weight", "gap"}}  # fmt: skip
+#: The largest difference of a validation metric between a run and the scoring of its
+#: checkpoint again (``score_test``): GPU sums in another order, no other change.
+REPRODUCED = 1e-3
 #: The name of the wide expression among a line's gene-level tables (``Line.genes``).
 WIDE = "wide_expression"
 #: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
@@ -353,6 +378,54 @@ ENCODER = {"weights", "counts", "train", "rank", "learning_rate"}
 LINE_TERM = {"reference_lines", "max_epochs", "patience", "learning_rate",
              "own_expression", "gene_in_line", "joint", "input",
              "cross_line", "pair_in_line"}  # fmt: skip
+
+
+def knots_valid(knots: Any) -> bool:
+    """Knots [percentile, target] in [0, 1] with rising percentiles."""
+    knots = np.asarray(knots, dtype=float)
+    return bool(
+        knots.ndim == 2
+        and knots.shape[1] == 2
+        and ((knots >= 0) & (knots <= 1)).all()
+        and (np.diff(knots[:, 0]) > 0).all()
+    )
+
+
+def positive_number(value: Any) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
+def check_score_loss(spec: Any, term: Any) -> None:
+    """``stage_two.score_loss``: null, or one form of ``SCORE_FORMS`` with its keys."""
+    if spec is None:
+        return
+    if (
+        not isinstance(spec, Mapping)
+        or "form" not in spec
+        or spec["form"] not in SCORE_FORMS
+    ):
+        raise ValueError(f"stage_two.score_loss: null or a form of {[*SCORE_FORMS]}")
+    require_keys(spec, SCORE_FORMS[spec["form"]], "stage_two.score_loss")
+    if spec["form"] == "weighted":
+        if not positive_number(spec["scale"]) or not knots_valid(spec["not_called"]):
+            raise ValueError(
+                "stage_two.score_loss: scale above 0, not_called knots [percentile, "
+                "target] in [0, 1] with rising percentiles"
+            )
+        top = float(np.asarray(spec["not_called"], dtype=float)[:, 1].max())
+        if 2 * float(spec["scale"]) * top >= 1:
+            raise ValueError("stage_two.score_loss: a weight 1 - 2 scale u(q) is 0")
+    elif not positive_number(spec["weight"]) or not (
+        positive_number(spec["gap"]) and spec["gap"] <= 1
+    ):
+        raise ValueError("stage_two.score_loss: weight above 0, gap in (0, 1]")
+    if term is not None:
+        raise ValueError("stage_two.score_loss needs line_term: null")
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -523,6 +596,13 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(
             "stage_two.soft_target and stage_two.mining need line_term: null (the "
             "line term has a loss of its own)"
+        )
+    check_score_loss(two["score_loss"], term)
+    if two["score_loss"] is not None and (
+        soft is not None or mining is not None or gamma is not None
+    ):
+        raise ValueError(
+            "stage_two.score_loss needs soft_target, mining and focal_gamma null"
         )
     encoder = config["encoder"]
     if encoder is not None:
@@ -1455,7 +1535,10 @@ class PairRows:
     ``ClassOrder`` of each class of each screen of each line (None: the draw at
     ``draws``). ``line_pass``: with ``stage_two.steps_per_epoch: {passes: n}``, the
     lines
-    of the current pass not visited yet."""
+    of the current pass not visited yet. With ``stage_two.score_loss``: ``weight``,
+    each row's confidence weight (form ``weighted``); ``percentile``, each row's class
+    percentile q (float64, NaN without one) and ``screen``, its screen's code (form
+    ``ordinal``)."""
 
     line: Tensor
     a: Tensor
@@ -1471,6 +1554,9 @@ class PairRows:
     mining: MiningRows | None = None
     orders: dict[int, list[ClassOrder]] | None = None
     line_pass: list[int] = field(default_factory=list)
+    weight: Tensor | None = None
+    percentile: Tensor | None = None
+    screen: Tensor | None = None
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1499,6 +1585,18 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
     }
     two, spec = config["stage_two"], config["model"]["pair_lookup"]
     target = lookup = line_rates = mining = orders = None
+    weight = percentile = screen_code = None
+    score = two["score_loss"]
+    if score is not None and score["form"] == "weighted":
+        weight = torch.tensor(
+            confidence_weight(rows, keep, float(score["scale"]), score["not_called"]),
+            dtype=torch.float32, device=device,
+        )  # fmt: skip
+    if score is not None and score["form"] == "ordinal":
+        percentile = torch.tensor(
+            class_percentile(rows, keep), dtype=torch.float64, device=device
+        )
+        screen_code = torch.tensor(pd.factorize(rows["list_id"])[0], device=device)
     if two["row_draw"] in LINE_WEIGHT:
         # the quota of a screen: its share of rows_per_line at the benchmark's rates
         orders = {}
@@ -1572,6 +1670,9 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         line_rates=line_rates,
         mining=mining,
         orders=orders,
+        weight=weight,
+        percentile=percentile,
+        screen=screen_code,
     )
 
 
@@ -1726,6 +1827,7 @@ def pair_loss(
     generator: torch.Generator,
     step: int = 0,
     telemetry: list[dict[str, Any]] | None = None,
+    visits: list[dict[str, Any]] | None = None,
 ) -> Tensor:
     """Binary cross-entropy of one step (``step_rows``), each line equal (with a
     distinct ``stage_two.row_draw``, the mean of the lines' losses weighted by their
@@ -1736,7 +1838,9 @@ def pair_loss(
     ``mining_beta`` of the epoch of ``step`` (the count of steps of the phase before
     this one), read on the cells of the step, and ``telemetry`` gets one record of
     the mined rows for each line. With ``stage_two.cross_line``, plus its ``weight``
-    times ``cross_line_loss`` of the model's score."""
+    times ``cross_line_loss`` of the model's score. With ``stage_two.score_loss``,
+    each line's loss is ``score_loss``. Without mining, ``visits`` gets one record of
+    each visit of a line (``visit_record``)."""
     cells, train = config["cells"], config["stage_two"]
     u = model.gene_vectors()
     target = pairs.label if pairs.target is None else pairs.target
@@ -1755,8 +1859,14 @@ def pair_loss(
     if train["mining"] is None:
         for line, at in step_rows(data, pairs, config, generator):
             scores = score(at, tokens_of(line))
-            losses.append(target_loss(scores, target[at], train["focal_gamma"]))
+            parts: dict[str, Any] = {}
+            if train["score_loss"] is None:
+                losses.append(target_loss(scores, target[at], train["focal_gamma"]))
+            else:
+                losses.append(score_loss(scores, at, pairs, train["score_loss"], parts))
             counts.append(len(at))
+            if visits is not None:
+                visits.append(visit_record(pairs, line, at, step, losses[-1], parts))
     else:
         beta = mining_beta(train["mining"], step // int(train["steps_per_epoch"]))
         chunk = int(config["eval"]["rows_per_chunk"])
@@ -1805,6 +1915,115 @@ def target_loss(scores: Tensor, target: Tensor, gamma: float | None) -> Tensor:
         return loss.mean()
     weight = (target - torch.sigmoid(scores)).abs().pow(gamma)
     return (weight * loss).sum() / weight.sum().detach().clamp_min(1e-12)
+
+
+def score_loss(
+    scores: Tensor,
+    at: Tensor,
+    pairs: PairRows,
+    spec: Mapping[str, Any],
+    parts: dict[str, Any] | None = None,
+) -> Tensor:
+    """The loss of one visit of a line with ``stage_two.score_loss`` on the 0/1 label:
+    form ``weighted``, ``sum(w b) / sum(w)`` with each row's confidence weight ``w``
+    (``pairs.weight``) and ``b`` its cross-entropy, so the loss keeps the scale of the
+    plain cross-entropy; form ``ordinal``, the mean cross-entropy plus ``weight``
+    times ``ordinal_term``. ``parts`` gets the cross-entropy, the ordinal term and its
+    counts."""
+    label = pairs.label[at]
+    bce = F.binary_cross_entropy_with_logits(scores, label, reduction="none")
+    out = {} if parts is None else parts
+    if spec["form"] == "weighted":
+        weight = pairs.weight[at]
+        out["weight"] = float(weight.mean())
+        out["bce"] = float(bce.detach().mean())
+        return (weight * bce).sum() / weight.sum()
+    term, used, comparisons = ordinal_term(
+        scores, pairs.percentile[at], pairs.screen[at], label, float(spec["gap"])
+    )
+    out.update(
+        bce=float(bce.detach().mean()), ordinal=float(term.detach()),
+        comparisons=int(comparisons),
+        used_called=int((used & (label == 1)).sum()),
+        used_not_called=int((used & (label == 0)).sum()),
+    )  # fmt: skip
+    return bce.mean() + float(spec["weight"]) * term
+
+
+def ordinal_term(
+    scores: Tensor, q: Tensor, screen: Tensor, label: Tensor, gap: float
+) -> tuple[Tensor, Tensor, int]:
+    """The ordinal term of one visit: the rows in groups of one screen and one class;
+    in group g every ordered comparison (i, j) of two rows with a finite q and
+    ``q_i - q_j >= gap``, once, with i the stronger row; ``R_g`` the mean of
+    ``softplus(z_j - z_i)`` over them (0 for none); the term
+    ``sum_g (n_g / n) R_g``, with ``n_g`` the rows of g (with those without q) and
+    ``n`` the rows of the visit. Returns the term, the rows in a comparison and the
+    count of comparisons."""
+    group = screen * 2 + label.long()
+    finite = torch.isfinite(q)
+    value = torch.where(finite, q, torch.zeros_like(q))
+    pairs = (
+        (group[:, None] == group[None, :])
+        & finite[:, None]
+        & finite[None, :]
+        # q is a rank over a count: a difference of exactly ``gap`` may round below it
+        & (value[:, None] - value[None, :] >= gap - GAP_TOLERANCE)
+    )
+    codes, inverse, sizes = torch.unique(group, return_inverse=True, return_counts=True)
+    loss = F.softplus(scores[None, :] - scores[:, None]) * pairs
+    count = torch.zeros(len(codes), device=scores.device, dtype=scores.dtype)
+    count = count.index_add(0, inverse, pairs.sum(1).to(scores.dtype))
+    total = torch.zeros(len(codes), device=scores.device, dtype=scores.dtype)
+    total = total.index_add(0, inverse, loss.sum(1))
+    mean = torch.where(count > 0, total / count.clamp_min(1), torch.zeros_like(total))
+    term = (sizes.to(scores.dtype) / len(scores) * mean).sum()
+    return term, pairs.any(1) | pairs.any(0), int(pairs.sum())
+
+
+def visit_record(
+    pairs: PairRows,
+    line: int,
+    at: Tensor,
+    step: int,
+    loss: Tensor,
+    parts: Mapping[str, Any],
+) -> dict[str, Any]:
+    """One visit of a line in a step: its line, rows, called rows and loss, the parts
+    of ``score_loss``, and on the first step of a phase the row positions (the draw
+    that ``draw_digest`` compares between runs)."""
+    label = pairs.label[at]
+    record = {"line": line, "step": step, "rows": len(at),
+              "called": int((label == 1).sum()), "loss": float(loss.detach()),
+              **parts}  # fmt: skip
+    if step == 0:
+        record["at"] = at.cpu().tolist()
+    return record
+
+
+def visit_totals(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The sums of the counts of ``visit_record`` over ``records``, and the means of
+    the loss and of the parts of ``score_loss`` over the visits; ``empty_visits``,
+    the visits of the ordinal term with no comparison."""
+    out: dict[str, Any] = {"visits": len(records)}
+    for key in ("rows", "called", "comparisons", "used_called", "used_not_called"):
+        if records and key in records[0]:
+            out[key] = int(sum(r[key] for r in records))
+    for key in ("loss", "bce", "ordinal", "weight"):
+        if records and key in records[0]:
+            out[key] = float(np.mean([r[key] for r in records]))
+    if records and "comparisons" in records[0]:
+        out["empty_visits"] = int(sum(r["comparisons"] == 0 for r in records))
+    return out
+
+
+def draw_digest(records: Sequence[Mapping[str, Any]]) -> str | None:
+    """A digest of the row positions of the first step of a phase: two runs with one
+    seed draw the same rows when their digests are equal."""
+    first = [(r["line"], r["at"]) for r in records if "at" in r]
+    if not first:
+        return None
+    return hashlib.sha256(json.dumps(first).encode()).hexdigest()
 
 
 def mining_record(pairs: PairRows, mined: Tensor, target: Tensor) -> dict[str, Any]:
@@ -1914,7 +2133,11 @@ def other_line_name(k: int) -> str:
 
 @scoring
 def basal_input_controls(
-    model: GeneLineModel, data: Data, pairs: PairRows, config: Mapping[str, Any]
+    model: GeneLineModel,
+    data: Data,
+    pairs: PairRows,
+    config: Mapping[str, Any],
+    every: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """The SL logit of every row with the line's input replaced (no refit):
     ``mean_input``, the fit lines' mean expression, no cells and no line or gene
@@ -1930,8 +2153,9 @@ def basal_input_controls(
     reads beyond the pooled input (the spread terms, and the change of the mapped
     mean when the map is not linear); with a knowledge
     context, ``no_context``, the line's own input without its context token, so the
-    difference from the score is what the knowledge context adds."""
-    every = np.arange(len(data.rows))
+    difference from the score is what the knowledge context adds. ``every``: the row
+    positions to score (None: every row)."""
+    every = np.arange(len(data.rows)) if every is None else every
     mean = reference_line(model, data)
     out = {
         "mean_input": pair_scores(model, data, pairs, every, config, lambda line: mean)
@@ -2091,6 +2315,7 @@ def fit_pairs(
     generator: torch.Generator,
     geneeffect_weight: float | None,
     with_line_term: bool = False,
+    record: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Tensor], float, list[dict[str, Any]]]:
     """Stage two from the model's present weights. ``geneeffect_weight`` None: the
     stage-one model is frozen and the head alone trains (for a centred head, ``r``
@@ -2103,7 +2328,9 @@ def fit_pairs(
     ``trained`` weights train in the whole-model phase at ``encoder.learning_rate``:
     the lines of a step read ``LiveCells.rows``, and each validation scoring first
     writes the rows of the validation lines again from the encoder
-    (``LiveCells.refresh``)."""
+    (``LiveCells.refresh``). ``record`` gets the phase's steps, seconds, the digest
+    of its first draw (``draw_digest``) and the ``visit_totals`` of each line; each
+    epoch of the history gets the ``visit_totals`` of its steps (``visits``)."""
     train, one = config["stage_two"], config["stage_one"]
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
@@ -2121,14 +2348,15 @@ def fit_pairs(
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
     )  # fmt: skip
 
-    steps, telemetry = itertools.count(), []
+    steps, telemetry, visits = itertools.count(), [], []
+    started = time.monotonic()
 
     def step() -> Tensor:
         if with_line_term:
             loss = line_term_loss(model, data, pairs, config, generator, train_f=True)
         else:
             loss = pair_loss(
-                model, data, pairs, config, generator, next(steps), telemetry
+                model, data, pairs, config, generator, next(steps), telemetry, visits
             )
         if joint:
             genes = torch.randperm(len(data.genes), generator=generator)
@@ -2168,6 +2396,19 @@ def fit_pairs(
                 telemetry[at * per_epoch : (at + 1) * per_epoch], pairs.mining.studies
             )
         )
+    for at, entry in enumerate(history if visits else []):
+        entry["visits"] = visit_totals(visits[at * per_epoch : (at + 1) * per_epoch])
+    if record is not None:
+        names = np.asarray(data.lines)
+        record.update(
+            steps=len(history) * epoch_steps(pairs, config),
+            seconds=time.monotonic() - started,
+            first_draw=draw_digest(visits),
+            lines={
+                str(names[line]): visit_totals([v for v in visits if v["line"] == line])
+                for line in sorted({v["line"] for v in visits})
+            },
+        )  # fmt: skip
     return state, best, history
 
 
@@ -2432,14 +2673,52 @@ def live_record(
             "median_cosine": float(np.median(cosine))}  # fmt: skip
 
 
+def score_values(
+    rows: pd.DataFrame, pairs: PairRows
+) -> dict[str, list[dict[str, Any]]] | None:
+    """The score coverage of the training rows (``conditional.training_rows``) by
+    study and class and by line and class: the rows, those with an oriented score,
+    the mean target of the pair loss (the label without a soft target) and the mean
+    confidence weight (1 without one); None for rows without a ``score`` column.
+    Telemetry: it selects nothing."""
+    if "score" not in rows:
+        return None
+    keep = training_rows(rows)
+    target = pairs.label if pairs.target is None else pairs.target
+    weight = torch.ones_like(target) if pairs.weight is None else pairs.weight
+    frame = rows.loc[keep, ["study_id", "model_id", "label"]].assign(
+        scored=np.isfinite(class_percentile(rows, keep))[keep],
+        target=target.cpu().numpy()[keep],
+        weight=weight.cpu().numpy()[keep],
+    )
+    out = {}
+    for name, by in (("by_study", "study_id"), ("by_line", "model_id")):
+        table = frame.groupby([by, "label"]).agg(
+            rows=("label", "size"), scored=("scored", "sum"),
+            mean_target=("target", "mean"), mean_weight=("weight", "mean"),
+        )  # fmt: skip
+        out[name] = table.reset_index().to_dict("records")
+    return out
+
+
 def choose_phase(phases: Sequence[Mapping[str, Any]]) -> int:
     """The phase with the highest validation ``SELECT`` metric (the normalized
     AUPRC); the earlier phase wins a tie."""
     return max(range(len(phases)), key=lambda i: phases[i][f"val_{SELECT}"])
 
 
+def scored_rows(data: Data, validation_only: bool) -> np.ndarray:
+    """The row positions a run scores: every row, or with ``validation_only`` the
+    rows of the training and validation lines (no test row is scored)."""
+    split = data.rows["split"].to_numpy()
+    return np.flatnonzero(split != "test") if validation_only else np.arange(len(split))
+
+
 def train(
-    model: GeneLineModel, data: Data, config: Mapping[str, Any]
+    model: GeneLineModel,
+    data: Data,
+    config: Mapping[str, Any],
+    validation_only: bool = False,
 ) -> dict[str, Any]:
     """Stage one (in two parts with a knowledge context that trains after the
     backbone: the model without the form, then the context token map and the form
@@ -2448,7 +2727,8 @@ def train(
     a ``line_term`` config, the line term then trains on that phase, and ``model`` is
     left at its best epoch. With ``line_term.joint``, the line term trains in each
     whole-model phase instead (the frozen phase is as without it: the untrained line
-    term is 0), and no line-term phase follows."""
+    term is 0), and no line-term phase follows. With ``validation_only``, the scores
+    and the controls are of the rows of ``scored_rows`` alone (no line term)."""
     seed = int(config["seed"])
 
     def generator(part: int) -> torch.Generator:
@@ -2485,20 +2765,25 @@ def train(
             float(knowledge["weight_decay"]),
         )  # fmt: skip
     encoder = None if data.live is None else {"pretrained": live_record(model, data)}
-    phases = []
-    frozen, score, history = fit_pairs(model, data, pairs, config, generator(2), None)
+    phases, record = [], {}
+    frozen, score, history = fit_pairs(
+        model, data, pairs, config, generator(2), None, False, record
+    )
     model.load_state_dict(frozen)
     phases.append({"phase": "frozen", "geneeffect_weight": None,
-                   f"val_{SELECT}": score, "history": history})  # fmt: skip
+                   f"val_{SELECT}": score, "history": history, **record})  # fmt: skip
     states = [frozen]
     weights = config["stage_two"]["geneeffect_weights"]
     for phase, weight in enumerate(weights):
         model.load_state_dict(frozen)
+        record = {}
         state, score, history = fit_pairs(
-            model, data, pairs, config, generator(3 + phase), float(weight), joint
-        )
+            model, data, pairs, config, generator(3 + phase), float(weight), joint,
+            record,
+        )  # fmt: skip
         phases.append({"phase": "trained further", "geneeffect_weight": float(weight),
-                       f"val_{SELECT}": score, "history": history})  # fmt: skip
+                       f"val_{SELECT}": score, "history": history,
+                       **record})  # fmt: skip
         states.append(state)
     chosen = choose_phase(phases)
     model.load_state_dict(states[chosen])
@@ -2506,8 +2791,9 @@ def train(
         # every row from the chosen encoder: the scores, the controls and the report
         data.live.refresh(model.encoder, data, range(len(data.live.counts)))
         encoder["chosen"] = live_record(model, data, refresh=False)
-    every = np.arange(len(data.rows))
+    every = scored_rows(data, validation_only)
     result = {
+        "score_values": score_values(data.rows, pairs),
         "encoder": encoder,
         "stage_one": stage_one,
         "knowledge_history": knowledge_history,
@@ -2515,11 +2801,13 @@ def train(
         "phases": phases,
         "chosen": chosen,
         "scores": pair_scores(model, data, pairs, every, config),
-        "controls": basal_input_controls(model, data, pairs, config),
+        "controls": basal_input_controls(model, data, pairs, config, every),
         "line_term": None,
     }
     if term is None:
         return result
+    if validation_only:
+        raise ValueError("a validation-only run has no line term")
     if joint:
         score, history = phases[chosen][f"val_{SELECT}"], phases[chosen]["history"]
     else:
@@ -3429,23 +3717,51 @@ def controls_named(controls: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {f"{SCORER}_{name}": score for name, score in controls.items()}
 
 
-def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
+def line_table(
+    rows: pd.DataFrame, scores: np.ndarray, top_k: int
+) -> list[dict[str, Any]]:
+    """The benchmark's per-line metrics of ``scores`` (``line_records``: screens,
+    then studies, then the line) on each side of ``rows``."""
+    frame = rows[[*LIST_KEYS, "label"]].assign(scorer=SCORER, score=scores)
+    table = line_records(list_records(frame, top_k))
+    return table.drop(columns="scorer").to_dict("records")
+
+
+def run(
+    config: Mapping[str, Any], run_id: str, device: str, validation_only: bool = False
+) -> Path:
+    """One run. With ``validation_only`` (a run of a search) no test row is scored:
+    the scores, controls and SL metrics are of the training and validation lines
+    (``scored_rows``), the stage-one metrics of their lines, and ``metrics.json``
+    holds ``validation_only`` and each validation line's metrics (``sl_lines``);
+    ``score_test`` scores its ``best.pt`` on test later."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
         raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
+    if validation_only and config["line_term"] is not None:
+        raise ValueError("a validation-only run has no line term")
     run_dir.mkdir(parents=True, exist_ok=True)
     bind(run_dir, config)
+    started = time.monotonic()
     torch.manual_seed(int(config["seed"]))
     data, base, counts = load_data(config, torch.device(device))
     log.info("inputs: %s", counts)
     model = build_model(config, data)
-    result = train(model, data, config)
+    result = train(model, data, config, validation_only)
     torch.save({"weights": model.state_dict(), "config": jsonable(config)},
                run_dir / "best.pt")  # fmt: skip
-    rows, top_k, line_term = data.rows, int(config["top_k"]), result["line_term"]
-    measured = list(base.gene_effect.index)
+    every = scored_rows(data, validation_only)
+    rows, top_k = data.rows.iloc[every], int(config["top_k"])
+    line_term = result["line_term"]
+    measured = None if validation_only else list(base.gene_effect.index)
     write_scores(run_dir, rows[KEYS], {SCORER: result["scores"]})
     write_scores(run_dir, rows[KEYS], controls_named(result["controls"]))
+    if validation_only:  # each validation row of each screen, for the search report
+        val = (rows["split"] == "val").to_numpy()
+        columns = [*LIST_KEYS, "gene_a", "gene_b", "label", "score"]
+        rows.loc[val, columns].assign(logit=result["scores"][val]).to_parquet(
+            run_dir / "scores" / "validation_rows.parquet", index=False
+        )
     sl_line_term = line_record = None
     if line_term is not None:
         line_scores = {"line_term": line_term["scores"]} | {
@@ -3464,6 +3780,8 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         line_record = {k: line_term[k] for k in (f"val_{SELECT}", "history")}
     sides = {s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
              for s in ("train", "val", "test")}  # fmt: skip
+    if validation_only:
+        del sides["test"]
     labelled = [m for group in sides.values() for m in group
                 if m in base.gene_effect.index]  # fmt: skip
     predicted = geneeffect_table(model, data, labelled, config)
@@ -3520,9 +3838,82 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         # with ``encoder``: the cosine of the SL lines' rows with the frozen cache,
         # for the pretrained encoder (the check) and for the chosen one
         "encoder": result["encoder"],
+        "validation_only": validation_only,
+        "sl_lines": [
+            r for r in line_table(rows, result["scores"], top_k) if r["split"] == "val"
+        ],
+        "score_values": result["score_values"],
+        "resources": resources(started, device),
     }
     write_json(run_dir / "metrics.json", jsonable(metrics))
-    write_text(run_dir / "results.md", results_markdown(metrics))
+    if not validation_only:  # the report's tables read the test side
+        write_text(run_dir / "results.md", results_markdown(metrics))
+    return run_dir
+
+
+def resources(started: float, device: str) -> dict[str, Any]:
+    """The run's seconds and its peak GPU memory (GiB; None on another device)."""
+    peak = None
+    if torch.device(device).type == "cuda":
+        peak = torch.cuda.max_memory_allocated() / 2**30
+    return {"seconds": time.monotonic() - started, "peak_memory_gib": peak}
+
+
+def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
+    """The test scoring of a finished validation-only run (``run``) from its
+    ``best.pt``, with no training: the run's model and encoder are restored, every
+    row of the encoder's lines is written again from the restored encoder (as at the
+    end of ``train``), and every row is scored. The validation metrics must equal the
+    run's ``metrics.json`` within ``REPRODUCED``, or the scoring stops. Writes
+    ``test/scores/embedding.parquet`` and ``test_metrics.json``: the SL metrics of
+    every side (with ``test_without_geneeffect``), each line's metrics
+    (``sl_lines``), the stage-one metrics of every side and the validation
+    difference (``reproduced``)."""
+    run_dir = Path(config["output_root"]) / config["task"] / run_id
+    out = run_dir / "test_metrics.json"
+    if out.exists():
+        raise FileExistsError(f"{out} exists: a run is scored on test once")
+    stored = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    if stored["validation_only"] is not True:
+        raise ValueError(f"{run_dir} is not a validation-only run")
+    checkpoint = torch.load(run_dir / "best.pt", map_location=device)
+    if checkpoint["config"] != jsonable(config):
+        raise ValueError(f"{run_dir}/best.pt was trained with another config")
+    torch.manual_seed(int(config["seed"]))
+    data, base, counts = load_data(config, torch.device(device))
+    model = build_model(config, data)
+    model.load_state_dict(checkpoint["weights"])
+    if data.live is not None:
+        data.live.refresh(model.encoder, data, range(len(data.live.counts)))
+    pairs = pair_rows(data, config)
+    rows, top_k = data.rows, int(config["top_k"])
+    scores = pair_scores(model, data, pairs, np.arange(len(rows)), config)
+    measured = list(base.gene_effect.index)
+    sl = sl_metrics(rows, scores, top_k, measured)
+    reproduced = {m: sl["val"][m] - stored["sl"]["val"][m] for m in METRICS}
+    if max(abs(v) for v in reproduced.values()) > REPRODUCED:
+        raise ValueError(
+            f"{run_dir}: the restored checkpoint does not give the run's validation "
+            f"metrics (differences {reproduced})"
+        )
+    sides = {s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
+             for s in ("train", "val", "test")}  # fmt: skip
+    labelled = [m for group in sides.values() for m in group
+                if m in base.gene_effect.index]  # fmt: skip
+    predicted = geneeffect_table(model, data, labelled, config)
+    write_scores(run_dir / "test", rows[KEYS], {SCORER: scores})
+    metrics = {
+        "run_id": run_id,
+        "counts": counts,
+        "sl": sl,
+        "sl_lines": line_table(rows, scores, top_k),
+        "stage_one": stage_one_metrics(
+            predicted, base.gene_effect, base.definitions, sides
+        ),
+        "reproduced": reproduced,
+        "test_without_geneeffect": [m for m in sides["test"] if m not in measured],
+    }
+    write_json(out, jsonable(metrics))
     return run_dir
 
 
@@ -3787,6 +4178,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="replace the config's seed: a training is the same again under one seed, "
         "so the spread between trainings needs a second seed",
     )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--validation-only", action="store_true",
+        help="score no test row (a run of a search); --score-test scores it later",
+    )  # fmt: skip
+    mode.add_argument(
+        "--score-test", action="store_true",
+        help="score the finished validation-only run's best.pt on test, no training",
+    )  # fmt: skip
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
@@ -3794,7 +4194,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_config(args.config)
     if args.seed is not None:
         config["seed"] = args.seed
-    out = run(config, args.run_id, args.device)
+    if args.score_test:
+        out = score_test(config, args.run_id, args.device)
+    else:
+        out = run(config, args.run_id, args.device, args.validation_only)
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0
 

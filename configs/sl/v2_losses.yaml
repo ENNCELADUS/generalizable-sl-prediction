@@ -1,0 +1,37 @@
+# The SL loss comparison on benchmark v2 (SL protocol §25; design
+# docs/specs/2026-12-12-sl-v2-losses-design.md): hard cross-entropy and the full soft
+# target as fixed controls, and one Optuna study of one coefficient for each of the
+# asymmetric soft target, the confidence-weighted cross-entropy and the ordinal term,
+# 10 trials each (the three presets first), seeds 0, 1 and 2 for every setting, on the
+# fixed SL split. Worker: hpc/run.sh sl-loss-search configs/sl/v2_losses.yaml --gpus ...
+kind: sl_loss_search
+base: configs/sl/v2_losses_base.yaml
+seeds: [0, 1, 2]
+trials: 10
+startup_trials: 3
+sampler_seed: 42
+bootstrap: 1000
+# the labels before the model's filters (SL protocol §24) and the split's sides
+benchmark:
+  rows: 8101917
+  screens: 612
+  lines: 135
+  val_lines: 17
+  test_lines: 16
+studies:
+  asymmetric_soft_target:
+    low: 0.25
+    high: 2.0
+    log: false
+    presets: [1.0, 0.5, 1.5]
+  confidence_weighted_bce:
+    low: 0.25
+    high: 2.0
+    log: false
+    presets: [1.0, 0.5, 1.5]
+  ordinal_bce:
+    low: 0.01
+    high: 0.5
+    log: true
+    presets: [0.10, 0.03, 0.30]
+    gap: 0.5
