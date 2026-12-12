@@ -422,6 +422,8 @@ NAMES |= {
          "the distinct row draw, square-root line weight, validation after 10 passes"),
         ("objective_soft_target_graded_calls",
          "soft target, ramp from the 80th percentile to 0.2, graded called rows"),
+        ("default_benchmark_v3",
+         "default, trained on the benchmark with the HAP1 map of Billmann 2026"),
     )
     for seed in (0, 1, 2)
 }  # fmt: skip

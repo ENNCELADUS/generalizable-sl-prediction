@@ -36,8 +36,8 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `build_extra_single_cell_sources`: Build the extra single-cell lines' raw-UMI h5ad from their public deposits, one wave of ``configs/data/extra_single_cell_sources_26Q1.json`` per run.
 - `build_sl_screen_benchmark`: Build the SL screen benchmark (docs/data/sl-benchmark.html, blueprint §5).
 - `build_sl_split`: Build the SL split from the final split and the multi-study SL benchmark's lists; a reviewed placement (``configs/benchmarks/sl_split_placements.csv``) keeps a line and its patient on the training side.
-- `build_sl_study_benchmark`: Build the multi-study SL benchmark's labels from configs/benchmarks/sl_label_rules.csv (docs/data/sl-benchmark.html).
-- `sl_study_readers/`: One reader per ready label rule of the multi-study SL benchmark (core screens, combinatorial screens, anchor screens).
+- `build_sl_study_benchmark`: Build the multi-study SL benchmark's labels from configs/benchmarks/sl_label_rules.csv (docs/data/sl-benchmark.html); a `SUPPLEMENTS` study (Billmann 2026) drops the pairs that another study labels in the same line.
+- `sl_study_readers/`: One reader per ready label rule of the multi-study SL benchmark (core screens, combinatorial screens, anchor screens, and `gi_map`: the 298 HAP1 query screens of Billmann 2026).
 - `build_state_programs`: Fetch and pin the noise diagnosis's reference cell-state programs under configs/linear_model/reference/.
 - `cellosaurus_context`: Cellosaurus text of the labelled lines as PIE's ``context_text``, keyed by ModelID.
 - `demultiplex`: Naming each called cell's line in a deposited library.
