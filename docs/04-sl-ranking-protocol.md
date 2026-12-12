@@ -2571,3 +2571,66 @@ two configs must differ by about 0.018 before one trial each can show it.
   its neighbours in the space repeat it. Then it runs at three seeds on the SL split; the test metrics are the result.
 
 Study: `outputs/sl/search/search_structure/` on the H20.
+
+## 23. The HAP1 map of Billmann 2026 in the benchmark (benchmark_v3, 2026-12-12)
+
+The user's request of 2026-12-12: the label arm of the GI-definition design (branch `feat/gi-definition`, its
+protocol §21.6) becomes a part of the standard benchmark build. `build_sl_study_benchmark` reads the 298 query screens
+of Billmann 2026 (Cell 2026; Data S4, `data/sl_studies/raw/Billmann2026/`) with the reader `read_Billmann2026`
+(`src/data/builders/sl_study_readers/gi_map.py`) and the rule row `Billmann2026` of `sl_label_rules.csv`, and writes
+`data/sl_studies/benchmark_v3` (H20). A screen is one anchor list (as `Aregger2020`); a row keeps the qGI score, its
+FDR, and the study's own call as its label (SL where the study's sheet of calls lists the row with a qGI below 0: its
+standard rule, |qGI| > 0.3 and FDR < 0.1). Two rules remove overlap. The builder merges two library symbols of one gene
+in a screen as the constructs of a pair (SL when either row is called; mean score, smallest FDR). A study in
+`SUPPLEMENTS` (Billmann 2026) drops its row of a pair that another study labels in the same line (180,055 rows), so the
+map adds pairs and no second label of a pair. The split does not change; HAP1 (ACH-002475) is a training line.
+
+**Build check.** `benchmark_v3` has 8,011,812 rows: the 2,891,638 rows of `benchmark_v2`, equal in every column, and
+5,120,174 new HAP1 rows in 298 screens (288 with both classes). The 600,505 validation and test rows are those of
+`benchmark_v2`. The new rows are the rows of the label arm's file (`benchmark_v2_billmann`) with the same keys, but
+66,082 are SL against the label arm's 66,011. The difference is the first rule: 17 genes of the TKOv3 library have two
+symbols that map to one GeneEffect gene (4,894 rows, for example `C16orf47|ZFHX3`, `C2orf48|RRM2`); the label arm kept
+the first symbol's row, the builder merges them, and 71 rows become SL. The kept training screens go from 113 to 401
+and their SL pairs from 27,356 to 93,438 (92.7% of the kept SL pairs; 78.9% before).
+
+**Runs.** The default of §20.9 with only the labels changed (`configs/sl/default_benchmark_v3.yaml`, runs
+`default_benchmark_v3_seed{0,1,2}_billmann`, code `1db647cd`, H20 port 30757, the three runs on one GPU); report
+`configs/sl/late_fusion_benchmark_v3.yaml` and harness `configs/sl/benchmark_v3.yaml` (run ids
+`late_fusion_benchmark_v3_seeds012`, `benchmark_v3_seeds012`); record `results/sl_benchmark_v3/`.
+
+**Table 23.1.** Mean of the four metrics, mean of three seeds, and the model on `benchmark_v3` minus the default with a
+95% interval from a paired bootstrap of the lines. Higher is better; best in bold.
+
+| Model | Validation (17 lines) | Test (16 lines) | Test lines without measured GeneEffect (5) |
+| --- | ---: | ---: | ---: |
+| Default, trained on `benchmark_v2` (§20.9) | **0.551** | 0.533 | **0.503** |
+| Default, trained on `benchmark_v3` | 0.548 | **0.535** | 0.502 |
+| `benchmark_v3` minus `benchmark_v2` | −0.003 [−0.010, +0.005] | +0.002 [−0.005, +0.010] | −0.001 [−0.012, +0.011] |
+
+**Table 23.2.** Every metric on the two test sets, mean of three seeds (all 16 test lines / the 5 without measured
+GeneEffect).
+
+| Model | Normalized AUPRC | AUROC | Recall in the top 10% | NDCG in the top 10% |
+| --- | ---: | ---: | ---: | ---: |
+| Default, trained on `benchmark_v2` | **0.323** / **0.316** | 0.799 / 0.791 | 0.527 / 0.468 | 0.481 / 0.437 |
+| Default, trained on `benchmark_v3` | 0.322 / 0.309 | **0.802** / **0.792** | **0.529** / **0.469** | **0.485** / **0.440** |
+
+**Table 23.3.** Mean of the four metrics by pair stratum (harness Table 3 strata; a pair is seen when the same study
+labelled it in a training line), mean of three seeds; lines in parentheses.
+
+| Model | New pairs, validation (7) | New pairs, test (9) | Label agrees, validation (15) | Label agrees, test (13) |
+| --- | ---: | ---: | ---: | ---: |
+| Default, trained on `benchmark_v2` | **0.446** | **0.411** | **0.697** | **0.788** |
+| Default, trained on `benchmark_v3` | 0.392 | **0.411** | 0.696 | 0.780 |
+
+- **No gain and no loss.** Every interval holds 0; the run repeats the label arm of `feat/gi-definition` §21.6
+  (−0.003 / +0.001 there).
+- **New pairs.** Equal on test (0.411; seed by seed +0.016, −0.006, −0.011 against the default). On validation one seed
+  of the default carries its mean (0.400, 0.531, 0.408 against 0.396, 0.391, 0.388).
+- **Seeds agree more.** Two seeds on `benchmark_v3` agree at a rank correlation of 0.723 / 0.759 in a line
+  (validation / test), against 0.692 / 0.732 on `benchmark_v2`. The model does not use its own line more (own score
+  minus the mean on four other lines' inputs: +0.003 / −0.000).
+- **Why so little.** As in §21.6: a HAP1 row of the new study exists for few SL rows of the held-out lines, and the
+  study seldom calls them SL; a negative GI in HAP1 is seldom the SL call of another line's screen.
+- **Configs.** The SL configs keep `benchmark_v2` (their runs and the default's numbers are on it); a config that
+  trains on the map names `benchmark_v3`.
