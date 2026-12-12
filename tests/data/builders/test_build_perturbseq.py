@@ -13,6 +13,7 @@ from scipy import sparse
 from src.data.builders.build_perturbseq import main
 from src.data.builders.perturbseq_readers import (
     adamson_label,
+    jost_guide_labels,
     norman_guide_labels,
     pacalin_label,
 )
@@ -168,7 +169,12 @@ def test_norman_pairs_and_unassigned_cells(tmp_path: Path) -> None:
         }
     ).to_csv(str(base) + "_cell_identities.csv.gz", index=False)
     config = _world(tmp_path)
-    config["datasets"]["norman"] = _k562("CRISPRa", "tenx_norman", "GSE133344_filtered")
+    norman = _k562("CRISPRa", "tenx_identities", "GSE133344_filtered")
+    config["datasets"]["norman"] = {
+        **norman,
+        "guide_labels": "norman",
+        "identities": "GSE133344_filtered_cell_identities.csv.gz",
+    }
     spec = tmp_path / "spec.json"
     spec.write_text(json.dumps(config))
 
@@ -230,3 +236,7 @@ def test_a_label_can_carry_its_own_modality() -> None:
     assert targets == (("KIF11", "CRISPRa"), ("TP53", "CRISPRi")) and control == "nt"
     assert n == 3
     assert pacalin_label("FOSL1-a|NKX2-1-i") == ["FOSL1@CRISPRa", "NKX2-1@CRISPRi"]
+    assert jost_guide_labels("GNB2L1_GNB2L1_+_180670873.23-P1P2_13") == ["GNB2L1"]
+    assert jost_guide_labels("neg_ctrl_non-targeting_00028") == [
+        "control:non-targeting"
+    ]

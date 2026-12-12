@@ -238,19 +238,33 @@ def norman_guide_labels(identity: str) -> list[str]:
     ]
 
 
-def tenx_norman(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
-    """Norman 2019 (GSE133344): filtered 10x matrix and ``cell_identities.csv``."""
+def jost_guide_labels(identity: str) -> list[str]:
+    """``GNB2L1_GNB2L1_+_180670873.23-P1P2_13`` gives ``[GNB2L1]``; ``neg_ctrl_*`` is
+    a control. The suffix (``_00`` matched, others mismatched) stays in ``guides``."""
+    if identity.startswith("neg_ctrl"):
+        return [CONTROL_PREFIX + "non-targeting"]
+    return [identity.split("_", 1)[0]]
+
+
+GUIDE_LABELS = {"norman": norman_guide_labels, "jost": jost_guide_labels}
+
+
+def tenx_identities(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """A filtered 10x matrix and the Weissman lab's ``cell_identities.csv``
+    (Norman 2019, Jost 2020); ``guide_labels`` names the parser of
+    ``guide_identity``."""
+    parse = GUIDE_LABELS[spec["guide_labels"]]
     base = root / spec["path"]
     matrix = _mtx(Path(f"{base}_matrix.mtx.gz"))
     genes = _tsv(Path(f"{base}_genes.tsv.gz"))
     barcodes = _tsv(Path(f"{base}_barcodes.tsv.gz"))[0].astype(str).to_numpy()
     identities = (
-        pd.read_csv(f"{base}_cell_identities.csv.gz")
+        pd.read_csv(root / spec["identities"])
         .drop_duplicates("cell_barcode")
         .set_index("cell_barcode")
     )
     identity = identities["guide_identity"].reindex(barcodes)
-    labels = [norman_guide_labels(x) if isinstance(x, str) else [] for x in identity]
+    labels = [parse(x) if isinstance(x, str) else [] for x in identity]
     extra = identities.reindex(barcodes)[
         ["read_count", "UMI_count", "coverage", "good_coverage", "number_of_cells"]
     ]
@@ -541,7 +555,7 @@ READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
     "scperturb_dixit": scperturb_dixit,
-    "tenx_norman": tenx_norman,
+    "tenx_identities": tenx_identities,
     "xatlas_parquet": xatlas_parquet,
     "maffa_lines": maffa_lines,
     "guide_table": guide_table,
