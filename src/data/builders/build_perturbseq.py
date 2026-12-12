@@ -211,7 +211,7 @@ class CsrWriter:
         self.indices.resize((start + nnz,))
         self.data[start:] = chunk.data.astype(np.float32)
         self.indices[start:] = chunk.indices.astype(np.int32)
-        self.indptr.extend((chunk.indptr[1:] + start).tolist())
+        self.indptr.extend((chunk.indptr[1:].astype(np.int64) + start).tolist())
         self.n_rows += chunk.shape[0]
 
     def close(self, obs: pd.DataFrame, var: pd.DataFrame, uns: Mapping) -> None:
