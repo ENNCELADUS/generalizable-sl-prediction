@@ -21,6 +21,7 @@ Two words for what the model reads of a cell line `c` (blueprint §3.2). **Basal
 
 Numbers and history: SL protocol §5–§24 (`docs/04-sl-ranking-protocol.md`; "the default" of a section is the one of its date), `results/<run>/`, [model status](model-status.html).
 
+- **Running: SL loss comparison on benchmark v2** (SL protocol §25; spec `docs/specs/2026-12-12-sl-v2-losses-design.md`, local). Trial 39 of the structure search with five objectives: two controls and three Optuna studies of 10 trials at three seeds, fixed split, 96 runs. One `sl-loss-search` worker on each container; study `outputs/sl/loss_search/v2_losses/`. Report to `results/sl_v2_losses/` when it ends.
 - **Default** (SL protocol §20.9): `configs/sl/objective_soft_target_full_same_line_distinct_root.yaml`, the contextual gene-embedding model (in code: the gene-knowledge, cell-set model) with frozen Stack-Large cell embeddings, the pair head in two parts, the full soft target and `row_draw: distinct_root`. Mean of four metrics, three seeds, validation / 16 / 5 test lines: 0.551 / 0.533 / 0.503; above every published baseline. For Tx1, quote `configs/sl/head_decoupled_tx1.yaml`.
 - **Closed routes** (no arm above the default; SL protocol §5–§22): context inputs, head variants, fusions, the knowledge stream, regularizer switches, other or trained-in encoders (§18, §21), second-order pair channels and static pair sources (§19), the pair lookup, objectives, samplers and mining (§20), pair embeddings (`feat/pair-embedding`, not merged), both hyperparameter searches (§22). No model uses its own line (§7, §16).
 - **Current direction: second-order signal** (plan `docs/specs/2026-12-09-sl-root-cause-improvement-design.md`, local). The GI-definition design ran on branch `feat/gi-definition` (not merged; its §21 collides with §21–§24 here; record `results/sl_gi_definition/`): no arm above the default. Its one positive signal is the K-562 Perturb-seq probe. Open, the user's decision: the probe in hTERT RPE-1, and a predicted response in place of the measured one.
@@ -61,7 +62,7 @@ uv run python -m pytest tests/experiments/sl/test_embedding.py -q  # one file; -
   deleted. Do not leave finished work on a side branch. These pushes of `main`, and the push before GPU work, are approved.
 - Commits use Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`).
 - Codex review is **required after each wave of implementation that follows a written spec**: one run of the code against the spec (`codex review "<prompt>"` that names the spec file and the wave's base commit; `--base` takes no prompt). A doc update or a small change gets no Codex review, unless the user asks.
-  Run it from Bash (the slash commands are `disable-model-invocation`), in a fresh `CODEX_HOME` with only `auth.json` and a `config.toml` (the `model` of `.codex/config.toml`, `model_reasoning_effort = "high"`,
+  Run it from Bash (the slash commands are `disable-model-invocation`), in a fresh `CODEX_HOME` with only `auth.json` and a `config.toml` (the `model` and `model_reasoning_effort` of `.codex/config.toml`: `gpt-6.3-astra`, `medium`;
   `approval_policy = "never"`; recreate it per review, or Codex loads MCP servers and hangs), in the background to a file, and adjudicate the findings against the code.
 
 ## Architecture rules
