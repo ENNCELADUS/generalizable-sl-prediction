@@ -812,47 +812,36 @@ def seurat_v3_rds(path: Path) -> tuple[sparse.csr_matrix, np.ndarray, pd.DataFra
     return matrix, genes, meta
 
 
-def jiang_pathways(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
-    """Jiang 2025 (GSE281048): one Seurat RDS for each pathway stimulus, each with
-    six lines (``cell_type``); ``gene`` is the target (``NT`` the non-targeting
-    guides), ``guide`` the guide, ``pathway`` the condition."""
-    files = [root / f for f in spec["rds"]]
-    first = seurat_v3_rds(files[0])
-    genes = first[1]
-
-    def chunks() -> Chunks:
-        loaded = first
-        for i, path in enumerate(files):
-            if i:
-                loaded = seurat_v3_rds(path)
-                if not np.array_equal(loaded[1], genes):
-                    raise ValueError(f"{path}: gene list differs from the first file's")
-            matrix, _, meta = loaded
-            labels = [
-                [CONTROL_PREFIX + "non-targeting"] if g == "NT" else [g]
-                for g in meta["gene"].astype(str)
-            ]
-            condition = meta["pathway"].astype(str).to_numpy()
-            index = condition + ":" + meta.index.astype(str).to_numpy()
-            extra = meta[["sample", "Batch_info", "mixscale_score", "percent.mito"]]
-            for start in range(0, matrix.shape[0], CHUNK):
-                r = slice(start, min(start + CHUNK, matrix.shape[0]))
-                counts = matrix[r]
-                obs = _frame(
-                    index[r],
-                    spec,
-                    labels[r],
-                    meta["guide"].astype(str).to_numpy()[r],
-                    counts,
-                    condition=condition[r],
-                    batch=meta["sample_ID"].astype(str).to_numpy()[r],
-                    line=meta["cell_type"].astype(str).to_numpy()[r],
-                    extra=extra.iloc[r],
-                )
-                yield obs, counts
-            loaded = None
-
-    return _genes(genes, genes), chunks()
+def jiang_pathway(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """Jiang 2025 (GSE281048): the Seurat RDS of one pathway stimulus, with six lines
+    (``cell_type``); ``gene`` is the target (``NT`` the non-targeting guides),
+    ``guide`` the guide, ``pathway`` the condition. The five files differ in their
+    gene lists, so each is one dataset."""
+    matrix, genes, meta = seurat_v3_rds(root / spec["rds"])
+    labels = [
+        [CONTROL_PREFIX + "non-targeting"] if g == "NT" else [g]
+        for g in meta["gene"].astype(str)
+    ]
+    condition = meta["pathway"].astype(str).to_numpy()
+    index = condition + ":" + meta.index.astype(str).to_numpy()
+    guides = meta["guide"].astype(str).to_numpy()
+    batch = meta["sample_ID"].astype(str).to_numpy()
+    line = meta["cell_type"].astype(str).to_numpy()
+    extra = meta[["sample", "Batch_info", "mixscale_score", "percent.mito"]]
+    return _genes(genes, genes), _chunked(
+        matrix,
+        lambda r, c: _frame(
+            index[r],
+            spec,
+            labels[r],
+            guides[r],
+            c,
+            condition=condition[r],
+            batch=batch[r],
+            line=line[r],
+            extra=extra.iloc[r],
+        ),
+    )
 
 
 READERS: dict[str, Reader] = {
@@ -869,5 +858,5 @@ READERS: dict[str, Reader] = {
     "datlinger_dge": datlinger_dge,
     "count_table_metadata": count_table_metadata,
     "wessels_carpool": wessels_carpool,
-    "jiang_pathways": jiang_pathways,
+    "jiang_pathway": jiang_pathway,
 }

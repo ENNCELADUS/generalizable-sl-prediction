@@ -2526,40 +2526,201 @@
     }
    }
   },
-  "jiang2025_pathways": {
-   "study": "Jiang 2025, Cell (pathway signatures by Perturb-seq in six lines under five stimuli)",
+  "jiang2025_ifnb": {
+   "study": "Jiang 2025, Cell (pathway signatures by Perturb-seq in six lines; IFNB stimulus)",
    "accession": "GEO GSE281048",
    "modality": "CRISPRko",
-   "reader": "jiang_pathways",
-   "rds": [
-    "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_IFNB_Perturb_seq.rds.gz",
-    "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_IFNG_Perturb_seq.rds.gz",
-    "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_INS_Perturb_seq.rds.gz",
-    "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TGFB_Perturb_seq.rds.gz",
-    "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TNFA_Perturb_seq.rds.gz"
-   ],
+   "reader": "jiang_pathway",
    "pseudobulk_by": "targets",
    "files": [
     {
      "path": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_IFNB_Perturb_seq.rds.gz",
      "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE281048&format=file&file=GSE281048_Seurat_object_IFNB_Perturb_seq.rds.gz",
      "md5": null
+    }
+   ],
+   "cell_lines": {
+    "A549": {
+     "name": "A549",
+     "depmap_model_id": "ACH-000681",
+     "cellosaurus_id": "CVCL_0023"
     },
+    "HT29": {
+     "name": "HT-29",
+     "depmap_model_id": "ACH-000552",
+     "cellosaurus_id": "CVCL_0320"
+    },
+    "HAP1": {
+     "name": "HAP1",
+     "depmap_model_id": "ACH-002475",
+     "cellosaurus_id": "CVCL_Y019"
+    },
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    },
+    "MCF7": {
+     "name": "MCF-7",
+     "depmap_model_id": "ACH-000019",
+     "cellosaurus_id": "CVCL_0031"
+    },
+    "BXPC3": {
+     "name": "BxPC-3",
+     "depmap_model_id": "ACH-000535",
+     "cellosaurus_id": "CVCL_0186"
+    }
+   },
+   "rds": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_IFNB_Perturb_seq.rds.gz"
+  },
+  "jiang2025_ifng": {
+   "study": "Jiang 2025, Cell (pathway signatures by Perturb-seq in six lines; IFNG stimulus)",
+   "accession": "GEO GSE281048",
+   "modality": "CRISPRko",
+   "reader": "jiang_pathway",
+   "pseudobulk_by": "targets",
+   "files": [
     {
      "path": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_IFNG_Perturb_seq.rds.gz",
      "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE281048&format=file&file=GSE281048_Seurat_object_IFNG_Perturb_seq.rds.gz",
      "md5": null
+    }
+   ],
+   "cell_lines": {
+    "A549": {
+     "name": "A549",
+     "depmap_model_id": "ACH-000681",
+     "cellosaurus_id": "CVCL_0023"
     },
+    "HT29": {
+     "name": "HT-29",
+     "depmap_model_id": "ACH-000552",
+     "cellosaurus_id": "CVCL_0320"
+    },
+    "HAP1": {
+     "name": "HAP1",
+     "depmap_model_id": "ACH-002475",
+     "cellosaurus_id": "CVCL_Y019"
+    },
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    },
+    "MCF7": {
+     "name": "MCF-7",
+     "depmap_model_id": "ACH-000019",
+     "cellosaurus_id": "CVCL_0031"
+    },
+    "BXPC3": {
+     "name": "BxPC-3",
+     "depmap_model_id": "ACH-000535",
+     "cellosaurus_id": "CVCL_0186"
+    }
+   },
+   "rds": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_IFNG_Perturb_seq.rds.gz"
+  },
+  "jiang2025_ins": {
+   "study": "Jiang 2025, Cell (pathway signatures by Perturb-seq in six lines; INS stimulus)",
+   "accession": "GEO GSE281048",
+   "modality": "CRISPRko",
+   "reader": "jiang_pathway",
+   "pseudobulk_by": "targets",
+   "files": [
     {
      "path": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_INS_Perturb_seq.rds.gz",
      "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE281048&format=file&file=GSE281048_Seurat_object_INS_Perturb_seq.rds.gz",
      "md5": null
+    }
+   ],
+   "cell_lines": {
+    "A549": {
+     "name": "A549",
+     "depmap_model_id": "ACH-000681",
+     "cellosaurus_id": "CVCL_0023"
     },
+    "HT29": {
+     "name": "HT-29",
+     "depmap_model_id": "ACH-000552",
+     "cellosaurus_id": "CVCL_0320"
+    },
+    "HAP1": {
+     "name": "HAP1",
+     "depmap_model_id": "ACH-002475",
+     "cellosaurus_id": "CVCL_Y019"
+    },
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    },
+    "MCF7": {
+     "name": "MCF-7",
+     "depmap_model_id": "ACH-000019",
+     "cellosaurus_id": "CVCL_0031"
+    },
+    "BXPC3": {
+     "name": "BxPC-3",
+     "depmap_model_id": "ACH-000535",
+     "cellosaurus_id": "CVCL_0186"
+    }
+   },
+   "rds": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_INS_Perturb_seq.rds.gz"
+  },
+  "jiang2025_tgfb": {
+   "study": "Jiang 2025, Cell (pathway signatures by Perturb-seq in six lines; TGFB stimulus)",
+   "accession": "GEO GSE281048",
+   "modality": "CRISPRko",
+   "reader": "jiang_pathway",
+   "pseudobulk_by": "targets",
+   "files": [
     {
      "path": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TGFB_Perturb_seq.rds.gz",
      "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE281048&format=file&file=GSE281048_Seurat_object_TGFB_Perturb_seq.rds.gz",
      "md5": null
+    }
+   ],
+   "cell_lines": {
+    "A549": {
+     "name": "A549",
+     "depmap_model_id": "ACH-000681",
+     "cellosaurus_id": "CVCL_0023"
     },
+    "HT29": {
+     "name": "HT-29",
+     "depmap_model_id": "ACH-000552",
+     "cellosaurus_id": "CVCL_0320"
+    },
+    "HAP1": {
+     "name": "HAP1",
+     "depmap_model_id": "ACH-002475",
+     "cellosaurus_id": "CVCL_Y019"
+    },
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    },
+    "MCF7": {
+     "name": "MCF-7",
+     "depmap_model_id": "ACH-000019",
+     "cellosaurus_id": "CVCL_0031"
+    },
+    "BXPC3": {
+     "name": "BxPC-3",
+     "depmap_model_id": "ACH-000535",
+     "cellosaurus_id": "CVCL_0186"
+    }
+   },
+   "rds": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TGFB_Perturb_seq.rds.gz"
+  },
+  "jiang2025_tnfa": {
+   "study": "Jiang 2025, Cell (pathway signatures by Perturb-seq in six lines; TNFA stimulus)",
+   "accession": "GEO GSE281048",
+   "modality": "CRISPRko",
+   "reader": "jiang_pathway",
+   "pseudobulk_by": "targets",
+   "files": [
     {
      "path": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TNFA_Perturb_seq.rds.gz",
      "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE281048&format=file&file=GSE281048_Seurat_object_TNFA_Perturb_seq.rds.gz",
@@ -2597,7 +2758,8 @@
      "depmap_model_id": "ACH-000535",
      "cellosaurus_id": "CVCL_0186"
     }
-   }
+   },
+   "rds": "data/perturbseq/raw/jiang2025/GSE281048_Seurat_object_TNFA_Perturb_seq.rds.gz"
   }
  }
 }
