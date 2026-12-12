@@ -254,7 +254,29 @@ def guide_list_labels(identity: str) -> list[str]:
     ]
 
 
-GUIDE_LABELS = {"norman": norman_guide_labels, "guide_list": guide_list_labels}
+def replogle2020_guide_labels(identity: str) -> list[str]:
+    """Replogle 2020 (GSE146194) guide lists joined by ``|``, each with a UMI count
+    before ``-`` or ``*``: ``2107-sgFDPS_2b|191-sgNegCtrl02093a`` gives
+    ``[FDPS, control]`` (``sg`` names end in the guide letter ``a``/``b``);
+    ``377*DBR1_+_137893562.23-P1P2_posB`` gives ``[DBR1]``."""
+    labels = []
+    for part in identity.split("|"):
+        name = re.sub(r"^\d+[-*]", "", part)
+        if name.startswith("sg"):
+            name = re.sub(r"(_\d+)?[ab]$", "", name[2:])
+        else:
+            name = name.split("_", 1)[0]
+        labels.append(
+            CONTROL_PREFIX + "non-targeting" if name.startswith("NegCtrl") else name
+        )
+    return labels
+
+
+GUIDE_LABELS = {
+    "norman": norman_guide_labels,
+    "guide_list": guide_list_labels,
+    "replogle2020": replogle2020_guide_labels,
+}
 
 
 def tenx_identities(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
@@ -264,6 +286,9 @@ def tenx_identities(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     parse = GUIDE_LABELS[spec["guide_labels"]]
     matrix = _mtx(root / spec["matrix"])
     genes = _tsv(root / spec["features"])
+    if 2 in genes.columns:  # Cell Ranger 3 features: keep Gene Expression rows
+        expression = (genes[2] == "Gene Expression").to_numpy()
+        matrix, genes = matrix[:, expression], genes[expression]
     barcodes = _tsv(root / spec["barcodes"])[0].astype(str).to_numpy()
     identities = (
         pd.read_csv(root / spec["identities"])

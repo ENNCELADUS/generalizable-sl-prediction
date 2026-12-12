@@ -2412,6 +2412,118 @@
      "cellosaurus_id": "CVCL_0609"
     }
    }
+  },
+  "replogle2020_k562_single_guides": {
+   "study": "Replogle 2020, Nat Biotechnol (direct-capture Perturb-seq; single guides, experiments 1 to 5)",
+   "accession": "GEO GSE146194 (GSM4367979)",
+   "modality": "CRISPRi",
+   "reader": "tenx_identities",
+   "guide_labels": "replogle2020",
+   "matrix": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367979_exp1-5.matrix.mtx.gz",
+   "features": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367979_exp1-5.features.tsv.gz",
+   "barcodes": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367979_exp1-5.barcodes.tsv.gz",
+   "identities": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367979_exp1-5.cell_identities.csv.gz",
+   "batch_column": "gemgroup",
+   "condition": "none",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/replogle2020/GSE146194_RAW.tar",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE146194&format=file",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "replogle2020_k562_gene_pairs": {
+   "study": "Replogle 2020, Nat Biotechnol (direct-capture Perturb-seq; two-gene pairs, experiment 6)",
+   "accession": "GEO GSE146194 (GSM4367984)",
+   "modality": "CRISPRi",
+   "reader": "tenx_identities",
+   "guide_labels": "replogle2020",
+   "matrix": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367984_exp6.matrix.mtx.gz",
+   "features": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367984_exp6.features.tsv.gz",
+   "barcodes": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367984_exp6.barcodes.tsv.gz",
+   "identities": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367984_exp6.cell_identities.csv.gz",
+   "batch_column": "gemgroup",
+   "condition": "none",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/replogle2020/GSE146194_RAW.tar",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE146194&format=file",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "replogle2020_k562_crispri_dual_guides": {
+   "study": "Replogle 2020, Nat Biotechnol (direct-capture Perturb-seq; dual-guide vectors, experiment 7)",
+   "accession": "GEO GSE146194 (GSM4367985)",
+   "modality": "CRISPRi",
+   "reader": "tenx_identities",
+   "guide_labels": "replogle2020",
+   "matrix": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367985_exp7.matrix.mtx.gz",
+   "features": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367985_exp7.features.tsv.gz",
+   "barcodes": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367985_exp7.barcodes.tsv.gz",
+   "identities": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367985_exp7.cell_identities.csv.gz",
+   "batch_column": "gemgroup",
+   "condition": "none",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/replogle2020/GSE146194_RAW.tar",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE146194&format=file",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
+  },
+  "replogle2020_k562_crispra_dual_guides": {
+   "study": "Replogle 2020, Nat Biotechnol (direct-capture Perturb-seq; dual-guide vectors, experiment 8)",
+   "accession": "GEO GSE146194 (GSM4367986)",
+   "modality": "CRISPRa",
+   "reader": "tenx_identities",
+   "guide_labels": "replogle2020",
+   "matrix": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367986_exp8.matrix.mtx.gz",
+   "features": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367986_exp8.features.tsv.gz",
+   "barcodes": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367986_exp8.barcodes.tsv.gz",
+   "identities": "data/perturbseq/raw/replogle2020/GSE146194_RAW/GSM4367986_exp8.cell_identities.csv.gz",
+   "batch_column": "gemgroup",
+   "condition": "none",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/replogle2020/GSE146194_RAW.tar",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE146194&format=file",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "K562": {
+     "name": "K-562",
+     "depmap_model_id": "ACH-000551",
+     "cellosaurus_id": "CVCL_0004"
+    }
+   }
   }
  }
 }

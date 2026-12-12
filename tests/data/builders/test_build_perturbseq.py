@@ -16,6 +16,7 @@ from src.data.builders.perturbseq_readers import (
     guide_list_labels,
     norman_guide_labels,
     pacalin_label,
+    replogle2020_guide_labels,
     wessels_label,
 )
 
@@ -249,3 +250,12 @@ def test_a_label_can_carry_its_own_modality() -> None:
     ]
     assert guide_list_labels("n/a") == []
     assert wessels_label("EP300_g1:NT_g2") == ["EP300", "control:non-targeting"]
+    assert replogle2020_guide_labels("2107-sgFDPS_2b|191-sgNegCtrl02093a") == [
+        "FDPS",
+        "control:non-targeting",
+    ]
+    assert replogle2020_guide_labels("12-sgRAD9Aa|4-sgATMa") == ["RAD9A", "ATM"]
+    assert replogle2020_guide_labels("377*DBR1_+_1.23-P1P2_posB|6*NegCtrl4_posA") == [
+        "DBR1",
+        "control:non-targeting",
+    ]
