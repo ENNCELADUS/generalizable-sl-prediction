@@ -914,6 +914,22 @@ $B summary
 $B checksums
 ```
 
+GSE206490 (MCF-7) has no guide calls on GEO. Its two guide-library runs come from ENA
+(`data/perturbseq/raw/gse206490/sra/`, SRR19754372 for replicate 1 and SRR19754371 for replicate 2;
+`outputs/launches/gse206490_guide_fetch.sh` fetches a file in resumable FTP ranges and checks ENA's MD5). Before its
+`build`, make the UMI table of each replicate and the spacer map (GENCODE v44 genome and GTF; about 10 minutes):
+
+```bash
+G=data/references/gencode_v44; R=data/perturbseq/raw/gse206490
+.venv-tx1/bin/python -m src.data.builders.guide_reads count --fastq $R/sra/SRR19754372.fastq.gz \
+  --cells $R/GSE206490_RAW/GSM6255273_rep1_counts.csv.gz --out $R/derived/guide_umis_rep1.csv.gz
+.venv-tx1/bin/python -m src.data.builders.guide_reads count --fastq $R/sra/SRR19754371.fastq.gz \
+  --cells $R/GSE206490_RAW/GSM6255275_rep2_counts.csv.gz --out $R/derived/guide_umis_rep2.csv.gz
+.venv-tx1/bin/python -m src.data.builders.guide_reads map --umis $R/derived/guide_umis_rep{1,2}.csv.gz \
+  --min-reads 1000 --genome $G/GRCh38.primary_assembly.genome.fa.gz \
+  --gtf $G/gencode.v44.primary_assembly.annotation.gtf.gz --processes 8 --out $R/derived/spacer_genes.csv
+```
+
 ## Configuration and inputs
 
 All configuration fields are explicit in `configs/geneeffect_joint.yaml`; unknown or

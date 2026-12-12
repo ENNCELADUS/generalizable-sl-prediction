@@ -267,6 +267,13 @@ def test_mixseq_pools_split_cells_by_line_and_drop_doublets(tmp_path: Path) -> N
 
 def test_eccite_guide_umis_labels_cells_from_called_guides(tmp_path: Path) -> None:
     rng = np.random.default_rng(3)
+    S = {
+        "s1b": "GACCTTGAAGCTCCATGCAA",
+        "s1": "GACCTTGAAGCTCCATGCAT",
+        "s2": "TTTCCGGAACGTATCGCAGC",
+        "s3": "AAAAAAAAAAAAAAAAAAAA",
+        "x": "CCCGGGTTTAAACCCGGGTT",
+    }
     barcodes = [f"C{i:03d}" for i in range(20)]
     counts = rng.poisson(5, size=(len(GENES), len(barcodes)))
     pd.DataFrame(counts, columns=[b + "-1" for b in barcodes]).to_csv(
@@ -279,8 +286,9 @@ def test_eccite_guide_umis_labels_cells_from_called_guides(tmp_path: Path) -> No
     # many sites; spacer x is not in the map.
     pd.DataFrame(
         {
-            "spacer": ["s1", "s1b", "s2", "s3", "s3"],
-            "guide": ["s1", "s1", "s2", "s3", "s3"],
+            "spacer": [S["s1"], S["s1b"], S["s2"], S["s3"], S["s3"]],
+            "guide": [S["s1"], S["s1"], S["s2"], S["s3"], S["s3"]],
+            "pam": ["AGG", "AGG", None, "many", "TGG"],
             "gene_name": ["TP53", "TP53", None, "", "KIF11"],
             "site": [
                 "coding_exon",
@@ -294,11 +302,17 @@ def test_eccite_guide_umis_labels_cells_from_called_guides(tmp_path: Path) -> No
     rows = []
     for i, b in enumerate(barcodes):
         if i < 8:
-            rows += [(b, "s1", 3, 9), (b, "s1b", 2, 5)]  # TP53: 5 UMIs over two spacers
+            rows += [
+                (b, S["s1"], 3, 9),
+                (b, S["s1b"], 2, 5),
+            ]  # TP53: 5 UMIs over two spacers
         elif i < 16:
-            rows += [(b, "s2", 6, 12), (b, "x", 50, 80)]  # control; x does not count
+            rows += [
+                (b, S["s2"], 6, 12),
+                (b, S["x"], 50, 80),
+            ]  # control; x does not count
         elif i < 18:
-            rows += [(b, "s3", 20, 40)]  # many sites: unassigned
+            rows += [(b, S["s3"], 20, 40)]  # many sites: unassigned
     pd.DataFrame(rows, columns=["barcode", "spacer", "umis", "reads"]).to_csv(
         tmp_path / "umis.csv.gz", index=False
     )
@@ -329,7 +343,7 @@ def test_eccite_guide_umis_labels_cells_from_called_guides(tmp_path: Path) -> No
         "control": 8,
         "unassigned": 4,
     }
-    assert set(cells.obs.loc[cells.obs["n_targets"] == 1, "guides"]) == {"s1"}
+    assert set(cells.obs.loc[cells.obs["n_targets"] == 1, "guides"]) == {S["s1"]}
 
 
 def test_a_wrong_cellosaurus_id_stops_the_build(tmp_path: Path) -> None:

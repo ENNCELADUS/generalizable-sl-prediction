@@ -110,11 +110,17 @@ def test_spacers_map_to_the_gene_at_their_cut_site(tmp_path: Path) -> None:
         206: "intergenic",
     }
 
+    # The head's coding-exon site wins over its intergenic one. A head not in the
+    # genome is a control, unless it is a read error of a mapped spacer.
+    error = SPACER[:5] + "T" + SPACER[6:10] + "T" + SPACER[11:]
+    assert error != SPACER
     mapped = pd.concat(
-        [table.iloc[[0]], pd.DataFrame({"spacer": [other], "site": ["not_in_genome"]})]
+        [table, pd.DataFrame({"spacer": [other, error], "site": "not_in_genome"})]
     )
     mapped["guide"] = mapped["spacer"]
     assert guide_labels(mapped) == {SPACER: "GPX4", other: "control:non-targeting"}
+    intergenic = mapped[mapped["cut"] == 206]
+    assert guide_labels(intergenic) == {SPACER: "control:intergenic-cutting"}
 
 
 def test_end_variants_of_a_spacer_are_one_guide() -> None:

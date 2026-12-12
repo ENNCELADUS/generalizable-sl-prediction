@@ -11,6 +11,7 @@ keeps starts with ``src_``."""
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -887,24 +888,43 @@ def mixseq_pools(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return _genes(genes[0], genes[1], genes[0]), chunks()
 
 
+def _near(a: str, b: str, most: int = 3) -> bool:
+    """At most ``most`` mismatches, with ``a`` aligned to ``b`` or moved by one base."""
+    for x, y in ((a, b), (a[1:], b), (a, b[1:]), (a[:-1], b), (a, b[:-1])):
+        if len(x) == len(y) and sum(i != j for i, j in zip(x, y)) <= most:
+            return True
+    return False
+
+
 def guide_labels(table: pd.DataFrame) -> dict[str, str]:
-    """The label of each guide of a ``guide_reads map`` table: the gene where its
-    spacers cut, a non-targeting control when none is in the genome, a cutting
-    control when they cut outside any gene. A guide with a spacer at many sites
-    gets no label. Fails when a guide cuts in two genes."""
-    labels = {}
-    for guide, rows in table.groupby("guide"):
-        if "many_sites" in set(rows["site"]):
-            continue
-        genes = set(rows["gene_name"].dropna()) - {""}
-        if len(genes) > 1:
-            raise ValueError(f"guide {guide} cuts in {sorted(genes)}")
-        if genes:
+    """The label of each guide of a ``guide_reads map`` table, from the sites of its
+    head spacer (the spacer with the most reads, which names the guide) with an NGG
+    PAM: the gene of the sites (coding-exon sites first), or a cutting control when
+    no site is in a gene. A head not in the genome is a non-targeting control, unless
+    it is near a spacer with an NGG site: then it is a read error of a targeting
+    guide. A read error, a head at many sites or at sites in two genes, and a head
+    with sites but none before an NGG get no label."""
+    table = table.assign(ngg=table["pam"].fillna("").str.fullmatch("[ACGT]GG"))
+    targeted = set(table.loc[table["ngg"], "spacer"])
+    heads = table[table["spacer"] == table["guide"]]
+    labels, unlabelled = {}, 0
+    for guide, rows in heads.groupby("guide"):
+        sites = rows[rows["ngg"]]
+        coding = sites[sites["site"] == "coding_exon"]
+        genes = set((coding if len(coding) else sites)["gene_name"].dropna()) - {""}
+        if "many_sites" in set(rows["site"]) or len(genes) > 1:
+            unlabelled += 1
+        elif genes:
             labels[guide] = genes.pop()
-        elif set(rows["site"]) == {"not_in_genome"}:
+        elif len(sites):
+            labels[guide] = CONTROL_PREFIX + "intergenic-cutting"
+        elif set(rows["site"]) == {"not_in_genome"} and not any(
+            _near(guide, s) for s in targeted
+        ):
             labels[guide] = CONTROL_PREFIX + "non-targeting"
         else:
-            labels[guide] = CONTROL_PREFIX + "intergenic-cutting"
+            unlabelled += 1
+    logging.info("%d guides labelled, %d without a label", len(labels), unlabelled)
     return labels
 
 
