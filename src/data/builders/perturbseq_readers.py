@@ -457,6 +457,43 @@ def guide_table(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     )
 
 
+def _h5seurat_column(meta: h5py.Group, key: str) -> np.ndarray:
+    column = meta[key]
+    if isinstance(column, h5py.Group):  # an R factor: 1-based codes into levels
+        levels = column["levels"][:].astype(str)
+        return levels[column["values"][:] - 1]
+    return column[:].astype(str)
+
+
+def h5seurat(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """A SeuratDisk h5Seurat file: raw counts in ``assays/RNA/counts`` (genes by cells,
+    compressed by cell), the target in ``meta.data[target_column]`` (controls named in
+    ``control_targets``) and the guide in ``meta.data[guide_column]``; GSE229062."""
+    with h5py.File(root / spec["path"], "r") as handle:
+        counts = handle["assays/RNA/counts"]
+        n_genes, n_cells = (int(x) for x in counts.attrs["dims"])
+        matrix = sparse.csr_matrix(
+            (
+                counts["data"][:].astype(np.float32),
+                counts["indices"][:],
+                counts["indptr"][:],
+            ),
+            shape=(n_cells, n_genes),
+        )
+        genes = handle["assays/RNA/features"][:].astype(str)
+        meta = handle["meta.data"]
+        barcodes = _h5seurat_column(meta, "_index")
+        target = _h5seurat_column(meta, spec["target_column"])
+        guide = _h5seurat_column(meta, spec["guide_column"])
+    controls = set(spec["control_targets"])
+    labels = [
+        [CONTROL_PREFIX + "safe-targeting" if t in controls else t] for t in target
+    ]
+    return _genes(genes, genes), _chunked(
+        matrix, lambda r, c: _frame(barcodes[r], spec, labels[r], guide[r], c)
+    )
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -465,4 +502,5 @@ READERS: dict[str, Reader] = {
     "xatlas_parquet": xatlas_parquet,
     "maffa_lines": maffa_lines,
     "guide_table": guide_table,
+    "h5seurat": h5seurat,
 }

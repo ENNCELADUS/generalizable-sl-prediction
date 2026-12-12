@@ -2084,6 +2084,60 @@
      "cellosaurus_id": "CVCL_0007"
     }
    }
+  },
+  "gse229062_t3m4": {
+   "study": "GEO GSE229062 (marker-based CRISPR screening, MED12-p63 in pancreatic cancer; CROP-seq arm)",
+   "accession": "GEO GSE229062",
+   "modality": "CRISPRko",
+   "reader": "h5seurat",
+   "path": "data/perturbseq/raw/gse229062/GSE229062_T3M4.h5Seurat",
+   "target_column": "Factor",
+   "guide_column": "Factor_2",
+   "control_targets": [
+    "ROSA"
+   ],
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/gse229062/GSE229062_T3M4.h5Seurat",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE229062&format=file&file=GSE229062_T3M4.h5Seurat",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "T3M4": {
+     "name": "T3M-4",
+     "depmap_model_id": "ACH-000085",
+     "cellosaurus_id": "CVCL_4056"
+    }
+   }
+  },
+  "gse229062_bxpc3": {
+   "study": "GEO GSE229062 (marker-based CRISPR screening, MED12-p63 in pancreatic cancer; CROP-seq arm)",
+   "accession": "GEO GSE229062",
+   "modality": "CRISPRko",
+   "reader": "h5seurat",
+   "path": "data/perturbseq/raw/gse229062/GSE229062_BxPC3.h5Seurat",
+   "target_column": "Factor",
+   "guide_column": "Factor_2",
+   "control_targets": [
+    "ROSA"
+   ],
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/gse229062/GSE229062_BxPC3.h5Seurat",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE229062&format=file&file=GSE229062_BxPC3.h5Seurat",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "BXPC3": {
+     "name": "BxPC-3",
+     "depmap_model_id": "ACH-000535",
+     "cellosaurus_id": "CVCL_0186"
+    }
+   }
   }
  }
 }
