@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import gzip
+from pathlib import Path
+
+import pandas as pd
+
+from src.data.builders.guide_reads import (
+    SCAFFOLD_RC,
+    TSO_RC,
+    annotate,
+    count,
+    genome_hits,
+    parse_read,
+    reverse_complement,
+)
+from src.data.builders.perturbseq_readers import call_guides, spacer_labels
+
+SPACER = "ACGTTGCAAGGCTTACCGAT"
+
+
+def _read(barcode: str, umi: str, spacer: str) -> str:
+    # The read is the reverse complement of BC + UMI + TSO + G + spacer + scaffold.
+    return (
+        "TATTTCTA"
+        + SCAFFOLD_RC
+        + reverse_complement(spacer)
+        + "C"
+        + TSO_RC
+        + reverse_complement(umi)
+        + reverse_complement(barcode)
+        + "AGATCGGAAGAGC"
+    )
+
+
+def test_a_read_gives_barcode_umi_and_spacer(tmp_path: Path) -> None:
+    barcode, umi = "AAACCTGAGAAACCAT", "GGTTCCAAGT"
+    assert parse_read(_read(barcode, umi, SPACER)) == (barcode, umi, SPACER)
+    assert parse_read("ACGT" * 20) is None
+
+    reads = [
+        _read(barcode, umi, SPACER),
+        _read(barcode, umi, SPACER),  # the same molecule again
+        _read(barcode, "TTTTTTTTTT", SPACER),
+        _read("CCCCCCCCCCCCCCCC", umi, SPACER),  # not a cell
+    ]
+    fastq = tmp_path / "r.fastq.gz"
+    with gzip.open(fastq, "wt") as handle:
+        for i, read in enumerate(reads):
+            handle.write(f"@r{i}\n{read}\n+\n{'F' * len(read)}\n")
+    table = count(fastq, {barcode})
+    assert table.to_dict("records") == [
+        {"barcode": barcode, "spacer": SPACER, "umis": 2, "reads": 3}
+    ]
+
+
+def test_spacers_map_to_the_gene_at_their_cut_site(tmp_path: Path) -> None:
+    left = "T" * 50
+    # SPACER + TGG on the plus strand at 50; CCA + its reverse complement at 200.
+    chrom = (
+        left
+        + SPACER
+        + "TGG"
+        + "A" * 127
+        + "CCA"
+        + reverse_complement(SPACER)
+        + "C" * 30
+    )
+    genome = tmp_path / "g.fa.gz"
+    with gzip.open(genome, "wt") as handle:
+        handle.write(f">chr1 test\n{chrom[:60]}\n{chrom[60:]}\n")
+    other = "GGGGCCCCAAAATTTTGGGG"
+    hits = genome_hits([SPACER, other], genome)
+    assert sorted(zip(hits["strand"], hits["cut"])) == [("+", 67), ("-", 206)]
+
+    gtf = tmp_path / "a.gtf.gz"
+    rows = [
+        (
+            "chr1",
+            "gene",
+            60,
+            80,
+            'gene_id "G1"; gene_name "GPX4"; gene_type "protein_coding";',
+        ),
+        (
+            "chr1",
+            "exon",
+            60,
+            80,
+            'gene_id "G1"; gene_name "GPX4"; gene_type "protein_coding";',
+        ),
+    ]
+    with gzip.open(gtf, "wt") as handle:
+        for c, f, s, e, a in rows:
+            handle.write(f"{c}\tx\t{f}\t{s}\t{e}\t.\t+\t.\t{a}\n")
+    table = annotate(hits, gtf)
+    assert table.set_index("cut")["site"].to_dict() == {
+        67: "coding_exon",
+        206: "intergenic",
+    }
+
+    mapped = pd.concat(
+        [table.iloc[[0]], pd.DataFrame({"spacer": [other], "site": ["not_in_genome"]})]
+    )
+    assert spacer_labels(mapped) == {SPACER: "GPX4", other: "control:non-targeting"}
+
+
+def test_a_guide_is_called_by_umis_and_share() -> None:
+    umis = pd.DataFrame(
+        {
+            "barcode": ["a", "a", "b", "b", "c"],
+            "spacer": ["s1", "s2", "s1", "s2", "s1"],
+            "umis": [40, 2, 10, 10, 1],
+        }
+    )
+    called = call_guides(umis, min_umis=3, min_fraction=0.2)
+    assert called.to_dict() == {"a": ["s1"], "b": ["s1", "s2"]}

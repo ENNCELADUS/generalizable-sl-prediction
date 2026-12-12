@@ -1,0 +1,206 @@
+"""Guide UMI counts for each cell from raw guide-library reads, and the genome
+target of each spacer (GSE206490, MCF-7 ECCITE-seq; GEO has no guide calls).
+
+ENA keeps one read of each guide fragment of a 10x 5' library. Read 5' to 3', it
+is the reverse complement of the captured molecule: scaffold start, spacer, the
+guide's +1 G, the template-switch oligo, the UMI (10) and the cell barcode (16).
+
+    python -m src.data.builders.guide_reads count --fastq R.fastq.gz \
+        --cells counts.csv.gz --sample rep1 --out guide_umis_rep1.csv.gz
+    python -m src.data.builders.guide_reads map --umis a.csv.gz b.csv.gz \
+        --min-reads 1000 --genome genome.fa.gz --gtf annotation.gtf.gz \
+        --out spacer_genes.csv
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import logging
+import re
+from collections import Counter
+from pathlib import Path
+
+import pandas as pd
+
+SCAFFOLD_RC = "GCTCTAAAAC"  # reverse complement of the scaffold start
+TSO_RC = "CCCATATAAGAAA"  # reverse complement of the 10x 5' template-switch oligo
+_COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
+
+
+def reverse_complement(sequence: str) -> str:
+    return sequence.translate(_COMPLEMENT)[::-1]
+
+
+def parse_read(read: str) -> tuple[str, str, str] | None:
+    """(cell barcode, UMI, spacer) of one read, or None when a part is missing."""
+    start = read.find(SCAFFOLD_RC)
+    if start < 0:
+        return None
+    start += len(SCAFFOLD_RC)
+    tso = read.find(TSO_RC, start)
+    if tso < 0:
+        return None
+    segment = read[start:tso]
+    if segment.endswith("C"):  # the guide's +1 G
+        segment = segment[:-1]
+    tail = read[tso + len(TSO_RC) :]
+    if len(tail) < 26 or not segment:
+        return None
+    return (
+        reverse_complement(tail[10:26]),
+        reverse_complement(tail[:10]),
+        reverse_complement(segment),
+    )
+
+
+def count(fastq: Path, cells: set[str]) -> pd.DataFrame:
+    """UMIs and reads of each (cell, spacer); barcodes must match a cell exactly."""
+    molecules: set[tuple[str, str, str]] = set()
+    reads: Counter = Counter()
+    seen = parsed = 0
+    with gzip.open(fastq, "rt") as handle:
+        for i, line in enumerate(handle):
+            if i % 4 != 1:
+                continue
+            seen += 1
+            parts = parse_read(line.strip())
+            if parts is None or parts[0] not in cells:
+                continue
+            parsed += 1
+            molecules.add(parts)
+            reads[(parts[0], parts[2])] += 1
+    logging.info("%s: %d reads, %d in a cell with all parts", fastq, seen, parsed)
+    umis = Counter((cell, spacer) for cell, _, spacer in molecules)
+    table = pd.DataFrame(
+        [
+            (cell, spacer, n, reads[(cell, spacer)])
+            for (cell, spacer), n in umis.items()
+        ],
+        columns=["barcode", "spacer", "umis", "reads"],
+    )
+    return table.sort_values(["barcode", "umis"], ascending=[True, False])
+
+
+def _genome(path: Path):
+    name, chunks = None, []
+    with gzip.open(path, "rt") as handle:
+        for line in handle:
+            if line.startswith(">"):
+                if name is not None:
+                    yield name, "".join(chunks).upper()
+                name, chunks = line[1:].split()[0], []
+            else:
+                chunks.append(line.strip())
+    if name is not None:
+        yield name, "".join(chunks).upper()
+
+
+def genome_hits(spacers: list[str], genome: Path) -> pd.DataFrame:
+    """Every exact genome site of each spacer with an NGG PAM, on either strand."""
+    rows = []
+    for chrom, sequence in _genome(genome):
+        for spacer in spacers:
+            for strand, probe in (("+", spacer), ("-", reverse_complement(spacer))):
+                for match in re.finditer(f"(?={probe})", sequence):
+                    at = match.start()
+                    if strand == "+":
+                        pam = sequence[at + len(probe) : at + len(probe) + 3]
+                        cut = at + len(probe) - 3
+                    else:
+                        pam = reverse_complement(sequence[max(at - 3, 0) : at])
+                        cut = at + 3
+                    if re.fullmatch("[ACGT]GG", pam):
+                        rows.append((spacer, chrom, cut, strand))
+        logging.info("searched %s", chrom)
+    return pd.DataFrame(rows, columns=["spacer", "chrom", "cut", "strand"])
+
+
+def _genes(gtf: Path) -> pd.DataFrame:
+    table = pd.read_csv(
+        gtf,
+        sep="\t",
+        comment="#",
+        header=None,
+        usecols=[0, 2, 3, 4, 8],
+        names=["chrom", "feature", "start", "end", "attributes"],
+    )
+    table = table[table["feature"].isin(["gene", "exon"])]
+    for key in ("gene_id", "gene_name", "gene_type"):
+        table[key] = table["attributes"].str.extract(f'{key} "([^"]+)"')[0]
+    return table.drop(columns="attributes")
+
+
+def annotate(hits: pd.DataFrame, gtf: Path) -> pd.DataFrame:
+    """The gene of each cut site: an exon of a protein-coding gene first, then any
+    exon, then any gene body; empty when none holds it."""
+    features = _genes(gtf)
+    rows = []
+    for spacer, chrom, cut, strand in hits.itertuples(index=False):
+        here = features[
+            (features["chrom"] == chrom)
+            & (features["start"] <= cut + 1)
+            & (features["end"] >= cut + 1)
+        ]
+        for rank, chosen in enumerate(
+            (
+                here[
+                    (here["feature"] == "exon")
+                    & (here["gene_type"] == "protein_coding")
+                ],
+                here[here["feature"] == "exon"],
+                here[here["feature"] == "gene"],
+            )
+        ):
+            if len(chosen):
+                row = chosen.iloc[0]
+                site = ("coding_exon", "exon", "gene_body")[rank]
+                rows.append(
+                    (spacer, chrom, cut, strand, row["gene_name"], row["gene_id"], site)
+                )
+                break
+        else:
+            rows.append((spacer, chrom, cut, strand, "", "", "intergenic"))
+    return pd.DataFrame(
+        rows,
+        columns=["spacer", "chrom", "cut", "strand", "gene_name", "gene_id", "site"],
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    one = sub.add_parser("count")
+    one.add_argument("--fastq", type=Path, required=True)
+    one.add_argument("--cells", type=Path, required=True, help="counts.csv.gz of GEO")
+    one.add_argument("--out", type=Path, required=True)
+    two = sub.add_parser("map")
+    two.add_argument("--umis", type=Path, nargs="+", required=True)
+    two.add_argument("--min-reads", type=int, required=True)
+    two.add_argument("--genome", type=Path, required=True)
+    two.add_argument("--gtf", type=Path, required=True)
+    two.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.command == "count":
+        header = pd.read_csv(args.cells, nrows=0).columns
+        cells = {b.removesuffix("-1") for b in header.astype(str)}
+        count(args.fastq, cells).to_csv(args.out, index=False)
+        return 0
+    reads = (
+        pd.concat(pd.read_csv(p) for p in args.umis).groupby("spacer")["reads"].sum()
+    )
+    spacers = sorted(reads[reads >= args.min_reads].index)
+    logging.info("%d spacers with at least %d reads", len(spacers), args.min_reads)
+    hits = genome_hits(spacers, args.genome)
+    table = annotate(hits, args.gtf)
+    unmapped = sorted(set(spacers) - set(table["spacer"]))
+    table = pd.concat(
+        [table, pd.DataFrame({"spacer": unmapped, "site": "not_in_genome"})]
+    ).merge(reads.rename("reads"), left_on="spacer", right_index=True)
+    table.to_csv(args.out, index=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
