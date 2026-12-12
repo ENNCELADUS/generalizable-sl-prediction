@@ -4,7 +4,8 @@
 <b>Release</b>: <code>data/sl_studies/benchmark_v2/</code> on the H20, rebuilt 2026-12-12 (<a href="../04-sl-ranking-protocol.md#24-rebuilt-sl-benchmark-2026-12-12">SL protocol §24</a>; the original <code>benchmark/</code> folder holds v1).<br>
 <b>Builders</b>: <a href="../../src/data/builders/build_sl_study_benchmark.py"><code>build_sl_study_benchmark</code></a> (labels), <a href="../../src/data/builders/build_sl_split.py"><code>build_sl_split</code></a> (split).<br>
 <b>Tracked inputs</b>: <a href="../../configs/benchmarks/sl_label_rules.csv"><code>sl_label_rules.csv</code></a>, <a href="../../configs/benchmarks/sl_study_tables.csv"><code>sl_study_tables.csv</code></a>, <a href="../../configs/benchmarks/sl_line_identities.csv"><code>sl_line_identities.csv</code></a>, <a href="../../configs/benchmarks/sl_split_placements.csv"><code>sl_split_placements.csv</code></a>.<br>
-<b>Split</b>: <a href="../../configs/benchmarks/cell_line_sl_split.json"><code>cell_line_sl_split.json</code></a> (stage two only).
+<b>Split</b>: <a href="../../configs/benchmarks/cell_line_sl_split.json"><code>cell_line_sl_split.json</code></a> (stage two only).<br>
+<b>Manuscript text</b>: <a href="sl-benchmark-methods.md">sl-benchmark-methods.md</a> (the same method as a paper section, without paths or code).
 </p>
 
 > **Unit of the data.** One row records how one screen classified one gene pair in one cell line. A pair can have
@@ -13,7 +14,7 @@
 
 **Key figures.**
 
-| Level | Studies | Screens | Cell lines | Rows | SL calls | Tested negatives |
+| Level | Studies | Screens | Cell lines | Rows | SL pairs (positives) | Non-SL pairs (negatives) |
 |:--|--:|--:|--:|--:|--:|--:|
 | Label file (`labels.parquet`) | 62 | 612 | 135 | 8,101,917 | — | — |
 | Benchmark (genetic, two classes, basal profile, split) | — | 466 | 77 | — | 102,667 | 6,940,925 |
@@ -62,18 +63,18 @@ examined, with its curation decision.
 
 | Study | Year | Design | Condition | Label rule | Rules | Lines |
 |:--|--:|:--|:--|:--|--:|--:|
-| [Chan2025](https://doi.org/10.1038/s41588-025-02222-1) | 2025 | combinatorial | genetic | authors' call | 1 | 10 |
+| [Chan2025](https://doi.org/10.1038/s41588-025-02222-1) | 2025 | combinatorial | genetic | published hit list | 1 | 10 |
 | [Dede2020](https://doi.org/10.1186/s13059-020-02173-2) | 2020 | combinatorial | genetic | authors' cut | 1 | 3 |
-| [Du2017](https://doi.org/10.1038/nmeth.4286) | 2017 | combinatorial | genetic | authors' call | 1 | 1 |
+| [Du2017](https://doi.org/10.1038/nmeth.4286) | 2017 | combinatorial | genetic | published hit list | 1 | 1 |
 | [Ebright2026](https://doi.org/10.64898/2026.09.24.754062) | 2026 | combinatorial | genetic | authors' cut | 1 | 12 |
 | [EsmaeiliAnvar2024](https://doi.org/10.1038/s41467-024-47795-3) | 2024 | combinatorial | genetic | authors' cut | 1 | 4 |
 | [Fielden2025](https://doi.org/10.1038/s41586-025-08815-4) | 2025 | combinatorial | genetic | authors' cut | 2 | 3 |
-| [Flister2025_genomewide](https://doi.org/10.1016/j.celrep.2025.116512) | 2025 | combinatorial | genetic | authors' call | 1 | 2 |
-| [Flister2025_hybrid](https://doi.org/10.1016/j.celrep.2025.116512) | 2025 | combinatorial | genetic | authors' call | 1 | 20 |
+| [Flister2025_genomewide](https://doi.org/10.1016/j.celrep.2025.116512) | 2025 | combinatorial | genetic | published hit list | 1 | 2 |
+| [Flister2025_hybrid](https://doi.org/10.1016/j.celrep.2025.116512) | 2025 | combinatorial | genetic | published hit list | 1 | 20 |
 | [Fong2024](https://doi.org/10.1038/s41588-024-01971-9) | 2024 | combinatorial | genetic | authors' cut | 1 | 7 |
-| [GonatopoulosPournatzis2020](https://doi.org/10.1038/s41587-020-0437-z) | 2020 | combinatorial | genetic | authors' call | 1 | 2 |
-| [Han2017](https://doi.org/10.1038/nbt.3834) | 2017 | combinatorial | genetic | authors' call | 1 | 1 |
-| [Harle2025](https://doi.org/10.1186/s13059-025-03737-w) | 2025 | combinatorial | genetic | authors' call | 1 | 26 |
+| [GonatopoulosPournatzis2020](https://doi.org/10.1038/s41587-020-0437-z) | 2020 | combinatorial | genetic | published hit list | 1 | 2 |
+| [Han2017](https://doi.org/10.1038/nbt.3834) | 2017 | combinatorial | genetic | published hit list | 1 | 1 |
+| [Harle2025](https://doi.org/10.1186/s13059-025-03737-w) | 2025 | combinatorial | genetic | published hit list | 1 | 26 |
 | [Hayward2026](https://doi.org/10.1038/s41587-026-03339-2) | 2026 | combinatorial | genetic | authors' cut | 1 | 2 |
 | [Horlbeck2018](https://doi.org/10.1016/j.cell.2018.06.010) | 2018 | combinatorial | genetic | authors' cut | 1 | 2 |
 | [Ito2021](https://doi.org/10.1038/s41588-021-00967-z) | 2021 | combinatorial | genetic | published benchmark rule | 1 | 11 |
@@ -82,48 +83,48 @@ examined, with its curation decision.
 | [Najm2018](https://doi.org/10.1038/nbt.4048) | 2018 | combinatorial | genetic | FDR < 0.05 (project) | 2 | 6 |
 | [Najm2023](https://doi.org/10.1038/s41467-023-36150-7) | 2023 | combinatorial | genetic | FDR < 0.05 (project); authors' cut | 3 | 7 |
 | [Nebenfuehr2026](https://doi.org/10.1016/j.celrep.2025.116850) | 2026 | combinatorial | genetic, treatment | authors' cut | 2 | 1 |
-| [Parrish2021](https://doi.org/10.1016/j.celrep.2021.109597) | 2021 | combinatorial | genetic | authors' call | 1 | 2 |
+| [Parrish2021](https://doi.org/10.1016/j.celrep.2021.109597) | 2021 | combinatorial | genetic | published hit list | 1 | 2 |
 | [Rosenbluh2016](https://doi.org/10.1016/j.cels.2016.09.001) | 2016 | combinatorial | genetic | authors' cut | 1 | 4 |
-| [Shen2017](https://doi.org/10.1038/nmeth.4225) | 2017 | combinatorial | genetic | authors' call | 1 | 3 |
+| [Shen2017](https://doi.org/10.1038/nmeth.4225) | 2017 | combinatorial | genetic | published hit list | 1 | 3 |
 | [Tang2022](https://doi.org/10.1016/j.xpro.2022.101556) | 2022 | combinatorial | genetic | authors' cut | 1 | 1 |
-| [Thompson2021](https://doi.org/10.1038/s41467-021-21478-9) | 2021 | combinatorial | genetic | authors' call | 1 | 3 |
+| [Thompson2021](https://doi.org/10.1038/s41467-021-21478-9) | 2021 | combinatorial | genetic | published hit list | 1 | 3 |
 | [Wong2016](https://doi.org/10.1073/pnas.1517883113) | 2016 | combinatorial | genetic | authors' cut | 1 | 1 |
-| [Zhang2026](https://doi.org/10.1016/j.bbamcr.2025.120070) | 2026 | anchor, combinatorial | genetic | authors' call | 2 | 5 |
-| [Zhao2018](https://doi.org/10.1016/j.molcel.2018.01.017) | 2018 | combinatorial | genetic | authors' call | 1 | 2 |
+| [Zhang2026](https://doi.org/10.1016/j.bbamcr.2025.120070) | 2026 | anchor, combinatorial | genetic | published hit list | 2 | 5 |
+| [Zhao2018](https://doi.org/10.1016/j.molcel.2018.01.017) | 2018 | combinatorial | genetic | published hit list | 1 | 2 |
 | Adhikari2018 | 2018 | anchor | gain | authors' cut | 3 | 1 |
 | Alborzinia2023 | 2023 | anchor | genetic | FDR < 0.05 (project) | 2 | 2 |
 | [Amitzi2024](https://doi.org/10.1093/g3journal/jkae052) | 2024 | anchor | genetic | authors' cut | 1 | 1 |
 | [Aregger2020](https://doi.org/10.1038/s42255-020-0211-z) | 2020 | anchor | genetic | authors' cut | 8 | 1 |
-| Baxter2023 | 2023 | anchor | genetic | authors' call | 1 | 1 |
+| Baxter2023 | 2023 | anchor | genetic | published hit list | 1 | 1 |
 | Benslimane2021 | 2021 | anchor | genetic, treatment | authors' cut | 2 | 1 |
-| Billmann2026 | 2026 | anchor | genetic | authors' call | 1 | 1 |
-| [Chai2020](https://doi.org/10.1016/j.brainres.2019.146601) | 2020 | anchor | genetic | authors' call | 1 | 1 |
+| Billmann2026 | 2026 | anchor | genetic | published hit list | 1 | 1 |
+| [Chai2020](https://doi.org/10.1016/j.brainres.2019.146601) | 2020 | anchor | genetic | published hit list | 1 | 1 |
 | Clements2020 | 2020 | anchor | treatment | FDR < 0.05 (project) | 2 | 1 |
 | Dhoonmoon2020 | 2020 | anchor | genetic | authors' cut | 1 | 1 |
 | Drainas2020 | 2020 | anchor | genetic | FDR < 0.05 (project) | 1 | 1 |
-| Feng2022 | 2022 | anchor | genetic | authors' call | 13 | 1 |
+| Feng2022 | 2022 | anchor | genetic | published hit list | 13 | 1 |
 | [Feng2024_2](https://doi.org/10.1101/2024.02.27.582393) | 2024 | anchor | genetic | authors' cut | 2 | 1 |
 | Hill2019 | 2019 | anchor | genetic | authors' cut | 5 | 1 |
 | [Jung2022](https://doi.org/10.1101/2022.05.26.493623) | 2022 | anchor | genetic | FDR < 0.05 (project) | 1 | 1 |
 | [Koferle2022](https://doi.org/10.1016/j.celrep.2022.110636) | 2022 | anchor | genetic | authors' cut | 1 | 7 |
 | [Ku2020](https://doi.org/10.1038/s41467-020-16078-y) | 2020 | anchor, combinatorial | gain, genetic | authors' cut | 3 | 1 |
-| Liang2020 | 2020 | anchor | genetic | authors' call | 1 | 1 |
+| Liang2020 | 2020 | anchor | genetic | published hit list | 1 | 1 |
 | Liu2019 | 2019 | anchor | treatment | authors' cut | 1 | 1 |
 | [Maric2025](https://doi.org/10.1038/s41467-025-63349-7) | 2025 | anchor | genetic | FDR fallback | 1 | 1 |
 | [Mengwasser2019](https://doi.org/10.1016/j.molcel.2018.11.008) | 2019 | anchor | genetic | authors' cut | 4 | 2 |
-| [Neggers2020](https://doi.org/10.1016/j.celrep.2020.108493) | 2020 | anchor | genetic | authors' call | 1 | 1 |
-| Park2023 | 2023 | anchor | treatment | authors' call | 2 | 2 |
-| [Schick2019](https://doi.org/10.1038/s41588-019-0477-9) | 2019 | anchor | genetic | authors' call | 22 | 1 |
-| [SchootUiterkamp2026](https://doi.org/10.1038/s41467-026-79311-0) | 2026 | anchor | genetic | authors' call | 1 | 1 |
+| [Neggers2020](https://doi.org/10.1016/j.celrep.2020.108493) | 2020 | anchor | genetic | published hit list | 1 | 1 |
+| Park2023 | 2023 | anchor | treatment | published hit list | 2 | 2 |
+| [Schick2019](https://doi.org/10.1038/s41588-019-0477-9) | 2019 | anchor | genetic | published hit list | 22 | 1 |
+| [SchootUiterkamp2026](https://doi.org/10.1038/s41467-026-79311-0) | 2026 | anchor | genetic | published hit list | 1 | 1 |
 | [SeguraBayona2026](https://doi.org/10.1038/s41594-026-01827-2) | 2026 | anchor | genetic | FDR < 0.05 (project) | 2 | 2 |
-| Tuano2023 | 2023 | anchor | treatment | authors' call | 10 | 2 |
+| Tuano2023 | 2023 | anchor | treatment | published hit list | 10 | 2 |
 | van2021 | 2021 | anchor | genetic, treatment | authors' cut | 4 | 2 |
 | [van2023_2](https://doi.org/10.1093/nar/gkad756) | 2023 | anchor | genetic | authors' cut | 3 | 2 |
-| Vichas2021 | 2021 | anchor | gain | authors' call | 3 | 1 |
-| [Vizeacoumar2013](https://doi.org/10.1038/msb.2013.54) | 2013 | anchor | gain, genetic | authors' call | 5 | 1 |
-| [Wang2017_2](https://doi.org/10.1016/j.cell.2017.01.013) | 2017 | anchor | group | authors' call | 1 | 6 |
+| Vichas2021 | 2021 | anchor | gain | published hit list | 3 | 1 |
+| [Vizeacoumar2013](https://doi.org/10.1038/msb.2013.54) | 2013 | anchor | gain, genetic | published hit list | 5 | 1 |
+| [Wang2017_2](https://doi.org/10.1016/j.cell.2017.01.013) | 2017 | anchor | group | published hit list | 1 | 6 |
 | [Zhang2023](https://doi.org/10.1101/2023.08.31.555634) | 2023 | anchor | gain | authors' cut | 2 | 1 |
-| [Zimmermann2018](https://doi.org/10.1038/s41586-018-0291-z) | 2018 | anchor | treatment | authors' call | 3 | 3 |
+| [Zimmermann2018](https://doi.org/10.1038/s41586-018-0291-z) | 2018 | anchor | treatment | published hit list | 3 | 3 |
 
 </details>
 
@@ -169,7 +170,7 @@ Each rule gives the label by the first method that the study supports:
 
 | Rule kind | Rules | Method |
 |:--|--:|:--|
-| Authors' call | 78 | The study's own list of SL hits. |
+| Published hit list | 78 | The study's own list of SL hits. |
 | Authors' cut | 57 | The study's own score and FDR thresholds, applied to its table. |
 | Project rule | 11 | FDR < 0.05 in the SL direction of the score. |
 | Published benchmark rule | 2 | The cut of a published benchmark on the same data (Kebabci 2026: GEMINI score and log fold change; Ito 2021, Klingbeil 2024). |
@@ -178,19 +179,19 @@ Each rule gives the label by the first method that the study supports:
 Each row gets one of three values:
 
 <dl>
-<dt><code>1</code>: called SL</dt><dd>The pair meets the screen's rule.</dd>
-<dt><code>0</code>: tested, no SL call</dt><dd>The screen tested the pair and the rule gives a negative. A zero does not prove that no interaction exists.</dd>
-<dt>missing: unresolved</dt><dd>The row stays for inspection (<code>unlabelled_reason</code>) and is not used to fit or to score. An untested pair gets no row.</dd>
+<dt><code>1</code>: SL pair (positive)</dt><dd>The pair meets the screen's rule.</dd>
+<dt><code>0</code>: non-SL pair (negative)</dt><dd>The screen tested the pair and the rule gives a negative. A zero does not prove that no interaction exists.</dd>
+<dt>missing: unresolved pair</dt><dd>The row stays for inspection (<code>unlabelled_reason</code>) and is not used to fit or to score. An untested pair gets no row.</dd>
 </dl>
 
 Where a study marks a gene as lethal alone, the reader leaves that gene's negatives unlabelled. The sign of the score
 depends on the comparison, so each rule records its SL direction (`sl_direction`).
 
 *Examples.*
-- **Billmann 2026 (HAP1 GI map).** The label is the study's call of a negative GI (|qGI| > 0.3 and FDR < 0.1). The row
+- **Billmann 2026 (HAP1 GI map).** The label is the study's classification of a negative GI (|qGI| > 0.3 and FDR < 0.1). The row
   keeps the qGI score and its FDR.
 - **Schoot Uiterkamp 2026 (TRIP13 anchor).** Sheet S1A gives the tested genes; sheet S1C lists 46 SL hits. The reader
-  uses these calls and leaves the score and FDR empty. The text of the paper reverses the SL and synthetic-viable
+  uses this hit list and leaves the score and FDR empty. The text of the paper reverses the SL and synthetic-viable
   counts, so the workbook sets the labels.
 - **Maric 2025 (EXO1 anchor in eHAP).** The study compares wild type with EXO1 knockout, and a positive log fold
   change means depletion in the knockout. The day-6 sheet has only selected genes, so the reader uses the complete
@@ -229,7 +230,7 @@ the reader leaves both pairs unlabelled.
 
 Billmann 2026 supplements the other HAP1 studies. The builder drops a Billmann row when another study tested the same
 unordered pair in HAP1, even if that study's label is missing. This removes **180,055 rows** and keeps
-**5,120,174**. The map thus adds pairs but no second label to a pair. Other studies keep their separate calls, also
+**5,120,174**. The map thus adds pairs but no second label to a pair. Other studies keep their separate labels, also
 when they disagree.
 
 ### 3.8 Output
@@ -246,14 +247,14 @@ when they disagree.
 
 The basal profile describes the unperturbed parental line. The task therefore keeps the **genetic** screens: loss of
 function in the parental line. It drops screens under a drug or irradiation, screens with an activating anchor, and
-calls that a study copied from a group of lines.
+hits that a study copied from a group of lines.
 
 | Condition | Screens | With both classes | SL pairs |
 |:--|--:|--:|--:|
 | **Genetic (kept)** | **570** | **522** | **110,457** |
 | Drug or irradiation | 25 | 24 | 11,429 |
 | Activating anchor | 11 | 11 | 1,208 |
-| Call copied from a group of lines | 6 | 6 | 30 |
+| Hits copied from a group of lines | 6 | 6 | 30 |
 
 ### 4.2 Classes and lines
 
@@ -285,7 +286,7 @@ Each line is in one of two groups: **with GeneEffect** (stage one's fit reads it
 **without GeneEffect**. The results are reported on two test sets: all 16 test lines, and the 5 test lines without
 GeneEffect.
 
-| Side | Lines | Without GeneEffect | Screens | SL pairs | Share of SL pairs | Tested negatives |
+| Side | Lines | Without GeneEffect | Screens | SL pairs | Share of SL pairs | Non-SL pairs |
 |:--|--:|--:|--:|--:|--:|--:|
 | Training | 44 | 3 | 404 | 94,359 | 91.9% | 6,446,011 |
 | Validation | 17 | 5 | 30 | 4,736 | 4.6% | 191,533 |
@@ -297,7 +298,7 @@ MCF10A). Do not compare validation scores across the rebuild.
 <details>
 <summary><b>Table S2.</b> The 77 lines of the benchmark. "3 of 4" means that the benchmark keeps 3 of the line's 4 screens. Counts are over the kept screens. Every line has a prepared basal profile.</summary>
 
-| Line | ID | Lineage | Side | GeneEffect | Screens (kept) | SL pairs | Negatives | SL rate (%) | Studies |
+| Line | ID | Lineage | Side | GeneEffect | Screens (kept) | SL pairs | Non-SL pairs | SL fraction (%) | Studies |
 |:--|:--|:--|:--|:--|--:|--:|--:|--:|:--|
 | HAP1 | `ACH-002475` | Myeloid | train | yes | 310 of 330 | 67,835 | 5,213,398 | 1.28 | Amitzi2024, Aregger2020, Billmann2026, GonatopoulosPournatzis2020, Schick2019 |
 | eHAP | `SL-Nebenfuehr2026-eHAP` | Myeloid | train | no | 4 of 5 | 6,572 | 154,822 | 4.07 | Maric2025, Nebenfuehr2026, SeguraBayona2026 |
@@ -381,18 +382,19 @@ MCF10A). Do not compare validation scores across the rebuild.
 
 ## 6. Use of the labels
 
-Validation and test always use the original calls (`label`). The training side can use more than the binary label:
+Validation and test always use the original binary labels (`label`). The training side can use more than the binary label:
 the default's soft target ranks each row's score inside its class in its screen, and a row without a usable score
 keeps its binary label ([`row_values.py`](../../src/experiments/sl/row_values.py); objective and row weights in
 SL protocol §20). Validation selects the model, and test is scored once (SL protocol §3; metrics and results on the
-[model status page](../../model-status.html)).
+[model status page](../../model-status.html)). The metric rules (per screen, then study, line and set) are in
+[the methods text, Section 7](sl-benchmark-methods.md#7-evaluation-metrics).
 
 *Worked example.* Hayward's MCF10A screen adds 26,611 validation pairs. A negative integrated interaction z-score and
-a negative-tail FDR below 0.10 give 974 SL calls; the other 25,637 pairs are negatives.
+a negative-tail FDR below 0.10 give 974 SL pairs; the other 25,637 pairs are non-SL pairs.
 
 ## 7. Known limitations
 
-- **Negatives are not proven.** A `0` means that the screen tested the pair and made no SL call.
+- **Negatives are not proven.** A `0` means that the screen tested the pair and did not identify it as an SL hit.
 - **Labels conflict between screens.** A pair can be SL in one screen and negative in another, also in the same line.
   Both rows stay; the model handles the conflict.
 - **HAP1 dominates the training side.** HAP1 holds 67,835 of the 94,359 training SL pairs (72%).
