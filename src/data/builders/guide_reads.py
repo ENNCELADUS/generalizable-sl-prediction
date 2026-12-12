@@ -104,11 +104,11 @@ def _search(item: tuple[str, str, list[str]]) -> list[tuple]:
     rows = []
     for spacer in spacers:
         for strand, probe in (("+", spacer), ("-", reverse_complement(spacer))):
-            at, found = sequence.find(probe), 0
+            sites = []
+            at = sequence.find(probe)
             while at >= 0:
-                found += 1
-                if found > MAX_SITES:
-                    rows.append((spacer, chrom, -1, strand, "many"))
+                if len(sites) == MAX_SITES:
+                    sites = [(spacer, chrom, -1, strand, "many")]
                     break
                 if strand == "+":
                     pam = sequence[at + len(probe) : at + len(probe) + 3]
@@ -116,8 +116,9 @@ def _search(item: tuple[str, str, list[str]]) -> list[tuple]:
                 else:
                     pam = reverse_complement(sequence[max(at - 3, 0) : at])
                     cut = at + 3
-                rows.append((spacer, chrom, cut, strand, pam))
+                sites.append((spacer, chrom, cut, strand, pam))
                 at = sequence.find(probe, at + 1)
+            rows += sites
     return rows
 
 

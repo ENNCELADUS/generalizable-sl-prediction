@@ -76,8 +76,13 @@ def test_spacers_map_to_the_gene_at_their_cut_site(tmp_path: Path) -> None:
         ("+", 67, "TGG"),
         ("-", 206, "TGG"),
     ]
-    run = genome_hits(["A" * 19], genome)  # 109 sites in the A run
-    assert run[["cut", "pam"]].values.tolist() == [[-1, "many"]]
+    run = genome_hits(
+        ["A" * 19], genome
+    )  # the A run, and the T run on the minus strand
+    assert sorted(run[["strand", "cut", "pam"]].values.tolist()) == [
+        ["+", -1, "many"],
+        ["-", -1, "many"],
+    ]
 
     gtf = tmp_path / "a.gtf.gz"
     rows = [
