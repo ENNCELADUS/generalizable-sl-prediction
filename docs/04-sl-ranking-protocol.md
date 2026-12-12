@@ -2620,8 +2620,8 @@ labelled it in a training line), mean of three seeds; lines in parentheses.
 
 | Model | New pairs, validation (7) | New pairs, test (9) | Label agrees, validation (15) | Label agrees, test (13) |
 | --- | ---: | ---: | ---: | ---: |
-| Default, trained on `benchmark_v2` | **0.446** | **0.411** | **0.697** | **0.788** |
-| Default, trained on `benchmark_v3` | 0.392 | **0.411** | 0.696 | 0.780 |
+| Default, trained on `benchmark_v2` | **0.446** | **0.411** | 0.696 | **0.788** |
+| Default, trained on `benchmark_v3` | 0.392 | **0.411** | **0.697** | 0.780 |
 
 - **No gain and no loss.** Every interval holds 0; the run repeats the label arm of `feat/gi-definition` §21.6
   (−0.003 / +0.001 there).
