@@ -426,8 +426,20 @@ def build_dataset(
         & (obs["perturbation_class"] != "unassigned").to_numpy()
     )
     _verify(tmp, len(obs), total, pseudo, obs.loc[included, "n_umi"].sum())
+    # A profile of a few cells is noise; its cells stay in the cells file.
+    minimum = int(config["pseudobulk_min_cells"])
+    kept = (pseudo.obs["perturbation"] == "control").to_numpy() | (
+        pseudo.obs["n_cells"].to_numpy() >= minimum
+    )
+    pseudo.uns["pseudobulk_min_cells"] = minimum
+    pseudo.uns["profiles_below_min_cells"] = int((~kept).sum())
+    pseudo.uns["cells_in_profiles_below_min_cells"] = int(
+        pseudo.obs.loc[~kept, "n_cells"].sum()
+    )
+    pseudo = pseudo[kept].copy()
     tmp.rename(cells_path)
-    pseudo.write_h5ad(bulk_path)  # last: its presence marks a dataset as built
+    # last: its presence marks a dataset as built
+    pseudo.write_h5ad(bulk_path, compression="gzip")
     return {"dataset": name, "cells": len(obs), "genes": len(var)}
 
 

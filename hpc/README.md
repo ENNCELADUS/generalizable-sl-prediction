@@ -899,6 +899,21 @@ for W in 1 2; do OMP_NUM_THREADS=16 .venv-tx1/bin/python -m src.data.builders.bu
   --wave $W --second-source $P --output-dir $O; done > outputs/launches/second_sources.log 2>&1
 ```
 
+## Perturb-seq collection
+
+The collection ([card](../docs/data/perturbseq.md)) is built on CPU from the deposits listed in
+`configs/data/perturbseq_sources.json` (paths, URLs, published MD5s). One process for each large dataset; each writes
+`data/perturbseq/v1/cells/<dataset>.h5ad`, then `pseudobulk/<dataset>.h5ad` last, and skips a dataset whose pseudobulk
+file exists (`--rebuild` builds it again). `summary` writes `datasets.csv`, `perturbations.parquet` and `coverage.md`;
+`checksums` writes `source_checksums.csv` and fails on a published MD5 that does not match.
+
+```bash
+B=".venv-tx1/bin/python -m src.data.builders.build_perturbseq --spec configs/data/perturbseq_sources.json --root /2023533015/VCC_Project"
+OMP_NUM_THREADS=4 nohup $B build --dataset replogle2022_k562_gwps > outputs/launches/perturbseq_build_replogle2022_k562_gwps.log 2>&1 &
+$B summary
+$B checksums
+```
+
 ## Configuration and inputs
 
 All configuration fields are explicit in `configs/geneeffect_joint.yaml`; unknown or

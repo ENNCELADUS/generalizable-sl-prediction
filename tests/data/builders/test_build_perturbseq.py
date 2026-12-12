@@ -41,6 +41,7 @@ def _world(root: Path) -> dict:
         "hgnc": "hgnc.txt",
         "depmap_model": "Model.csv",
         "target_sum": 10000,
+        "pseudobulk_min_cells": 5,
         "out": "out",
         "datasets": {},
     }

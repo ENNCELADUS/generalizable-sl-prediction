@@ -2,6 +2,7 @@
  "hgnc": "data/sl_dependency_v0/raw/horlbeck_2018/hgnc_complete_set_20260722.txt",
  "depmap_model": "data/sl_dependency_v0/raw/depmap_26q1/Model.csv",
  "target_sum": 10000,
+ "pseudobulk_min_cells": 5,
  "out": "data/perturbseq/v1",
  "datasets": {
   "replogle2022_k562_gwps": {

@@ -34,6 +34,8 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `build_extra_bulk_lines`: Build configs/benchmarks/extra_bulk_lines_26Q1.json from the 26Q1 files (docs/data/extra-bulk-lines-26q1.md).
 - `build_extra_single_cell_lines`: The frozen single-cell identity map and the extra single-cell membership built from it (docs/data/single-cell-atlas-search.md).
 - `build_extra_single_cell_sources`: Build the extra single-cell lines' raw-UMI h5ad from their public deposits, one wave of ``configs/data/extra_single_cell_sources_26Q1.json`` per run.
+- `build_perturbseq`: Build the Perturb-seq collection (docs/data/perturbseq.md) from ``configs/data/perturbseq_sources.json``: one raw-UMI cell file and one pseudobulk response file for each dataset, with standard gene, line and perturbation columns, then its summary and source checksums.
+- `perturbseq_readers`: One reader for each deposit form of the Perturb-seq collection; a reader gives the source gene table and chunks of per-cell labels and counts.
 - `build_sl_screen_benchmark`: Build the SL screen benchmark (docs/data/sl-benchmark.html, blueprint §5).
 - `build_sl_split`: Build the SL split from the final split and the multi-study SL benchmark's lists; a reviewed placement (``configs/benchmarks/sl_split_placements.csv``) keeps a line and its patient on the training side.
 - `build_sl_study_benchmark`: Build the multi-study SL benchmark's labels from configs/benchmarks/sl_label_rules.csv (docs/data/sl-benchmark.html); a `SUPPLEMENTS` study (Billmann 2026) drops the pairs that another study labels in the same line.
