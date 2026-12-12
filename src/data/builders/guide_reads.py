@@ -96,13 +96,20 @@ def _genome(path: Path):
         yield name, "".join(chunks).upper()
 
 
+MAX_SITES = 20  # per chromosome; a spacer above it (a base run, a repeat) is no guide
+
+
 def _search(item: tuple[str, str, list[str]]) -> list[tuple]:
     chrom, sequence, spacers = item
     rows = []
     for spacer in spacers:
         for strand, probe in (("+", spacer), ("-", reverse_complement(spacer))):
-            at = sequence.find(probe)
+            at, found = sequence.find(probe), 0
             while at >= 0:
+                found += 1
+                if found > MAX_SITES:
+                    rows.append((spacer, chrom, -1, strand, "many"))
+                    break
                 if strand == "+":
                     pam = sequence[at + len(probe) : at + len(probe) + 3]
                     cut = at + len(probe) - 3
@@ -117,10 +124,15 @@ def _search(item: tuple[str, str, list[str]]) -> list[tuple]:
 def genome_hits(spacers: list[str], genome: Path, processes: int = 1) -> pd.DataFrame:
     """Every exact genome site of each spacer on either strand, with the three bases
     after it (``pam``; NGG for a designed site, other bases for a guide read that
-    lost its last base). ``cut`` is 0-based, 3 bases from the PAM side."""
+    lost its last base). ``cut`` is 0-based, 3 bases from the PAM side. A spacer
+    with more than ``MAX_SITES`` sites on a chromosome gets one row there with
+    ``pam`` "many" and ``cut`` -1."""
     items = ((chrom, sequence, spacers) for chrom, sequence in _genome(genome))
     with Pool(processes) as pool:
-        rows = [row for part in pool.imap(_search, items) for row in part]
+        rows = []
+        for part in pool.imap(_search, items):
+            rows += part
+            logging.info("searched %s", part[0][1] if part else "a sequence")
     return pd.DataFrame(rows, columns=["spacer", "chrom", "cut", "strand", "pam"])
 
 
@@ -172,6 +184,9 @@ def annotate(hits: pd.DataFrame, gtf: Path) -> pd.DataFrame:
     features = _genes(gtf)
     rows = []
     for spacer, chrom, cut, strand, pam in hits.itertuples(index=False):
+        if pam == "many":
+            rows.append((spacer, chrom, cut, strand, pam, "", "", "many_sites"))
+            continue
         here = features[
             (features["chrom"] == chrom)
             & (features["start"] <= cut + 1)

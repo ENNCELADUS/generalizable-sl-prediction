@@ -890,9 +890,12 @@ def mixseq_pools(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
 def guide_labels(table: pd.DataFrame) -> dict[str, str]:
     """The label of each guide of a ``guide_reads map`` table: the gene where its
     spacers cut, a non-targeting control when none is in the genome, a cutting
-    control when they cut outside any gene. Fails when a guide cuts in two genes."""
+    control when they cut outside any gene. A guide with a spacer at many sites
+    gets no label. Fails when a guide cuts in two genes."""
     labels = {}
     for guide, rows in table.groupby("guide"):
+        if "many_sites" in set(rows["site"]):
+            continue
         genes = set(rows["gene_name"].dropna()) - {""}
         if len(genes) > 1:
             raise ValueError(f"guide {guide} cuts in {sorted(genes)}")
@@ -923,6 +926,7 @@ def eccite_guide_umis(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     spacers = pd.read_csv(root / spec["spacers"])
     labels_of = guide_labels(spacers)
     guide_of = spacers.drop_duplicates("spacer").set_index("spacer")["guide"]
+    guide_of = guide_of[guide_of.isin(labels_of)]
     genes = None
     for sample in spec["samples"]:
         features = _tsv(root / sample["features"])

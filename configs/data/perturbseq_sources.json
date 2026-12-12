@@ -3051,6 +3051,54 @@
      "cellosaurus_id": "CVCL_6543"
     }
    }
+  },
+  "gse206490_mcf7": {
+   "study": "GEO GSE206490 (MCF-7 ECCITE-seq, frameshift-driven guide design); guide calls made from the raw guide reads",
+   "accession": "GEO GSE206490; SRA PRJNA851065",
+   "modality": "CRISPRko",
+   "reader": "eccite_guide_umis",
+   "samples": [
+    {
+     "batch": "rep1",
+     "counts": "data/perturbseq/raw/gse206490/GSE206490_RAW/GSM6255273_rep1_counts.csv.gz",
+     "features": "data/perturbseq/raw/gse206490/GSE206490_RAW/GSM6255273_rep1_features.tsv.gz",
+     "umis": "data/perturbseq/raw/gse206490/derived/guide_umis_rep1.csv.gz"
+    },
+    {
+     "batch": "rep2",
+     "counts": "data/perturbseq/raw/gse206490/GSE206490_RAW/GSM6255275_rep2_counts.csv.gz",
+     "features": "data/perturbseq/raw/gse206490/GSE206490_RAW/GSM6255275_rep2_features.tsv.gz",
+     "umis": "data/perturbseq/raw/gse206490/derived/guide_umis_rep2.csv.gz"
+    }
+   ],
+   "spacers": "data/perturbseq/raw/gse206490/derived/spacer_genes.csv",
+   "min_umis": "TBD",
+   "min_fraction": "TBD",
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/perturbseq/raw/gse206490/GSE206490_RAW.tar",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE206490&format=file",
+     "md5": null
+    },
+    {
+     "path": "data/perturbseq/raw/gse206490/sra/SRR19754372.fastq.gz",
+     "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR197/072/SRR19754372/SRR19754372.fastq.gz",
+     "md5": "8383e4ea7e102418d182f4d5ef45fe61"
+    },
+    {
+     "path": "data/perturbseq/raw/gse206490/sra/SRR19754371.fastq.gz",
+     "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR197/071/SRR19754371/SRR19754371.fastq.gz",
+     "md5": "efd026762701863bd3d8a967895f2ee9"
+    }
+   ],
+   "cell_lines": {
+    "MCF7": {
+     "name": "MCF-7",
+     "depmap_model_id": "ACH-000019",
+     "cellosaurus_id": "CVCL_0031"
+    }
+   }
   }
  }
 }
