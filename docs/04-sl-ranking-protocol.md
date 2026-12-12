@@ -2634,3 +2634,31 @@ labelled it in a training line), mean of three seeds; lines in parentheses.
   study seldom calls them SL; a negative GI in HAP1 is seldom the SL call of another line's screen.
 - **Configs.** The SL configs keep `benchmark_v2` (their runs and the default's numbers are on it); a config that
   trains on the map names `benchmark_v3`.
+
+## 24. Rebuilt SL benchmark (2026-12-12)
+
+Use `data/sl_studies/benchmark_v2/labels.parquet`. The original `benchmark/` (v1) is unchanged.
+The names in §23 refer to the retired builds. Commit `5fc8e81c` holds their comparison configs.
+The rebuilt v2 preserves all 8,011,812 rows of the former v3, including Billmann. The builder at
+`5df6bafd` added 90,105 rows with 1,895 SL calls. The total is 8,101,917 rows across 612 screens.
+
+| Study and source | Line | Side | Rows | SL | Rule |
+|---|---|---|---:|---:|---|
+| [Hayward](https://doi.org/10.1038/s41587-026-03339-2), Table 3-3 | MCF10A | Validation | 26,611 | 974 | Integrated GI z below 0 and negative FDR below 0.1 |
+| Hayward, Table 3-6 | RPE-1 | Training | 26,369 | 873 | Same rule, integrated within RPE-1 |
+| [Schoot Uiterkamp](https://doi.org/10.1038/s41467-026-79311-0), S1A–C | RPE-1 | Training | 18,035 | 46 | Tested genes in S1A with SL calls from S1C |
+| [Maric](https://doi.org/10.1038/s41467-025-63349-7), Data 2 | eHAP | Training | 19,090 | 2 | Day 16 WT versus EXO1 KO, positive LFC and positive-tail FDR below 0.05 |
+
+The TRIP13 workbook lists 46 SL genes including ANAPC15 and 74 synthetic-viable genes including SKA1–3.
+The text reverses the counts. We use the workbook calls and leave the gene scores and FDRs missing.
+For EXO1 the day-6 sheet contains only selected genes. We applied the benchmark FDR rule to day 16
+because the authors gave no numeric cut. This calls ACAD10 and RMI2. FANCG and ZRSR2 do not pass that cut.
+Excel date recovery left duplicate symbols for MARCH1 and MARCH2. Both pairs remain unlabelled.
+
+The split stays fixed. All 312,012 test rows match the prior builds. Validation gains one MCF10A screen.
+Do not compare validation scores across the rebuild or reuse earlier validation predictions for the new screen.
+No model results in §23 or earlier use the rebuilt labels.
+
+[Lin](https://doi.org/10.64898/2025.12.18.695201) remains pending as `Lin2025_modules`.
+The [PMC supplement](https://pmc.ncbi.nlm.nih.gov/articles/PMC12724552/) lists the data separately.
+The cited GitHub repository returned 404. The methods PDF supplies no per-line score tables.
