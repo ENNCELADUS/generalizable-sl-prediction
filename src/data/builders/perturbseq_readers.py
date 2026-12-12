@@ -432,6 +432,31 @@ def maffa_lines(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return var, chunks()
 
 
+def guide_table(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
+    """A cells-by-genes count table (symbols as columns) and a guide table with one row
+    for each called guide (``guide_cell``, ``guide_name`` and ``guide_target`` columns,
+    controls named in ``control_targets``); GSE217779 (U-937 CROP-seq)."""
+    table = pd.read_csv(root / spec["counts"], sep="\t", index_col=0)
+    matrix = sparse.csr_matrix(table.to_numpy(dtype=np.float32))
+    guides = pd.read_csv(root / spec["guides"], sep="\t")
+    cell, name, target = (spec[k] for k in ("guide_cell", "guide_name", "guide_target"))
+    controls = set(spec["control_targets"])
+    by_cell = guides.groupby(cell)
+    labels_of = by_cell[target].agg(
+        lambda t: [CONTROL_PREFIX + "non-targeting" if x in controls else x for x in t]
+    )
+    names_of = by_cell[name].agg("|".join)
+    barcodes = table.index.astype(str)
+    labels = [labels_of.get(b, []) for b in barcodes]
+    names = names_of.reindex(barcodes).fillna("").to_numpy()
+    batch = np.array([b.split("_", 1)[0] for b in barcodes])
+    var = _genes(table.columns, table.columns)
+    return var, _chunked(
+        matrix,
+        lambda r, c: _frame(barcodes[r], spec, labels[r], names[r], c, batch=batch[r]),
+    )
+
+
 READERS: dict[str, Reader] = {
     "replogle_h5ad": replogle_h5ad,
     "scperturb_adamson": scperturb_adamson,
@@ -439,4 +464,5 @@ READERS: dict[str, Reader] = {
     "tenx_norman": tenx_norman,
     "xatlas_parquet": xatlas_parquet,
     "maffa_lines": maffa_lines,
+    "guide_table": guide_table,
 }

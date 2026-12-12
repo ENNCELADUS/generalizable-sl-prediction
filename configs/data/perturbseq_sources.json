@@ -2050,6 +2050,40 @@
      "cellosaurus_id": "CVCL_2740"
     }
    }
+  },
+  "gse217779_u937": {
+   "study": "GEO GSE217779 (U-937 CROP-seq of transcription-elongation regulators)",
+   "accession": "GEO GSE217779",
+   "modality": "CRISPRko",
+   "reader": "guide_table",
+   "counts": "data/sl_dependency_v0/raw/extra_single_cell/gse217779/GSE217779_JB_BothRepsWgRNAs_processed_cell_by_gene_wgRNA_REAL_genes.txt.gz",
+   "guides": "data/sl_dependency_v0/raw/extra_single_cell/gse217779/GSE217779_JB_BothRepsWgRNAs_gRNA_cell_file_wTargetGene.txt.gz",
+   "guide_cell": "cell_bc",
+   "guide_name": "gRNA",
+   "guide_target": "Target_Gene",
+   "control_targets": [
+    "NTC"
+   ],
+   "pseudobulk_by": "targets",
+   "files": [
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/gse217779/GSE217779_JB_BothRepsWgRNAs_processed_cell_by_gene_wgRNA_REAL_genes.txt.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE217779&format=file&file=GSE217779_JB_BothRepsWgRNAs_processed_cell_by_gene_wgRNA_REAL_genes.txt.gz",
+     "md5": null
+    },
+    {
+     "path": "data/sl_dependency_v0/raw/extra_single_cell/gse217779/GSE217779_JB_BothRepsWgRNAs_gRNA_cell_file_wTargetGene.txt.gz",
+     "url": "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE217779&format=file&file=GSE217779_JB_BothRepsWgRNAs_gRNA_cell_file_wTargetGene.txt.gz",
+     "md5": null
+    }
+   ],
+   "cell_lines": {
+    "U937": {
+     "name": "U-937",
+     "depmap_model_id": "ACH-000406",
+     "cellosaurus_id": "CVCL_0007"
+    }
+   }
   }
  }
 }
