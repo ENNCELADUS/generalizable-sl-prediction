@@ -9,7 +9,7 @@ guide's +1 G, the template-switch oligo, the UMI (10) and the cell barcode (16).
         --cells counts.csv.gz --sample rep1 --out guide_umis_rep1.csv.gz
     python -m src.data.builders.guide_reads map --umis a.csv.gz b.csv.gz \
         --min-reads 1000 --genome genome.fa.gz --gtf annotation.gtf.gz \
-        --out spacer_genes.csv
+        --processes 8 --out spacer_genes.csv
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from __future__ import annotations
 import argparse
 import gzip
 import logging
-import re
 from collections import Counter
+from multiprocessing import Pool
 from pathlib import Path
 
 import pandas as pd
@@ -96,24 +96,59 @@ def _genome(path: Path):
         yield name, "".join(chunks).upper()
 
 
-def genome_hits(spacers: list[str], genome: Path) -> pd.DataFrame:
-    """Every exact genome site of each spacer with an NGG PAM, on either strand."""
+def _search(item: tuple[str, str, list[str]]) -> list[tuple]:
+    chrom, sequence, spacers = item
     rows = []
-    for chrom, sequence in _genome(genome):
-        for spacer in spacers:
-            for strand, probe in (("+", spacer), ("-", reverse_complement(spacer))):
-                for match in re.finditer(f"(?={probe})", sequence):
-                    at = match.start()
-                    if strand == "+":
-                        pam = sequence[at + len(probe) : at + len(probe) + 3]
-                        cut = at + len(probe) - 3
-                    else:
-                        pam = reverse_complement(sequence[max(at - 3, 0) : at])
-                        cut = at + 3
-                    if re.fullmatch("[ACGT]GG", pam):
-                        rows.append((spacer, chrom, cut, strand))
-        logging.info("searched %s", chrom)
-    return pd.DataFrame(rows, columns=["spacer", "chrom", "cut", "strand"])
+    for spacer in spacers:
+        for strand, probe in (("+", spacer), ("-", reverse_complement(spacer))):
+            at = sequence.find(probe)
+            while at >= 0:
+                if strand == "+":
+                    pam = sequence[at + len(probe) : at + len(probe) + 3]
+                    cut = at + len(probe) - 3
+                else:
+                    pam = reverse_complement(sequence[max(at - 3, 0) : at])
+                    cut = at + 3
+                rows.append((spacer, chrom, cut, strand, pam))
+                at = sequence.find(probe, at + 1)
+    return rows
+
+
+def genome_hits(spacers: list[str], genome: Path, processes: int = 1) -> pd.DataFrame:
+    """Every exact genome site of each spacer on either strand, with the three bases
+    after it (``pam``; NGG for a designed site, other bases for a guide read that
+    lost its last base). ``cut`` is 0-based, 3 bases from the PAM side."""
+    items = ((chrom, sequence, spacers) for chrom, sequence in _genome(genome))
+    with Pool(processes) as pool:
+        rows = [row for part in pool.imap(_search, items) for row in part]
+    return pd.DataFrame(rows, columns=["spacer", "chrom", "cut", "strand", "pam"])
+
+
+def group_spacers(reads: pd.Series) -> pd.Series:
+    """The guide of each spacer: spacers that differ by one base at an end (a
+    substitution, a lost or an extra base) are one guide, named after its spacer
+    with the most reads. Guide reads carry such end variants of every spacer."""
+    parent = {s: s for s in reads.index}
+
+    def root(s: str) -> str:
+        while parent[s] != s:
+            parent[s] = parent[parent[s]]
+            s = parent[s]
+        return s
+
+    for s in reads.index:
+        near = {s[1:], s[:-1]}
+        for base in "ACGT":
+            near |= {base + s[1:], s[:-1] + base, base + s, s + base}
+        for other in near - {s}:
+            if other in parent:
+                a, b = root(s), root(other)
+                if a != b:
+                    keep, drop = sorted(
+                        (a, b), key=lambda x: (reads[x], x), reverse=True
+                    )
+                    parent[drop] = keep
+    return pd.Series({s: root(s) for s in reads.index}, name="guide")
 
 
 def _genes(gtf: Path) -> pd.DataFrame:
@@ -136,7 +171,7 @@ def annotate(hits: pd.DataFrame, gtf: Path) -> pd.DataFrame:
     exon, then any gene body; empty when none holds it."""
     features = _genes(gtf)
     rows = []
-    for spacer, chrom, cut, strand in hits.itertuples(index=False):
+    for spacer, chrom, cut, strand, pam in hits.itertuples(index=False):
         here = features[
             (features["chrom"] == chrom)
             & (features["start"] <= cut + 1)
@@ -156,14 +191,15 @@ def annotate(hits: pd.DataFrame, gtf: Path) -> pd.DataFrame:
                 row = chosen.iloc[0]
                 site = ("coding_exon", "exon", "gene_body")[rank]
                 rows.append(
-                    (spacer, chrom, cut, strand, row["gene_name"], row["gene_id"], site)
+                    (spacer, chrom, cut, strand, pam)
+                    + (row["gene_name"], row["gene_id"], site)
                 )
                 break
         else:
-            rows.append((spacer, chrom, cut, strand, "", "", "intergenic"))
+            rows.append((spacer, chrom, cut, strand, pam, "", "", "intergenic"))
     return pd.DataFrame(
         rows,
-        columns=["spacer", "chrom", "cut", "strand", "gene_name", "gene_id", "site"],
+        columns=hits.columns.tolist() + ["gene_name", "gene_id", "site"],
     )
 
 
@@ -179,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     two.add_argument("--min-reads", type=int, required=True)
     two.add_argument("--genome", type=Path, required=True)
     two.add_argument("--gtf", type=Path, required=True)
+    two.add_argument("--processes", type=int, required=True)
     two.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -190,15 +227,26 @@ def main(argv: list[str] | None = None) -> int:
     reads = (
         pd.concat(pd.read_csv(p) for p in args.umis).groupby("spacer")["reads"].sum()
     )
-    spacers = sorted(reads[reads >= args.min_reads].index)
-    logging.info("%d spacers with at least %d reads", len(spacers), args.min_reads)
-    hits = genome_hits(spacers, args.genome)
-    table = annotate(hits, args.gtf)
-    unmapped = sorted(set(spacers) - set(table["spacer"]))
+    reads = reads[reads >= args.min_reads]
+    guides = group_spacers(reads)
+    logging.info(
+        "%d spacers with at least %d reads in %d guides",
+        len(reads),
+        args.min_reads,
+        guides.nunique(),
+    )
+    table = annotate(
+        genome_hits(sorted(reads.index), args.genome, args.processes), args.gtf
+    )
+    unmapped = sorted(set(reads.index) - set(table["spacer"]))
     table = pd.concat(
         [table, pd.DataFrame({"spacer": unmapped, "site": "not_in_genome"})]
-    ).merge(reads.rename("reads"), left_on="spacer", right_index=True)
-    table.to_csv(args.out, index=False)
+    )
+    table["guide"] = table["spacer"].map(guides)
+    table["reads"] = table["spacer"].map(reads)
+    table.sort_values(["guide", "reads"], ascending=[True, False]).to_csv(
+        args.out, index=False
+    )
     return 0
 
 

@@ -11,10 +11,11 @@ from src.data.builders.guide_reads import (
     annotate,
     count,
     genome_hits,
+    group_spacers,
     parse_read,
     reverse_complement,
 )
-from src.data.builders.perturbseq_readers import call_guides, spacer_labels
+from src.data.builders.perturbseq_readers import call_guides, guide_labels
 
 SPACER = "ACGTTGCAAGGCTTACCGAT"
 
@@ -71,7 +72,10 @@ def test_spacers_map_to_the_gene_at_their_cut_site(tmp_path: Path) -> None:
         handle.write(f">chr1 test\n{chrom[:60]}\n{chrom[60:]}\n")
     other = "GGGGCCCCAAAATTTTGGGG"
     hits = genome_hits([SPACER, other], genome)
-    assert sorted(zip(hits["strand"], hits["cut"])) == [("+", 67), ("-", 206)]
+    assert sorted(zip(hits["strand"], hits["cut"], hits["pam"])) == [
+        ("+", 67, "TGG"),
+        ("-", 206, "TGG"),
+    ]
 
     gtf = tmp_path / "a.gtf.gz"
     rows = [
@@ -102,14 +106,30 @@ def test_spacers_map_to_the_gene_at_their_cut_site(tmp_path: Path) -> None:
     mapped = pd.concat(
         [table.iloc[[0]], pd.DataFrame({"spacer": [other], "site": ["not_in_genome"]})]
     )
-    assert spacer_labels(mapped) == {SPACER: "GPX4", other: "control:non-targeting"}
+    mapped["guide"] = mapped["spacer"]
+    assert guide_labels(mapped) == {SPACER: "GPX4", other: "control:non-targeting"}
+
+
+def test_end_variants_of_a_spacer_are_one_guide() -> None:
+    reads = pd.Series(
+        {
+            SPACER: 100,
+            SPACER[:-1] + "T": 60,  # last base changed
+            SPACER[1:]: 30,  # first base lost
+            "GGGGCCCCAAAATTTTGGGG": 50,
+            "GGGGCCCCAATAATTTGGGG": 5,  # an inner change is another guide
+        }
+    )
+    guides = group_spacers(reads)
+    assert guides[SPACER[:-1] + "T"] == guides[SPACER[1:]] == SPACER
+    assert guides["GGGGCCCCAATAATTTGGGG"] == "GGGGCCCCAATAATTTGGGG"
 
 
 def test_a_guide_is_called_by_umis_and_share() -> None:
     umis = pd.DataFrame(
         {
             "barcode": ["a", "a", "b", "b", "c"],
-            "spacer": ["s1", "s2", "s1", "s2", "s1"],
+            "guide": ["s1", "s2", "s1", "s2", "s1"],
             "umis": [40, 2, 10, 10, 1],
         }
     )

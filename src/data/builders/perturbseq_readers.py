@@ -887,39 +887,42 @@ def mixseq_pools(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     return _genes(genes[0], genes[1], genes[0]), chunks()
 
 
-def spacer_labels(table: pd.DataFrame) -> dict[str, str]:
-    """The label of each spacer from ``guide_reads map``: the gene at its cut site, a
-    non-targeting control when it is not in the genome, a cutting control when it
-    cuts outside any gene. Fails when one spacer cuts in two genes."""
+def guide_labels(table: pd.DataFrame) -> dict[str, str]:
+    """The label of each guide of a ``guide_reads map`` table: the gene where its
+    spacers cut, a non-targeting control when none is in the genome, a cutting
+    control when they cut outside any gene. Fails when a guide cuts in two genes."""
     labels = {}
-    for spacer, rows in table.groupby("spacer"):
-        sites = set(rows["site"])
+    for guide, rows in table.groupby("guide"):
         genes = set(rows["gene_name"].dropna()) - {""}
         if len(genes) > 1:
-            raise ValueError(f"spacer {spacer} cuts in {sorted(genes)}")
+            raise ValueError(f"guide {guide} cuts in {sorted(genes)}")
         if genes:
-            labels[spacer] = genes.pop()
-        elif sites == {"not_in_genome"}:
-            labels[spacer] = CONTROL_PREFIX + "non-targeting"
+            labels[guide] = genes.pop()
+        elif set(rows["site"]) == {"not_in_genome"}:
+            labels[guide] = CONTROL_PREFIX + "non-targeting"
         else:
-            labels[spacer] = CONTROL_PREFIX + "intergenic-cutting"
+            labels[guide] = CONTROL_PREFIX + "intergenic-cutting"
     return labels
 
 
 def call_guides(umis: pd.DataFrame, min_umis: int, min_fraction: float) -> pd.Series:
-    """The called spacers of each cell: at least ``min_umis`` UMIs and at least
-    ``min_fraction`` of the cell's UMIs of mapped spacers."""
+    """The called guides of each cell: at least ``min_umis`` UMIs and at least
+    ``min_fraction`` of the cell's guide UMIs (``umis`` has a ``guide`` column)."""
+    umis = umis.groupby(["barcode", "guide"], as_index=False)["umis"].sum()
     share = umis["umis"] / umis.groupby("barcode")["umis"].transform("sum")
     called = umis[(umis["umis"] >= min_umis) & (share >= min_fraction)]
-    return called.groupby("barcode")["spacer"].agg(sorted)
+    return called.groupby("barcode")["guide"].agg(sorted)
 
 
 def eccite_guide_umis(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
     """GSE206490 (MCF-7 ECCITE-seq): GEO's genes-by-cells ``counts.csv`` (no gene
     column; rows in ``features.tsv`` order) for each sample, with guide calls made by
     ``guide_reads`` from the raw guide reads (``umis``) and its spacer map
-    (``spacers``); only spacers in the map count."""
-    labels_of = spacer_labels(pd.read_csv(root / spec["spacers"]))
+    (``spacers``); a spacer counts for its guide, and spacers not in the map do not
+    count."""
+    spacers = pd.read_csv(root / spec["spacers"])
+    labels_of = guide_labels(spacers)
+    guide_of = spacers.drop_duplicates("spacer").set_index("spacer")["guide"]
     genes = None
     for sample in spec["samples"]:
         features = _tsv(root / sample["features"])
@@ -938,14 +941,15 @@ def eccite_guide_umis(spec: Mapping, root: Path) -> tuple[pd.DataFrame, Chunks]:
             matrix = sparse.csr_matrix(table.to_numpy().T)
             barcodes = table.columns.astype(str)
             umis = pd.read_csv(root / sample["umis"])
-            umis = umis[umis["spacer"].isin(labels_of)]
+            umis = umis[umis["spacer"].isin(guide_of.index)]
+            umis["guide"] = umis["spacer"].map(guide_of)
             called = call_guides(umis, spec["min_umis"], spec["min_fraction"])
-            spacers = called.reindex(barcodes.str.removesuffix("-1"))
+            cell_guides = called.reindex(barcodes.str.removesuffix("-1"))
             labels = [
-                sorted({labels_of[s] for s in v}) if isinstance(v, list) else []
-                for v in spacers
+                sorted({labels_of[g] for g in v}) if isinstance(v, list) else []
+                for v in cell_guides
             ]
-            guides = [";".join(v) if isinstance(v, list) else "" for v in spacers]
+            guides = [";".join(v) if isinstance(v, list) else "" for v in cell_guides]
             total = umis.groupby("barcode")["umis"].sum()
             yield (
                 _frame(
