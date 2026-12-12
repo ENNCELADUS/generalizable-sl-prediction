@@ -55,8 +55,8 @@ Pseudobulk `obs`: the line, condition and target columns above, `guide`, `n_cell
 
 ## Datasets
 
-Built 2026-12-12 (the build code of `build_perturbseq.py` unchanged from `f78f3dac`; later commits add the Jiang reader and the summary's target remaining; summary at `5b41d80e`) from 18 deposits: 32 datasets, 13,989,181 cells, 31 cell lines (29 with
-a DepMap ModelID; K-562 in 19 datasets), 157,289 cells with two target genes. On disk: `cells/` 136 GB,
+Built 2026-12-12 (the build code of `build_perturbseq.py` unchanged from `f78f3dac`; later commits add the Jiang reader and the summary's target remaining; summary at `5b41d80e`; MIX-seq added at `466a2ae2`) from 19 deposits: 33 datasets, 14,013,697 cells, 80 cell lines (78
+with a DepMap ModelID; K-562 in 19 datasets), 157,289 cells with two target genes. On disk: `cells/` 136 GB,
 `pseudobulk/` 11 GB. `coverage.md` on the H20 has the table by cell line.
 
 "Target remaining" is the median, over single-target profiles, of the target's share of the UMIs over its share in
@@ -102,12 +102,13 @@ exit 0
 | `jiang2025_ins` | GEO GSE281048 | CRISPRko | A549; BxPC-3; HAP1; HT-29; K-562; MCF-7 | INS | 431,457 | 26,001 / 405,456 / 0 / 0 / 0 | 44 (0) | 1208.5 | 0.54 | -0.07 |
 | `jiang2025_tgfb` | GEO GSE281048 | CRISPRko | A549; BxPC-3; HAP1; HT-29; K-562; MCF-7 | TGFB1 | 236,606 | 9,809 / 226,797 / 0 / 0 / 0 | 52 (0) | 509.5 | 0.50 | -0.13 |
 | `jiang2025_tnfa` | GEO GSE281048 | CRISPRko | A549; BxPC-3; HAP1; HT-29; K-562; MCF-7 | TNFA | 386,631 | 21,097 / 365,534 / 0 / 0 / 0 | 55 (0) | 1035 | 0.39 | -0.10 |
-| **All** | | | | | **13,989,181** | 706,015 / 12,842,718 / 157,289 / 46,273 / 236,886 | | | | |
+| `mcfarland2020_mixseq_gpx4` | figshare 10298696 | CRISPRko | 49 lines |  | 24,516 | 12,852 / 11,664 / 0 / 0 / 0 | 1 (0) | 101 | 0.44 | -0.82 |
+| **All** | | | | | **14,013,697** | 718,867 / 12,854,382 / 157,289 / 46,273 / 236,886 | | | | |
 
 ## Integrity checks (2026-12-12)
 
-- Published checksums: the three figshare files (Replogle 2022 K-562 genome-wide and essential, RPE1) match their
-  MD5; the 332 X-Atlas shards match the SHA-256 of the Hugging Face repository. GEO publishes no checksum; the GEO
+- Published checksums: the three figshare files (Replogle 2022 K-562 genome-wide and essential, RPE1) and the four
+  MIX-seq experiment 2 files match their MD5; the 332 X-Atlas shards match the SHA-256 of the Hugging Face repository. GEO publishes no checksum; the GEO
   files downloaded in parts match GEO's sizes, and `source_checksums.csv` records MD5 and SHA-256 of all 384 source
   files (287 GB).
 - Every build re-read its cells file (cell count, UMI total) and its pseudobulk (included UMI) before the files took
@@ -118,12 +119,12 @@ exit 0
 
 | Data | Reason |
 | --- | --- |
-| GSE206490 (MCF-7, frameshift-driven guide design) | Downloaded (`data/perturbseq/raw/gse206490/`); the processed files hold no per-cell guide calls (genes-only count tables, an unfiltered barcode list), so cells have no perturbation label without a new alignment of the guide reads. |
+| GSE206490 (MCF-7, frameshift-driven guide design) | Downloaded (`data/perturbseq/raw/gse206490/`); the processed files hold no per-cell guide calls (genes-only count tables, an unfiltered barcode list). The guide reads are only raw in SRA (PRJNA851065: SRR19754371, replicate 2, and SRR19754372, about 0.9 GB each), and GEO names no guide library, so a label needs guide calls made from these reads. |
 | Replogle 2020 experiments 9 to 11 (GSE146194) | Experiments 9 and 10 have only raw (unfiltered) guide identities; experiment 11 has none. Experiments 1 to 8 are in the collection. |
 | Papalexi 2021 arrayed library, Wessels 2023 HEK293FT RNA-stability arm, Datlinger 2017 bulk table | Not single-cell pooled genetic perturbation of a gene list; the pooled single-cell arms are in the collection. |
 | X-Atlas/Orion Figshare+ release (DOI 10.25452/figshare.plus.29190726) | The same cells as the Hugging Face copy, which is used. |
-| X-Cell / Pisces (Xaira) | Not released: its Hugging Face repository holds only README, LICENSE and `.gitattributes` (checked 2026-12-12). |
-| McFarland 2020 MIX-seq | Control cells only in the copy on the H20; no genetic perturbation. |
+| X-Cell / Pisces (Xaira) | Not released: the Hugging Face repository `Xaira-Therapeutics/X-Atlas-Pisces` holds only README, LICENSE and `.gitattributes` (last commit 2026-03-25); its README marks the data "Coming Soon", though the X-Cell docs page says the test sets are there (checked 2026-12-12). Its HCT116 and HEK293T cells are those of X-Atlas/Orion, which is in the collection. |
+| McFarland 2020 MIX-seq, drug experiments | Drug treatments, not genetic perturbations; the GPX4 knockout pools of experiment 2 are in the collection. |
 | GSE205310 | Two guides against the same gene, not two genes. |
 | Gasperini 2019, Schraivogel 2020, IGVF HCASMC (GSE347104) | Enhancer targets or targeted gene panels. |
 | Ursu 2022, Yao 2023, McFaline-Figueroa 2024, Nan 2026 | Variant ORFs, random composite pools, a drug-by-gene design (12.5 GB), a pancreatic beta line; outside this collection. |
@@ -138,6 +139,9 @@ exit 0
   so a small target change is no QC failure there.
 - Many cells have no guide call where the deposit lists every barcode (Replogle 2020 experiments 6 to 8: 38,110 to
   96,455 cells); they are `unassigned` and stay out of the pseudobulk.
+- MIX-seq has one guide for each 10x run, so a run is both the guide and the batch: a GPX4 profile and its control
+  come from different runs. The line of a cell is from SNPs (`DepMap_ID` of the deposit); only the deposit's QC-passing
+  singlets (`cell_quality == "normal"`) are in the cells file (3,649 doublets and low-quality cells left out).
 - Jiang 2025's five files differ in their gene lists (33,525 or 34,025 genes), so each stimulus is one dataset; the
   files hold no unstimulated cells. The modality (Cas9 cutting) is from the study record; the target change
   (0.37 to 0.54 remaining) agrees with it.
