@@ -53,7 +53,7 @@ depmap:
   damaging: data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixDamaging.csv
   hotspot: data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixHotspot.csv
   copy_number: data/sl_dependency_v0/raw/depmap/PortalOmicsCNGeneLog2.csv
-# The context files of the line (docs/data/depmap-context.md; fetched through the Mac on 2026-12-01): five line tables
+# The context files of the line (docs/data/gene-in-line-features.md; fetched through the Mac on 2026-12-01): five line tables
 # (the steps line_dna_signatures, line_rppa, line_metabolites, line_mirna, line_histone) and two caches of one value for
 # each gene (protein_abundance, promoter_methylation). protein_accessions: the UniProt accession of each gene symbol.
 context:

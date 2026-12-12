@@ -24,7 +24,7 @@ the source holds) and ``<name>.json`` (its lines, columns and the SL lines it co
 --texts-only``) embedded with the open model of ``context.text_model``
 (Qwen/Qwen3-Embedding-8B), on a GPU when there is one. ``line_lineage``: one 0/1 column
 for each OncotreeLineage of DepMap's ``Model.csv``. The five tables of the ``context``
-files (docs/data/depmap-context.md): ``line_dna_signatures`` (DepMap's global DNA
+files (docs/data/gene-in-line-features.md): ``line_dna_signatures`` (DepMap's global DNA
 signatures), ``line_rppa``, ``line_metabolites``, ``line_mirna`` (``log2(1 + count)``)
 and ``line_histone`` (CCLE 2019; a CCLE name is mapped to its ModelID through
 ``Model.csv``). The model fits the scale and the components on its own fit lines.

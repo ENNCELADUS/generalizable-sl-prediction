@@ -4,7 +4,7 @@ Updated 2026-12-03. The executable protocol for **stage two (context-specific SL
 [the research blueprint](01-blueprint.md): objective (§1), active metrics and test sets (§2), rules (§3), label
 ceilings (§4), the active contextual gene-embedding model (§5), the normalized-AUPRC benchmark and text encoder (§6),
 the basal input gate (§7), and the cell-embedding representation comparison (§8). Data card:
-[SL benchmark card](data/sl-benchmark.html). Commands: [runbook](../hpc/README.md).
+[SL benchmark card](data/sl-preprocessing.md). Commands: [runbook](../hpc/README.md).
 
 Retired tracks (the unbuilt nine-context split, the first three-screen stage-two run, the modular conditional/buffer
 backbone, co-detection inputs, the PIE editor, the ramp-target logistic head, and historical recall-selected run logs
@@ -23,7 +23,7 @@ generalises to **unseen cell lines** beyond pair identity, pan-essentiality, and
 
 ## 2. Metrics and test sets
 
-Benchmark: `data/sl_studies/benchmark_v2` ([card](data/sl-benchmark.html)), 77 single-cell lines (44 train / 17
+Benchmark: `data/sl_studies/benchmark_v2` ([card](data/sl-preprocessing.md)), 77 single-cell lines (44 train / 17
 validation / 16 test) plus 36 bulk-RNA training lines (80 training lines with a two-class genetic screen).
 
 - **Four ranking metrics** (computed per screen, averaged over screens, studies, then lines; `src/experiments/sl/benchmark_baselines.py`):

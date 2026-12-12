@@ -1,6 +1,6 @@
 # The context input study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the base
 # model, configs/sl/head_linear.yaml (the head chosen by the head study), with one more context input
-# (docs/data/depmap-context.md), entered by the merge layer that the first rows chose.
+# (docs/data/gene-in-line-features.md), entered by the merge layer that the first rows chose.
 # This arm: the protein and phospho-protein array of the line (RPPA, 214 antibodies), read as 32 principal components.
 # `hpc/run.sh sl-embedding configs/sl/rppa_gate.yaml --run-id rppa_gate_seed0` (one GPU).
 kind: sl_embedding

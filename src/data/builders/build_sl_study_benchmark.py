@@ -1,4 +1,4 @@
-"""Build the multi-study SL benchmark's labels (docs/data/sl-benchmark.html): run
+"""Build the multi-study SL benchmark's labels (docs/data/sl-preprocessing.md): run
 the reader (the ``reader`` column) of every ready row of
 configs/benchmarks/sl_label_rules.csv, map each list's line to its reviewed ModelID (a
 line without one to its ``line_id`` in configs/benchmarks/sl_line_identities.csv) and

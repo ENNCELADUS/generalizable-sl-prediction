@@ -282,5 +282,5 @@ score in every line, as Cilantro-SL's classifier is trained to, cannot rank them
 as a secondary external test beside its published A549 result (AUROC 0.673), which reads only the line's bulk RNA;
 Kebabci's published scores read the held-out line's measured GeneEffect and are no comparator. The built
 benchmark and its counts are in its data card
-(`docs/data/sl-benchmark.html`). Composed
+(`docs/data/sl-preprocessing.md`). Composed
 single-gene predictions yield definition-1 candidates; they do not estimate a double-knockout phenotype.

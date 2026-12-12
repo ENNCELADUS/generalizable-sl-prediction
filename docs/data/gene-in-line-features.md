@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | `lineage` | `line_lineage` | DepMap `Model.csv` `OncotreeLineage` one-hot | 2,141 × 34 | 86/90 · 16/17 · 14/16 |
 | `cellosaurus_text` | `line_cellosaurus_text` | Cellosaurus 57.0 text (`ladder/context_descriptions.json`) embedded with `Qwen/Qwen3-Embedding-8B` (`1d8ad4ca`, 4,096-D last token) | 1,120 × 4,096 | 88/90 · 17/17 · 16/16 |
-| `dna_signatures`, `rppa`, `metabolites`, `mirna`, `histone` | `line_<name>` | DepMap/CCLE files | See [depmap-context.md](depmap-context.md) | See card |
+| `dna_signatures`, `rppa`, `metabolites`, `mirna`, `histone` | `line_<name>` | DepMap/CCLE files | See [DepMap and CCLE context sources](#depmap-and-ccle-context-sources) | See that table |
 
 ## Gene-in-Line Caches (`v2/<name>/`)
 
@@ -23,7 +23,28 @@ Format: `genes.json` (sorted `gene_a`/`gene_b` of `benchmark_v2/labels.parquet`,
 | `paralog_buffer/`, `complex_buffer/`, `partner_low/` | Paralog min/sum/closest, complex mean, and low-partner share on wide expression | 3 / 1 / 1 | SL lines + 37 bulk-RNA lines |
 | `depmap_mutation/` | Damaging and hotspot mutation calls (0/1/2) | 2 | All 1,724 split lines (1,641 covered) |
 | `depmap_copy_number/` | `log2(relative CN + 1)` + deep-loss flag (`2^v - 1 < 2^-0.8`) | 2 | All 1,724 split lines (1,102 covered) |
-| `protein_abundance/`, `promoter_methylation/` | Sanger DIA protein level; CCLE RRBS 1 kb TSS mean | 1 / 1 | All split lines ([depmap-context.md](depmap-context.md)) |
+| `protein_abundance/`, `promoter_methylation/` | Sanger DIA protein level; CCLE RRBS 1 kb TSS mean | 1 / 1 | All split lines ([sources](#depmap-and-ccle-context-sources)) |
+
+## DepMap and CCLE context sources
+
+Raw files in `data/sl_dependency_v0/raw/depmap_context/` (H20), fetched through the Mac on 2026-12-01. Each source is
+one `--steps` value of `sl-gene-in-line`. Study results: SL protocol §5–§6 (no gain on test; a closed route).
+
+| Name | Step | Raw file | Output | Join to `ModelID` (`Model.csv`) | Val / test coverage (17 / 16) |
+| --- | --- | --- | --- | --- | --- |
+| `dna_signatures` | `line_dna_signatures` | `OmicsSignatures_24Q4.csv` | `line_inputs/` (6 cols) | Column 1 (`ModelID`) | 15 / 14 |
+| `rppa` | `line_rppa` | `CCLE_RPPA_20181003.csv` | `line_inputs/` (214 cols) | `CCLEName` | 10 / 12 |
+| `metabolites` | `line_metabolites` | `CCLE_metabolomics_20190502.csv` | `line_inputs/` (225 cols) | `CCLEName` (ignores aliased `DepMap_ID`) | 11 / 13 |
+| `mirna` | `line_mirna` | `CCLE_miRNA_20181103.gct` | `line_inputs/` (734 cols, `log2(1+x)`) | `CCLEName` | 11 / 13 |
+| `histone` | `line_histone` | `CCLE_GlobalChromatinProfiling_20181130.csv` | `line_inputs/` (42 cols) | Column 2 (`ModelID`) | 9 / 13 |
+| `protein_abundance` | `protein_abundance` | `ProCan-DepMapSanger_protein_matrix_8498_averaged.txt` | Gene cache (float16) | `SangerModelID`; UniProt → symbol via `esmc_600m.npz` | 11 / 12 |
+| `promoter_methylation` | `promoter_methylation` | `CCLE_RRBS_TSS1kb_20181022.txt.gz` | Gene cache (float16) | `CCLEName`; mean over the gene's 1 kb TSS windows | 9 / 12 |
+
+- Joins (`by_model`) keep unique `ACH-` ModelIDs only; ambiguous or missing keys are dropped.
+- The builds fit nothing. At model load (`src/experiments/sl/embedding.py`), scaling and PCA (32 PCs for RPPA,
+  metabolites, miRNA and histone; raw columns for DNA signatures) fit on the stage-one fit lines only.
+- **Limits:** older CCLE/DepMap releases. The 26Q1 global signatures and the harmonized DepMap protein table need a
+  browser download and were not used.
 
 ## Second-Order Pair-Channel Caches (`v2/second_order/`, 2026-12-06; Wave 2 caches 2026-12-07)
 

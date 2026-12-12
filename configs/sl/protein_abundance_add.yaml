@@ -1,6 +1,6 @@
 # The context input study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the base
 # model, configs/sl/head_linear.yaml (the head chosen by the head study), with one more context input
-# (docs/data/depmap-context.md), entered by the merge layer that the first rows chose.
+# (docs/data/gene-in-line-features.md), entered by the merge layer that the first rows chose.
 # This arm: the protein level of each gene in the line (Sanger DIA).
 # `hpc/run.sh sl-embedding configs/sl/protein_abundance_add.yaml --run-id protein_abundance_add_seed0` (one GPU).
 kind: sl_embedding
