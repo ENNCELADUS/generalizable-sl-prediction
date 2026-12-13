@@ -1,4 +1,4 @@
-# Task 3 of the PIE stage-one design (docs/specs/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
+# Task 3 of the PIE stage-one design (docs/specs/history/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
 # protocol §16): the direct readout, a PIE-architecture trunk from fresh weights
 # over the line's tokens (both mean values per gene) and its Cellosaurus text; small (width 128, 64 latents).
 # `hpc/run.sh stage-one CONFIG [--fold K]`, or every config through `hpc/run.sh stage-one-queue`.

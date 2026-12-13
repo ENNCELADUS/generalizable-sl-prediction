@@ -1,5 +1,5 @@
 # The gene-knowledge, cell-set model on the multi-study SL benchmark (SL protocol §18;
-# docs/specs/2026-11-19-embedding-transfer-plan.md): stage one pretrains the model on GeneEffect of
+# git show c42e5d26^:docs/specs/2026-11-19-embedding-transfer-plan.md): stage one pretrains the model on GeneEffect of
 # the lines without an SL label, stage two trains the pair head on its gene-in-line embeddings and
 # then the whole model. Validation recall in the top 10% selects; test is scored once.
 # `hpc/run.sh sl-embedding configs/sl/embedding.yaml --run-id ID` (one GPU); then

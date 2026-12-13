@@ -1,5 +1,6 @@
 """The SL loss comparison on benchmark v2 (SL protocol §25; design
-``docs/specs/2026-12-12-sl-v2-losses-design.md``): five objectives of the pair loss on
+``docs/specs/history/2026-12-12-sl-v2-losses-design.md``): five objectives of the pair
+loss on
 one shared model, three of them with an Optuna search of their one coefficient on the
 fixed SL split, then the test scoring of the chosen checkpoints and the report.
 

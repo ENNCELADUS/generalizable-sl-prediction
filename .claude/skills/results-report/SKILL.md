@@ -50,6 +50,25 @@ records written before 2026-10-29 stay as they are.
 
 **Location.** `results/<run>/` holds `summary.html`, `figures/*.svg` and the copied host report it reads
 (`results.md`, small JSON or CSV). `results/` is gitignored (since 2026-11-25): the pages stay on the local Mac and are not committed.
+`results/` is the only store of experiment results: no other folder holds them.
+
+## Registry
+
+Every record in `results/` is a row of the experiment registry, `results/registry.sqlite` (`src.experiments.registry`;
+`--json` on every command). After a run is recorded:
+
+1. Copy the host's machine-readable outputs into `results/<run>/` beside the report: each run's `metrics.json`, the
+   three-seed report of `late_fusion` (`metrics.json`) and the harness's `metrics.json`. The registry reads their
+   numbers by their keys; a number that is only in HTML or Markdown is searchable text, not a metric.
+2. Write what the files do not hold in `results/_registry/studies.yaml`, under `records.<run>`: `date`, `status`
+   (default, base, closed, no-gain, analysis, benchmark), a short `outcome`, the `benchmark` revision (a name of
+   `benchmark_revisions`), and the user's `decision` and its `rationale` in their words. Never write a number there,
+   and leave out a field that the evidence does not give.
+3. Run `uv run python -m src.experiments.registry update`, then `verify`; report a failed check.
+
+Read earlier results with `search`, `show` and `compare` (for example `compare §25`) before you write a comparison. A
+result goes to the registry, not to the SL protocol: change `docs/04-sl-ranking-protocol.md` only when a method, a
+metric, a rule or the default changes, and then also the default's section §26.
 
 **Build.** Load the `artifact-design` skill for its design rules, then write the page as a local, self-contained file.
 Never publish it with the Artifact tool or upload it anywhere. Because nothing wraps it, the file carries its own

@@ -1,4 +1,4 @@
-# Task 3 of the PIE stage-one design (docs/specs/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
+# Task 3 of the PIE stage-one design (docs/specs/history/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
 # protocol §16): the no-delta FiLM control: the multi-encoder with the delta
 # replaced by a learned constant (the gene x context model without PIE).
 # `hpc/run.sh stage-one CONFIG [--fold K]`, or every config through `hpc/run.sh stage-one-queue`.

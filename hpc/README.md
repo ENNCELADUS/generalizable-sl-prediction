@@ -48,6 +48,7 @@ Direct entry points, `python -m src.<module>` from the repository root (`.venv-t
 | `data.builders.cellosaurus_context`, `embed_protein_sources`; `data.gene_sources` | the stage-one context text and gene sources | [Stage-one inputs](#the-stage-one-inputs) |
 | `data.builders.build_extra_bulk_lines`, `build_cell_line_geneeffect_226_split`, `build_sl_screen_benchmark`, `build_sl_study_benchmark`, `build_sl_split` | tracked membership files and benchmarks | their cards: [bulk lines](../docs/data/extra-bulk-lines-26q1.md), [226](../docs/data/cell-line-geneeffect-226.md), [SL benchmark](../docs/data/sl-preprocessing.md) |
 | `data.builders.build_context_reference`, `build_state_programs` | the linear model's reference tables and pinned cell-state programs (on the Mac) | [context-generalization design](../docs/specs/history/2026-10-04-context-generalization-design.md), [noise-diagnosis design](../docs/specs/history/2026-10-12-noise-diagnosis-design.md) |
+| `experiments.registry` | the experiment registry `results/registry.sqlite` (on the Mac): `build`, `update`, `verify`, `list`, `search`, `show`, `compare`, `metrics`, each with `--json` | [SL protocol](../docs/04-sl-ranking-protocol.md), `src/experiments/registry/__main__.py` |
 | `data.builders.prepare_kinker_umi_h5ad`, `prepare_cell_line_atlas_raw_umi`, `build_exp13_esm2_universe` | the 226 benchmark's raw-UMI basal h5ad and ESM2 table | [226 card](../docs/data/cell-line-geneeffect-226.md), [Tx1 input record](../results/exp13_stage0/README.md) |
 
 ## The joint GeneEffect model
@@ -432,7 +433,8 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml
 ```
 
 The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model until 2026-12-06 (the
-default since is `configs/sl/encoder_stack_decoupled.yaml`, SL protocol §18.2; its launch is after the encoder block). The input arms are
+default since 2026-12-13 is `configs/sl/default_evidence_weighted_bce.yaml`, SL protocol §26; its launch is at the end of
+this file). The input arms are
 that config with one more input: the text and the lineage with five merge layers, mutations and copy number with
 two, then the seven context sources ([card](../docs/data/gene-in-line-features.md)). Their caches first (CPU, except the
 text encoder, which uses a GPU when there is one; `Qwen/Qwen3-Embedding-8B` is in
@@ -1032,7 +1034,7 @@ for h in centered decoupled; do for s in 0 1 2; do
 for h in centered decoupled; do .venv-pie/bin/python -m src.experiments.sl.late_fusion \
   configs/sl/late_fusion_encoders_$h.yaml --run-id late_fusion_encoders_${h}_seeds012; done
 
-# the default since 2026-12-06 (SL protocol §18.2): Stack-Large alone with the pair head in two parts, one seed
+# the default from 2026-12-06 to 2026-12-10 (SL protocol §18.2): Stack-Large alone with the pair head in two parts, one seed
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decoupled.yaml --run-id encoder_stack_decoupled_seed0
 ```
 
@@ -1062,7 +1064,7 @@ OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs
 
 `sl-second-order` (`src.experiments.sl.second_order`, `configs/sl/second_order.yaml`) writes the channel caches that
 `model.pair_channels` reads ([card](../docs/data/gene-in-line-features.md)) under
-`data/sl_gene_in_line/v2/second_order/`. Each step reads the default's data (`configs/sl/encoder_stack_decoupled.yaml`)
+`data/sl_gene_in_line/v2/second_order/`. Each step reads the data of the default of 2026-12-06 (`configs/sl/encoder_stack_decoupled.yaml`)
 on CPU and adds its record to `manifest.json`. Run `residuals` first: the other steps read its tables. `dna_gated_v2`
 reads `reporters_v2/sets.npz`. `natloss_v2` fits a model (GPU with `--device cuda`) and records its cache check in the
 manifest. Each arm runs at three seeds against the default's runs with the tag `idgap_w1`; then the two reports (CPU).
@@ -1074,7 +1076,7 @@ OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --ste
 CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps natloss_v2 --device cuda
 OMP_NUM_THREADS=16 hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps dna_gated_v2
 
-# the default at three seeds (run ids `encoder_stack_decoupled_seed{0,1,2}_idgap_w1`): the base of both reports
+# the default of 2026-12-06 at three seeds (run ids `encoder_stack_decoupled_seed{0,1,2}_idgap_w1`): the base of both reports
 for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0 --seed $s --tag idgap_w1 configs/sl/encoder_stack_decoupled.yaml; done
 
 # the FDR-controlled reporter arms (SL protocol §19.3)

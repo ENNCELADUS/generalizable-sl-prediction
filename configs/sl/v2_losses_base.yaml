@@ -1,5 +1,5 @@
 # The shared model of the SL loss comparison on benchmark v2 (SL protocol §25;
-# docs/specs/2026-12-12-sl-v2-losses-design.md): results/sl_search_structure/best.yaml,
+# docs/specs/history/2026-12-12-sl-v2-losses-design.md): results/sl_search_structure/best.yaml,
 # the best trial (39, five-fold mean 0.5678) of the search search_structure, copied
 # with its full precision; score_loss: null added (the key is new).
 kind: sl_embedding

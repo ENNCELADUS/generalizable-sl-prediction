@@ -1,5 +1,5 @@
 # The SL loss comparison on benchmark v2 (SL protocol §25; design
-# docs/specs/2026-12-12-sl-v2-losses-design.md): hard cross-entropy and the full soft
+# docs/specs/history/2026-12-12-sl-v2-losses-design.md): hard cross-entropy and the full soft
 # target as fixed controls, and one Optuna study of one coefficient for each of the
 # asymmetric soft target, the confidence-weighted cross-entropy and the ordinal term,
 # 10 trials each (the three presets first), seeds 0, 1 and 2 for every setting, on the

@@ -191,7 +191,7 @@ on mismatch).
   cell of the labelled single-cell lines (and gene-permuted controls), consumed directly by the active SL model.
 - **Gene sources** (`gene_sources/`, `src/data/gene_sources.py`): PIE's `gene_text` and `string_space`, ESM C 600M and
   ESM3-open (`src/data/builders/embed_protein_sources.py`), and Gene2vec, aligned case-insensitively to the gene axis.
-  (Cellosaurus text is now encoded with `Qwen/Qwen3-Embedding-8B`; see [SL protocol §6](04-sl-ranking-protocol.md#6-normalized-auprc-benchmark-and-text-encoder).)
+  (Cellosaurus text is now encoded with `Qwen/Qwen3-Embedding-8B`; see [SL protocol §6](04-sl-ranking-protocol.md#studies-5-to-25-in-the-registry), registry study `sl-6`.)
 - **Frozen PIE** (`pie/`, `src/experiments/stage_one/pie_precompute.py`): `PIE_replogle_xdataset` (`best_auprc.ckpt`,
   strict load, `depmap_gene_effect` masked) precomputed deltas (`dH`, `dE` on 512 PCs + full selective panel, `dL`).
 

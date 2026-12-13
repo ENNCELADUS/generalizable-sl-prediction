@@ -1,7 +1,7 @@
 # cross_line_wide.yaml with DepMap's damaging and hotspot mutations and copy number of each gene in the line (SL
 # protocol §20). The multi-omic row: a line without DepMap data reads zeros and a presence flag of 0.
 # `hpc/run.sh sl-embedding configs/sl/cross_line_depmap_dna.yaml --run-id cross_line_depmap_dna_seed0` (one GPU).
-# Plan: docs/specs/2026-11-24-cross-line-loss-plan.md.
+# Plan: git show c42e5d26^:docs/specs/2026-11-24-cross-line-loss-plan.md.
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl

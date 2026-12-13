@@ -1,4 +1,4 @@
-# The head study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md §8): the inputs and the
+# The head study (SL protocol §23; docs/specs/history/2026-12-01-line-context-inputs-design.md §8): the inputs and the
 # training of configs/sl/embedding_direct_bulk_lines.yaml, with one pair head and no line term.
 # This arm: the linear head on the sum and the product of the two gene-in-line embeddings;
 # each gene also reads the line's own expression of it (the value the line term read).

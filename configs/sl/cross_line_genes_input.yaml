@@ -1,7 +1,7 @@
 # cross_line_joint.yaml with `line_term.input: genes` (SL protocol §20): the line head reads the gene vectors of the
 # frozen sources and the gene-in-line features only, no line token and no free gene deviation.
 # `hpc/run.sh sl-embedding configs/sl/cross_line_genes_input.yaml --run-id cross_line_genes_input_seed0` (one GPU).
-# Plan: docs/specs/2026-11-24-cross-line-loss-plan.md.
+# Plan: git show c42e5d26^:docs/specs/2026-11-24-cross-line-loss-plan.md.
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl

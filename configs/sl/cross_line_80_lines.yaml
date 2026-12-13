@@ -1,5 +1,5 @@
 # cross_line_wide_v2.yaml with the bulk-RNA training lines (SL protocol §21; design
-# docs/specs/2026-11-24-context-specific-sl-architecture-design.md §6, last row): the split file's bulk-only lines with
+# docs/specs/history/2026-11-24-context-specific-sl-architecture-design.md §6, last row): the split file's bulk-only lines with
 # a labelled row join stage two's training lines (44 to 80 lines with a two-class genetic screen). Such a line reads
 # its DepMap bulk RNA as the basal mean token's input; its wide expression is that bulk RNA mapped gene by gene onto the
 # pseudo-bulk, and it has no spread over cells. Stage one's fit lines do not change. Validation and test do not change.

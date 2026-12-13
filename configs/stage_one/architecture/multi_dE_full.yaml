@@ -1,4 +1,4 @@
-# Task 3 of the PIE stage-one design (docs/specs/2026-10-16-pie-geneeffect-ladder-design.md §3.2, §3.3, §5;
+# Task 3 of the PIE stage-one design (docs/specs/history/2026-10-16-pie-geneeffect-ladder-design.md §3.2, §3.3, §5;
 # protocol §16): multi-encoder on the profile delta ΔE on the full decode panel (streamed),
 # on the selective genes only: what the 512-component compression loses.
 # Matched rows: multi_dE_selective and multi_dE_full train and predict the same genes (the selective genes in

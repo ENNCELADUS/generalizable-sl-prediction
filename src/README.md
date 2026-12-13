@@ -91,6 +91,11 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `prepare`: Prepare fixed joint-training inputs once, in STATE's log expression space (``log1p(x * T / L_cell)``, Tx1 on raw UMI); the only reader of raw data.
 - `run_dir`: What every experiment command does with its run directory.
 
+### `experiments/registry/` (`python -m` runs the command line)
+
+- `build`: Build, update and verify `results/registry.sqlite` from the files of `results/` and `results/_registry/studies.yaml` (experiments, arms, runs, metrics, comparisons, decisions, artifacts, FTS5 search).
+- `__main__`: The registry command line: `build`, `update`, `verify`, `list`, `search`, `show`, `compare`, `metrics`; `--json` for agents.
+
 ### `experiments/linear_model/`
 
 - `base`: The fitted linear model every linear model command shares.

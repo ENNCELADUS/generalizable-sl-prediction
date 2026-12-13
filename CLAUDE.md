@@ -9,8 +9,8 @@ a means: its accuracy is no goal and no bar for SL work. Report SL first, then t
 it. 
 
 `docs/` outranks this file. Start at `docs/01-blueprint.md` (introduction, related work, task; no modelling); `docs/02-literature-review.md`
-is the extended related work; `docs/03-geneeffect-protocol.md` (rules §5) and `docs/04-sl-ranking-protocol.md` (rules §3) are the executable protocols (trimmed and renumbered 2026-12-03; full history at `git show a2bdeca:<path>`). The expression space follows
-`docs/specs/2026-10-02-expression-space-and-all-pipeline-design.md`. Read the `docs/data/` card before using a dataset. Results live in `results/`, local Mac only; `docs/specs/` is local only too (not tracked since 2026-12-02).
+is the extended related work; `docs/03-geneeffect-protocol.md` (rules §5) and `docs/04-sl-ranking-protocol.md` (rules §3; a living protocol: methods, rules, the default in §26) are the executable protocols. The expression space follows
+`docs/specs/2026-10-02-expression-space-and-all-pipeline-design.md`. Read the `docs/data/` card before using a dataset. Results live in `results/` (local Mac only), indexed by the experiment registry `results/registry.sqlite` (`python -m src.experiments.registry`); "SL protocol §N" for N from 5 to 25 is registry study `sl-N`. `docs/specs/` is local only too (finished designs in `history/`).
 
 Name every model, head, arm, variant, run and stage by what it is ("shared MLP head", "the seed-0 joint backbone"), never by a
 bare internal label (`A0`, `V1`, `Tier 3`). Where code uses a label, give it once in parentheses at first use.
@@ -19,13 +19,12 @@ Two words for what the model reads of a cell line `c` (blueprint §3.2). **Basal
 
 ## Current state (2026-12-13)
 
-Numbers and history: SL protocol §5–§26 (`docs/04-sl-ranking-protocol.md`; "the default" of a section is the one of its date), `results/<run>/`, [model status](model-status.html).
+Numbers and history: the registry (`uv run python -m src.experiments.registry show §25`, `search`, `compare`; "the default" of a study is the one of its date), [model status](model-status.html).
 
-- **Default** (SL protocol §26): `configs/sl/default_evidence_weighted_bce.yaml`, the contextual gene-embedding model (in code: the gene-knowledge, cell-set model) of structure-search trial 39 (Stack-Large with a rank-8 LoRA, width 256, pair head in two parts) with the evidence-weighted binary cross-entropy. Mean of four metrics, three seeds, benchmark v2, validation / 16 / 5 test lines: 0.5467 / 0.5466 / 0.4906.
-- **Default adopted after the loss comparison** (§25, `results/sl_v2_losses/`) for its rationale, not by validation or significance: no objective beats the full soft target beyond noise. The full soft target (the default until 2026-12-13, §20.9), hard cross-entropy, the asymmetric target and the ordinal term are ablations.
-- **Closed routes** (no arm above the default; SL protocol §5–§22): context inputs, head variants, fusions, the knowledge stream, regularizer switches, other or trained-in encoders (§18, §21), second-order pair channels and static pair sources (§19), the pair lookup, objectives, samplers and mining (§20), pair embeddings (`feat/pair-embedding`, not merged), both hyperparameter searches (§22). No model uses its own line (§7, §16).
-- **Current direction: second-order signal** (plan `docs/specs/2026-12-09-sl-root-cause-improvement-design.md`, local). The GI-definition design ran on branch `feat/gi-definition` (not merged; its §21 collides with §21–§24 here; record `results/sl_gi_definition/`): no arm above the default. Its one positive signal is the K-562 Perturb-seq probe. Open, the user's decision: the probe in hTERT RPE-1, and a predicted response in place of the measured one.
-- **Benchmark** ([card](docs/data/sl-preprocessing.md)): the H20 uses `data/sl_studies/benchmark_v2`, rebuilt 2026-12-12 (SL protocol §24; test rows unchanged); the default trained on it, the earlier models and the baselines before it. Two test sets: all 16 test lines, and the 5 without measured GeneEffect. Perturb-seq collection ([card](docs/data/perturbseq.md), `data/perturbseq/v1/` on the H20): no model reads it yet.
+- **Default** (SL protocol §26): `configs/sl/default_evidence_weighted_bce.yaml`, the contextual gene-embedding model (in code: the gene-knowledge, cell-set model) of structure-search trial 39 with the evidence-weighted binary cross-entropy, adopted after the loss comparison (§25) for its rationale, not by validation. Mean of four metrics, three seeds, validation / 16 / 5 test lines: 0.5467 / 0.5466 / 0.4906.
+- **Closed routes** (`registry list --kind study --status closed`; SL protocol, scientific boundaries): context inputs, head variants, fusions, the knowledge stream, regularizer switches, other or trained-in encoders, second-order pair channels and static pair sources, the pair lookup, objectives, samplers and mining, pair embeddings (`feat/pair-embedding`, not merged), both hyperparameter searches. No model uses its own line.
+- **Current direction: second-order signal** (plan `docs/specs/2026-12-09-sl-root-cause-improvement-design.md`, local). The GI-definition design (branch `feat/gi-definition`, not merged; its section numbers are not this protocol's; record `results/sl_gi_definition/`): no arm above the default; one positive signal, the K-562 Perturb-seq probe. Open, the user's decision: the probe in hTERT RPE-1, and a predicted response in place of the measured one.
+- **Benchmark** ([card](docs/data/sl-preprocessing.md)): `data/sl_studies/benchmark_v2`, rebuilt 2026-12-12 (§24; test rows unchanged); only the default trained on the rebuild. Two test sets: all 16 test lines, and the 5 without measured GeneEffect. Perturb-seq collection ([card](docs/data/perturbseq.md), `data/perturbseq/v1/` on the H20): no model reads it yet.
 - **Baselines**: fixes for seven published baselines are in the code (plan `docs/specs/2026-12-02-baseline-fidelity-fixes-plan.md`, local); their runs write to `_fidelity` folders, and Table 1 keeps the old rows until that harness run. Not run yet: `SLformer`, `BioPathNet`, `Struct2SL`.
 
 ## Commands
@@ -39,6 +38,7 @@ uv run python -m pytest tests -q > pytest.txt 2>&1       # full suite; redirect 
 uv run python -m pytest tests/experiments/sl/test_embedding.py -q  # one file; -k for one test
 .venv/bin/ruff check .                                    # lint (E,W,F only; import order not enforced)
 .venv/bin/ruff format <files you touched>                 # never `ruff format .` — rewrites unrelated files
+uv run python -m src.experiments.registry search "<words>" --json   # past results; also show, compare, update, verify
 ```
 
 - **Local Mac has no GPU, no model weights, no raw data.** Preparation, training and evaluation run on the H20 container (ports 30757 and 30838; `hpc-execution` skill, also for the set-up of a new container), without a scheduler. Tests use synthetic fixtures and skip silently when gitignored data or `accelerate` is missing — an "it imports" check proves nothing about an asset-dependent path. Set `PYTHONPATH=third_party/pie/src` for vendored PIE tests.
@@ -49,10 +49,11 @@ uv run python -m pytest tests/experiments/sl/test_embedding.py -q  # one file; -
 ## Project rules
 
 - **Keep this file short**: under 100 lines and 2,000 words (`wc -lw CLAUDE.md`); the current state at most 8 bullets of at most 60 words. Update the current state and `README.md` in every conversation, and a doc in the same change as the behaviour it describes:
-  - **Replace, do not append**: write a changed bullet again; remove old statuses, earlier defaults and date chains (the protocol, `results/<run>/` and git keep the history). At a limit, remove the oldest or least useful text before you add text.
-  - **Point, do not copy**: give a fact that has a home (protocol section, run record, data card, spec, `model-status.html`, `hpc/README.md`) as a pointer; the only numbers are the default's. Keep what changes the next agent's work: the default, open work and the decision it waits for, closed routes as keywords. Put a lasting rule from the user in the rule sections as one line.
+  - **Replace, do not append**: write a changed bullet again; remove old statuses, earlier defaults and date chains (the registry and git keep the history). At a limit, remove the oldest or least useful text before you add text.
+  - **Point, do not copy**: give a fact that has a home (registry study, run record, data card, spec, `model-status.html`, `hpc/README.md`) as a pointer; the only numbers are the default's. Keep what changes the next agent's work: the default, open work and the decision it waits for, closed routes as keywords. Put a lasting rule from the user in the rule sections as one line.
   - When a model design finishes its run, update `model-status.html` (its design, figure and SL-benchmark scores on the two test sets; test metrics only, validation stays in the run record).
 - Experiment code reports results (format: `.claude/skills/results-report`); decisions are made by reading them, not in code.
+- A result goes to `results/<run>/` and the registry (`results-report` skill: `results/_registry/studies.yaml`, then `registry update`), not to the protocol; change a protocol only when a method, a rule or the default changes.
 - No formalism gates: do not add digest pinning, contract verifiers, eligibility ceremony or any check that blocks a run on
   model quality. Record provenance and proceed; model-quality signals are telemetry. The existing guards against silent wrong artifacts (below) fail closed and stay.
 - GPU work needs the H20 container: finish everything local first (config, tests, commit, push) and end with the exact `hpc/run.sh` launch command.
@@ -62,12 +63,12 @@ uv run python -m pytest tests/experiments/sl/test_embedding.py -q  # one file; -
   deleted. Do not leave finished work on a side branch. These pushes of `main`, and the push before GPU work, are approved.
 - Commits use Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`).
 - Codex review is **required after each wave of implementation that follows a written spec**: one run of the code against the spec (`codex review "<prompt>"` that names the spec file and the wave's base commit; `--base` takes no prompt). A doc update or a small change gets no Codex review, unless the user asks.
-  Run it from Bash (the slash commands are `disable-model-invocation`), in a fresh `CODEX_HOME` with only `auth.json` and a `config.toml` (the `model` and `model_reasoning_effort` of `.codex/config.toml`: `gpt-6.3-astra`, `medium`;
-  `approval_policy = "never"`; recreate it per review, or Codex loads MCP servers and hangs), in the background to a file, and adjudicate the findings against the code.
+  Run it from Bash, in the background to a file, in a fresh `CODEX_HOME` with only `auth.json` and a `config.toml` (`model` and `model_reasoning_effort` of `.codex/config.toml`: `gpt-6.3-astra`, `medium`;
+  `approval_policy = "never"`; recreate it per review, or Codex loads MCP servers and hangs); adjudicate the findings against the code.
 
 ## Architecture rules
 
-- `data` and `model` never import `training`, `eval` or `experiments`. Each track's commands live in `src/experiments/{linear_model,sl,stage_one}`;
+- `data` and `model` never import `training`, `eval` or `experiments`. Each track's commands live in `src/experiments/{linear_model,sl,stage_one}`, the registry in `src/experiments/registry`;
   retired code is removed (cite `git show <sha>:<path>`; the cleanups of 2026-12-02 and 2026-12-09: `c15f2c9`, `ddc21b4`). Tests mirror `src`; shared synthetic worlds live in `tests/fixtures/`.
 - **Expression space.** Everything except Tx1's input is log space: whole-library `normalize_total` to a recorded target `T`,
   `log1p`, then STATE's HVG slice. Tx1 reads raw UMI, not CPM.

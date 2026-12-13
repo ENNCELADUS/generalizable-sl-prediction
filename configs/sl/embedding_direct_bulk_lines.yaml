@@ -3,7 +3,7 @@
 # lines (SL protocol §21, §22). The split file's bulk-only lines with a labelled row join stage two's training lines
 # (44 to 80 lines with a two-class genetic screen); such a line reads its DepMap bulk RNA as the basal mean token's input and
 # has no cells. It is the reference arm of the head study
-# (docs/specs/2026-12-01-line-context-inputs-design.md §10). The other-line control reads four lines, as in §20.
+# (docs/specs/history/2026-12-01-line-context-inputs-design.md §10). The other-line control reads four lines, as in §20.
 # `hpc/run.sh sl-embedding configs/sl/embedding_direct_bulk_lines.yaml --run-id embedding_direct_bulk_lines_seed0` (one GPU).
 kind: sl_embedding
 seed: 0

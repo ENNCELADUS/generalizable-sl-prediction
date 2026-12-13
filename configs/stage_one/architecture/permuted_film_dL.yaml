@@ -1,4 +1,4 @@
-# Task 3 of the PIE stage-one design (docs/specs/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
+# Task 3 of the PIE stage-one design (docs/specs/history/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
 # protocol §16): virtual cell + FiLM (Cilantro) on
 # the latent delta ΔL (expression-blind: it carries the line only through its Cellosaurus text); FiLM condition: the gene encoder (gene_text). Control: for each gene, the delta and its slots are read from a seeded
 # permutation of the lines (gene identity and spread kept, line content removed).

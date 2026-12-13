@@ -1,4 +1,4 @@
-# The context input study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the base
+# The context input study (SL protocol §23; docs/specs/history/2026-12-01-line-context-inputs-design.md): the base
 # model, configs/sl/head_linear.yaml (the head chosen by the head study), with one more context input.
 # This arm: the lineage of the line (one 0/1 value for each lineage; the trained control of the text), as a gated sum with the basal mean token.
 # `hpc/run.sh sl-embedding configs/sl/lineage_gate.yaml --run-id lineage_gate_seed0` (one GPU).

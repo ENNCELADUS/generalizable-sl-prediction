@@ -3,7 +3,7 @@
 The harness runs the released Cilantro-SL code (third_party/cilantro_sl, patched by
 official.patch) in its own Python 3.9 environment (.venv-cilantro). Each step script
 transcribes one released notebook; the paths the notebooks hard-code are set here. See
-docs/specs/2026-10-08-cilantro-sl-reproduction-design.md.
+docs/specs/history/2026-10-08-cilantro-sl-reproduction-design.md.
 """
 
 from __future__ import annotations

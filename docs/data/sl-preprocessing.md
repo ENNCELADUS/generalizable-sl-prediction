@@ -1,7 +1,7 @@
 # SL benchmark: source data and preprocessing
 
 <p>
-<b>Release</b>: <code>data/sl_studies/benchmark_v2/</code> on the H20, rebuilt 2026-12-12 (<a href="../04-sl-ranking-protocol.md#24-rebuilt-sl-benchmark-2026-12-12">SL protocol §24</a>; the original <code>benchmark/</code> folder holds v1).<br>
+<b>Release</b>: <code>data/sl_studies/benchmark_v2/</code> on the H20, rebuilt 2026-12-12 (<a href="../04-sl-ranking-protocol.md#studies-5-to-25-in-the-registry">SL protocol §24</a>, registry study <code>sl-24</code>; the original <code>benchmark/</code> folder holds v1).<br>
 <b>Builders</b>: <a href="../../src/data/builders/build_sl_study_benchmark.py"><code>build_sl_study_benchmark</code></a> (labels), <a href="../../src/data/builders/build_sl_split.py"><code>build_sl_split</code></a> (split).<br>
 <b>Tracked inputs</b>: <a href="../../configs/benchmarks/sl_label_rules.csv"><code>sl_label_rules.csv</code></a>, <a href="../../configs/benchmarks/sl_study_tables.csv"><code>sl_study_tables.csv</code></a>, <a href="../../configs/benchmarks/sl_line_identities.csv"><code>sl_line_identities.csv</code></a>, <a href="../../configs/benchmarks/sl_split_placements.csv"><code>sl_split_placements.csv</code></a>.<br>
 <b>Split</b>: <a href="../../configs/benchmarks/cell_line_sl_split.json"><code>cell_line_sl_split.json</code></a> (stage two only).<br>

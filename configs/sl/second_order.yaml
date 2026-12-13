@@ -1,5 +1,5 @@
 # Second-order line x pair channel caches (SL protocol §19;
-# docs/specs/2026-12-06-sl-second-order-identification-design.md).
+# docs/specs/history/2026-12-06-sl-second-order-identification-design.md).
 # Every fit reads only stage one's fit lines of the base embedding config; each channel
 # is per-pair centred and scaled under one fail-closed manifest at <out>/manifest.json.
 #   hpc/run.sh sl-second-order configs/sl/second_order.yaml --steps residuals

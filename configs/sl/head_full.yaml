@@ -1,4 +1,4 @@
-# The head study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md §8): the inputs and the
+# The head study (SL protocol §23; docs/specs/history/2026-12-01-line-context-inputs-design.md §8): the inputs and the
 # training of configs/sl/embedding_direct_bulk_lines.yaml, with one pair head and no line term.
 # This arm: the pair head of four transforms (sum, absolute difference, product, cell term; the default's pair head).
 # `hpc/run.sh sl-embedding configs/sl/head_full.yaml --run-id head_full_seed0` (one GPU), or the whole study:

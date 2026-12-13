@@ -2,7 +2,7 @@
 
 They reproduce, bit for bit, what the released code computes through per-item
 Datasets, default DataLoaders and batch-size-1 inference loops, by slicing resident
-tensors instead (docs/specs/2026-10-08-cilantro-sl-reproduction-design.md §4.4):
+tensors instead (docs/specs/history/2026-10-08-cilantro-sl-reproduction-design.md §4.4):
 
 - ``sliced_loader`` is ``DataLoader(dataset, batch_size, shuffle=True)`` with the
   per-item ``__getitem__`` plus ``default_collate`` replaced by one tensor gather per

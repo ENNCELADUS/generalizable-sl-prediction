@@ -1,4 +1,4 @@
-# The context input study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the base
+# The context input study (SL protocol §23; docs/specs/history/2026-12-01-line-context-inputs-design.md): the base
 # model, configs/sl/head_linear.yaml (the head chosen by the head study), with one more context input.
 # This arm: DepMap's damaging and hotspot mutation calls of each gene, as a scale of the basal state the gene reads.
 # `hpc/run.sh sl-embedding configs/sl/depmap_mutation_scale.yaml --run-id depmap_mutation_scale_seed0` (one GPU).

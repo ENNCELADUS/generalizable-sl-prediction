@@ -3,7 +3,7 @@
 ``fast_via_film`` and ``fast_pair_classifier`` subclass the released ``via_film`` and
 ``pair_classifier`` and override how rows reach the network and when the host reads
 the loss; the released ``Framework`` drives them
-(docs/specs/2026-10-08-cilantro-sl-reproduction-design.md §4.4):
+(docs/specs/history/2026-10-08-cilantro-sl-reproduction-design.md §4.4):
 
 - training batches come from ``fast_core.sliced_loader``: one gather per batch instead
   of 128 or 512 ``__getitem__`` calls and a collate, under the same ``RandomSampler``

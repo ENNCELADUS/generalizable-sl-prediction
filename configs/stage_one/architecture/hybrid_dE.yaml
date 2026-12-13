@@ -1,4 +1,4 @@
-# Task 3 of the PIE stage-one design (docs/specs/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
+# Task 3 of the PIE stage-one design (docs/specs/history/2026-10-16-pie-geneeffect-ladder-design.md §3.3, §5;
 # protocol §16): the hybrid, [direct readout features ; virtual cell + FiLM on ΔE] -> Linear 256 -> ReLU -> tail.
 # ΔE is the delta the first half of Task 3 read best in both FiLM families. The direct part is the
 # direct_readout row's trunk from fresh weights, with its training settings; the FiLM part is film_dE's.

@@ -85,7 +85,8 @@ NAMES = {
     "predicted GeneEffect in the held-out lines, official code, refitted)",
     "mit4sl": "MiT4SL (cell-line-specific graph model, official code, refitted)",
     # the published baselines of 2026-11-26 (hpc/<model>/,
-    # docs/specs/2026-11-26-published-baselines-plan.md): each fits on the training
+    # docs/specs/history/2026-11-26-published-baselines-plan.md): each fits on the
+    # training
     # lines and the labelled bulk-only lines
     "slmgae": "SLMGAE (multi-view graph autoencoder, official code, trained on the fit "
     "lines)",

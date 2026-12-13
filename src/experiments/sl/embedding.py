@@ -1,5 +1,5 @@
 """The gene-knowledge, cell-set model on the multi-study SL benchmark (SL protocol
-§5; docs/specs/2026-11-19-embedding-transfer-plan.md). One model
+§5; git show c42e5d26^:docs/specs/2026-11-19-embedding-transfer-plan.md). One model
 (``src/model/sl_embedding.py``), two stages:
 
 1. Stage one, pretraining: GeneEffect itself of the fit lines, which are the labelled
@@ -18,7 +18,8 @@
 
 The pair head has the form ``model.head`` (``src.model.sl_embedding.HEADS``). Two config
 sections add context inputs (design
-docs/specs/2026-12-01-line-context-inputs-design.md). ``model.context_inputs`` maps a
+docs/specs/history/2026-12-01-line-context-inputs-design.md). ``model.context_inputs``
+maps a
 name to a table of the lines (``table``: a parquet, ModelID x values; hpc/run.sh
 sl-gene-in-line, the ``line_*`` steps), the number of principal ``components`` it is
 read as (``null``: its columns) and its ``merge`` layer; ``read_context_input`` fits the
@@ -199,7 +200,8 @@ shuffled order without replacement (``epoch_steps``; needs ``line_draw: line``,
 focal loss on the target, 0/1 or soft (``target_loss``). The soft target, the mining
 and the focal loss need ``line_term: null``.
 ``stage_two.score_loss`` (``null`` for none; the design
-``docs/specs/2026-12-12-sl-v2-losses-design.md``): the pair loss reads each training
+``docs/specs/history/2026-12-12-sl-v2-losses-design.md``): the pair loss reads each
+training
 row's class percentile q (``row_values.class_percentile``) with the 0/1 label as its
 target, in both phases of stage two (``score_loss``); the draws do not change.
 ``{form: weighted, scale, not_called}``: the confidence-weighted cross-entropy, each
@@ -219,7 +221,7 @@ control. ``centered_detached`` detaches ``phi2(c) - centre`` in the ``r`` term, 
 that term trains ``r`` alone and gives no gradient to the backbone.
 
 Three options widen what the model reads of a line (design
-docs/specs/2026-11-24-context-specific-sl-architecture-design.md, §5.4 and §6).
+docs/specs/history/2026-11-24-context-specific-sl-architecture-design.md, §5.4 and §6).
 ``space_measured_share``: the basal mean token reads the bulk genes that at least that
 share of the labelled single-cell training lines measure (an unmeasured value takes the
 training mean), not only the genes that every held-out line measures (``null``).

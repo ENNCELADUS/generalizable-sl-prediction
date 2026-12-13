@@ -1,5 +1,5 @@
 # cross_line_wide_v2.yaml with the pair-in-line features in the line head (SL protocol §21; design
-# docs/specs/2026-11-24-context-specific-sl-architecture-design.md §5.4, §7.1 item 5): for the pair in the line, the
+# docs/specs/history/2026-11-24-context-specific-sl-architecture-design.md §5.4, §7.1 item 5): for the pair in the line, the
 # expression of each gene's paralogs other than the pair's other gene, the state of the paralogs and complex
 # co-members that the two genes share, and a silenced gene times the model's predicted dependency of the other gene.
 # `hpc/run.sh sl-embedding configs/sl/cross_line_pair_in_line.yaml --run-id cross_line_pair_in_line_seed0` (one GPU).

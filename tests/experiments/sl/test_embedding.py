@@ -3112,7 +3112,8 @@ def test_the_row_draw_key_is_checked(tmp_path):
             embedding.load_config(path)
 
 
-# The SL loss comparison on benchmark v2 (docs/specs/2026-12-12-sl-v2-losses-design.md)
+# The SL loss comparison on benchmark v2
+# (docs/specs/history/2026-12-12-sl-v2-losses-design.md)
 KNOTS = [[0.25, 0.0], [0.65, 0.015], [0.875, 0.11], [0.975, 0.21]]
 CALLED = [[0.25, 0.56], [0.75, 1.0]]
 FULL = {"not_called": KNOTS, "called": CALLED}
