@@ -1,11 +1,13 @@
 # The default SL model (configs/sl/default_evidence_weighted_bce.yaml) with stage two
 # drawn and scored by Coverage-Macro Multiple Importance Sampling (CM-MIS; design
 # docs/specs/2026-12-13-coverage-macro-mis-sampler.md, local): every called training
-# row once in a pass, replay at the hierarchical target (each line, study of the line
-# and screen of the study equal), the not-called rows of each screen from cyclic
-# queues, the importance-weighted within-screen pairwise softplus loss. The nominal
-# budgets of the design; no confidence weights (score_loss: null).
-# `hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --run-id cm_mis_seed0 --seed 0`
+# row once in a coverage pass, replay at the hierarchical target (each line, study of
+# the line and screen of the study equal), the not-called rows of each screen from
+# cyclic queues, and the importance-weighted within-screen pairwise softplus. The
+# nominal budgets of the design; each negative weighs its terms by the default's
+# evidence weight (score_loss weighted; CM-MIS confidence weights). All else is the
+# default's.
+# `hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --run-id cm_mis_seed0 --validation-only --wandb sl-cm-mis`
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl
@@ -82,7 +84,23 @@ stage_two:
   line_draw: line
   row_draw: distinct_root
   focal_gamma: null
-  score_loss: null
+  # evidence-weighted binary cross-entropy (in code: score_loss form weighted, the
+  # confidence-weighted cross-entropy of SL protocol §25): the 0/1 labels stay; a not-SL
+  # row with percentile q of its oriented screen score inside (screen, class) has the
+  # weight 1 - 2 * scale * t(q), with t the knots below (the full soft target's
+  # not-called knots); every other row has the weight 1; the loss is the weighted mean
+  score_loss:
+    form: weighted
+    scale: 1.9593532842199926
+    not_called:
+    - - 0.25
+      - 0.0
+    - - 0.65
+      - 0.015
+    - - 0.875
+      - 0.11
+    - - 0.975
+      - 0.21
   cm_mis:
     b_cov: 192
     b_mac: 64
@@ -93,7 +111,8 @@ stage_two:
     k_blk: 32
     k_total: 512
     tau: 0.0
-    confidence_weighted: false
+    stratified_negatives: false
+    confidence_weighted: true
   geneeffect_weights:
   - 1.0
 eval:

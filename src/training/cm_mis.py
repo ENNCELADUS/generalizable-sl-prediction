@@ -11,6 +11,16 @@ def cm_mis_pairwise_loss(
     pos_scores: Tensor, neg_scores: Tensor, batch: CMMISBatch
 ) -> Tensor:
     """Supply flat scores in unique_pos_ids and neg_ids order, respectively."""
+    slot_losses = cm_mis_slot_losses(pos_scores, neg_scores, batch)
+    weights = batch.mis_weights.to(slot_losses.device, slot_losses.dtype)
+    return (weights * slot_losses).sum() / slot_losses.numel()
+
+
+def cm_mis_slot_losses(
+    pos_scores: Tensor, neg_scores: Tensor, batch: CMMISBatch
+) -> Tensor:
+    """Each slot's within-screen loss estimate, before its MIS weight, in slot order
+    (the first ``batch.b_cov_t`` slots are the coverage stream)."""
     if (
         pos_scores.shape != batch.unique_pos_ids.shape
         or neg_scores.shape != batch.neg_ids.shape
@@ -35,4 +45,4 @@ def cm_mis_pairwise_loss(
         slots = (batch.slot_to_screen == s).nonzero().flatten().to(device)
         pairs = softplus(neg[start:end] - pos[slots, None])
         slot_losses[slots] = (pairs * weights[start:end]).sum(dim=1)
-    return (batch.mis_weights.to(device, dtype) * slot_losses).sum() / pos.numel()
+    return slot_losses

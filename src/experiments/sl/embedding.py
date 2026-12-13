@@ -324,7 +324,9 @@ from src.experiments.sl.benchmark_baselines import (
     sl_metrics,
 )
 from src.experiments.sl.live_encoder import LiveCells, read_counts
-from src.training.cm_mis import cm_mis_pairwise_loss
+from src.experiments.sl.cm_mis_monitor import CMMISMonitor, gradient_cosine
+from src.experiments.sl.tracking import Tracker
+from src.training.cm_mis import cm_mis_slot_losses
 from src.experiments.sl.conditional import (
     KEYS,
     soft_weights,
@@ -390,10 +392,16 @@ GAP_TOLERANCE = 1e-9
 #: The keys of each form of ``stage_two.score_loss``.
 SCORE_FORMS = {"weighted": {"form", "scale", "not_called"},
                "ordinal": {"form", "weight", "gap"}}  # fmt: skip
-#: The keys of ``stage_two.cm_mis`` (``src.data.cm_mis.CMMISConfig`` without the
-#: stratified negatives).
+#: The keys of ``stage_two.cm_mis`` (``src.data.cm_mis.CMMISConfig``).
 CM_MIS = {"b_cov", "b_mac", "b_blk", "l_cov", "l_mac", "l_max", "k_blk", "k_total",
-          "tau", "confidence_weighted"}  # fmt: skip
+          "tau", "stratified_negatives", "confidence_weighted"}  # fmt: skip
+#: With ``stratified_negatives``: the fixed strata of a screen's not-called rows, by
+#: their class percentile q (the knots of the evidence weights); a row without q is
+#: a stratum of its own.
+STRATA_EDGES = (0.25, 0.65, 0.875, 0.975)
+#: Each ``ALIGN_EVERY`` steps of a CM-MIS phase the monitor reads the cosine of the
+#: head's gradients of the coverage and the replay parts of the loss.
+ALIGN_EVERY = 25
 #: The largest difference of a validation metric between a run and the scoring of its
 #: checkpoint again (``score_test``): GPU sums in another order, no other change.
 REPRODUCED = 1e-3
@@ -897,6 +905,7 @@ class Data:
     paired_check: Tensor | None = None
     bulk_stop: Tensor | None = None
     live: LiveCells | None = None
+    tracker: Tracker | None = None
 
     @property
     def device(self) -> torch.device:
@@ -1608,12 +1617,15 @@ class PairRows:
 
 
 def cm_mis_screens(
-    rows: pd.DataFrame, keep: np.ndarray, weight: np.ndarray | None
+    rows: pd.DataFrame,
+    keep: np.ndarray,
+    weight: np.ndarray | None,
+    strata: np.ndarray | None = None,
 ) -> dict[tuple[int, int, int], RankingScreen]:
     """The CM-MIS hierarchy of the training rows: entity the line, study the study,
     screen one screen of the benchmark (``LIST_KEYS``); the positives its called rows
     and the negatives its not-called rows, by row position; with ``weight``, each
-    negative's weight."""
+    negative's weight; with ``strata``, each negative's stratum."""
     chosen = rows[keep]
     frame = pd.DataFrame({
         "line": chosen["line"].to_numpy(),
@@ -1630,8 +1642,17 @@ def cm_mis_screens(
             positives=at[called].tolist(),
             negatives=negatives.tolist(),
             weights=None if weight is None else weight[negatives].tolist(),
+            strata=None if strata is None else strata[negatives].tolist(),
         )
     return screens
+
+
+def negative_strata(rows: pd.DataFrame, keep: np.ndarray) -> np.ndarray:
+    """The stratum of each row (``STRATA_EDGES`` of its class percentile q)."""
+    q = class_percentile(rows, keep)
+    return np.where(
+        np.isnan(q), len(STRATA_EDGES) + 1, np.digitize(q, STRATA_EDGES)
+    ).astype(np.int64)
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1674,6 +1695,8 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
             cm_mis_screens(
                 rows, keep,
                 weight.cpu().double().numpy() if sampler["confidence_weighted"]
+                else None,
+                negative_strata(rows, keep) if sampler["stratified_negatives"]
                 else None,
             ),
             CMMISConfig(**sampler),
@@ -2001,7 +2024,8 @@ def cm_mis_loss(
     """The pair loss of one CM-MIS step (``stage_two.cm_mis``; the design
     ``docs/specs/2026-12-13-coverage-macro-mis-sampler.md``): each line of the batch
     read once on its cells of the step, its positive and negative rows scored on it,
-    and ``cm_mis_pairwise_loss`` of the scores."""
+    and each slot's loss (``cm_mis_slot_losses``; the loss of the step is their mean
+    weighted by ``batch.mis_weights``)."""
     cells = config["cells"]
     u = model.gene_vectors()
     at = torch.cat([batch.unique_pos_ids, batch.neg_ids]).to(data.device)
@@ -2017,15 +2041,7 @@ def cm_mis_loss(
         order.append(mine)
     scores = torch.cat(parts)[torch.argsort(torch.cat(order))]
     first = len(batch.unique_pos_ids)
-    return cm_mis_pairwise_loss(scores[:first], scores[first:], batch)
-
-
-def cm_mis_record(batch: CMMISBatch) -> dict[str, Any]:
-    """The counts of one CM-MIS step (``visit_totals`` of the history reads them)."""
-    return {"lines": batch.num_active_entities, "screens": batch.num_active_screens,
-            "slots": len(batch.slot_to_unique_pos),
-            "negatives": len(batch.neg_ids),
-            "largest_weight": float(batch.mis_weights.max())}  # fmt: skip
+    return cm_mis_slot_losses(scores[:first], scores[first:], batch)
 
 
 def target_loss(scores: Tensor, target: Tensor, gamma: float | None) -> Tensor:
@@ -2338,14 +2354,20 @@ def fit_epochs(
     average = None if decay is None else [p.detach().clone() for p in trained]
     steps = 0
     best, state, bad, history = -np.inf, None, 0, []
+    tracker = data.tracker
     try:
         for epoch in range(1, epochs + 1):
-            losses = []
+            losses, began = [], time.monotonic()
             for _ in range(steps_per_epoch):
                 loss = finite_loss(step(), f"{name}, epoch {epoch}")
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
                 clip(trained, config["stage_two"]["clip_norm"])
+                if tracker is not None:
+                    tracker.log("train", {"phase": name, "epoch": epoch,
+                                          "loss": float(loss.detach()),
+                                          **group_readings(optimizer)})  # fmt: skip
+                    tracker.step += 1
                 optimizer.step()
                 losses.append(loss.detach())
                 if average is not None:
@@ -2358,11 +2380,19 @@ def fit_epochs(
                 with torch.no_grad():
                     for parameter, mean in zip(trained, average):
                         parameter.copy_(mean)
+            seconds = time.monotonic() - began
             held = sl_metrics(val_rows, scores(val), int(config["top_k"]))["val"]
             history.append(
                 {"epoch": epoch, "train_loss": float(torch.stack(losses).mean()),
-                 **{f"val_{m}": held[m] for m in METRICS}}
+                 **{f"val_{m}": held[m] for m in METRICS},
+                 "val_four_metric_mean": float(np.mean([held[m] for m in METRICS])),
+                 "seconds": seconds, "steps_per_second": steps_per_epoch / seconds,
+                 # the peak of the run so far
+                 "peak_gpu_gb": torch.cuda.max_memory_allocated(data.device) / 2**30
+                 if data.device.type == "cuda" else None}
             )  # fmt: skip
+            if tracker is not None:
+                tracker.log("epoch", {"phase": name, **history[-1]})
             log.info(
                 "%s, epoch %d: training loss %.4f, validation normalized AUPRC %.4f, "
                 "recall in the top 10%% %.4f", name, epoch, history[-1]["train_loss"],
@@ -2388,6 +2418,24 @@ def fit_epochs(
     return state, float(best), history
 
 
+def group_readings(optimizer: torch.optim.Optimizer) -> dict[str, float]:
+    """The learning rate and gradient norm of each parameter group of a step (after
+    its backward), by the group's ``name`` (its place without one)."""
+    out = {}
+    for k, group in enumerate(optimizer.param_groups):
+        name = group.get("name", "group")
+        if f"lr_{name}" in out:  # a name of two groups
+            name = f"{name}{k}"
+        grads = [
+            p.grad.detach().flatten() for p in group["params"] if p.grad is not None
+        ]
+        out[f"lr_{name}"] = float(group["lr"])
+        out[f"grad_norm_{name}"] = (
+            float(torch.linalg.vector_norm(torch.cat(grads))) if grads else 0.0
+        )
+    return out
+
+
 def pair_groups(
     model: GeneLineModel, config: Mapping[str, Any], joint: bool, with_line_term: bool
 ) -> list[dict[str, Any]]:
@@ -2404,12 +2452,14 @@ def pair_groups(
     }
     channel_ids = {id(p) for p in model.pair_channel_terms.parameters()}
     heads = [p for p in model.head_parameters() if id(p) not in channel_ids]
-    groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
+    groups = [{"params": heads + (model.line_parameters() if with_line_term else []),
+               "name": "head"}]  # fmt: skip
     for name, term in model.pair_channel_terms.items():
         groups.append(
             {
                 "params": list(term.parameters()),
                 "weight_decay": float(channels[name]["weight_decay"]),
+                "name": f"channel_{name}",
             }
         )
     if not joint:
@@ -2423,12 +2473,13 @@ def pair_groups(
                        "weight_decay": float(knowledge["weight_decay"])})  # fmt: skip
     groups += basal_groups(
         model, backbone, config["stage_one"]["basal_weight_decay"],
-        lr=train["backbone_learning_rate"],
+        lr=train["backbone_learning_rate"], name="backbone",
     )  # fmt: skip
     if model.encoder is not None:
         # no weight decay: it pulls a pretrained weight to zero
         groups.append({"params": model.encoder.trained, "weight_decay": 0.0,
-                       "lr": float(config["encoder"]["learning_rate"])})  # fmt: skip
+                       "lr": float(config["encoder"]["learning_rate"]),
+                       "name": "encoder"})  # fmt: skip
     return groups
 
 
@@ -2475,12 +2526,15 @@ def fit_pairs(
 
     steps, telemetry, visits = itertools.count(), [], []
     started = time.monotonic()
-    batches = None
+    batches = monitor = None
+    phase = "whole_model" if joint else "frozen"
     if pairs.cm_mis is not None:
         # one loader for the phase, so its negative queues go on between epochs
         seed = int(torch.randint(2**62, (), generator=generator))
         loader = make_cm_mis_loader(pairs.cm_mis, seed=seed)
         batches = (batch for _ in itertools.count() for batch in loader)
+        monitor = CMMISMonitor(pairs.cm_mis, len(data.rows))
+        head = [p for p in model.head_parameters() if p.requires_grad]
         log.info(
             "CM-MIS: %d positives of %d screens in %d lines; %d steps a coverage pass",
             pairs.cm_mis.N, len(pairs.cm_mis.screens), pairs.cm_mis.C, len(loader),
@@ -2491,8 +2545,19 @@ def fit_pairs(
             loss = line_term_loss(model, data, pairs, config, generator, train_f=True)
         elif batches is not None:
             batch, at = next(batches), next(steps)
-            loss = cm_mis_loss(model, data, pairs, config, generator, batch)
-            telemetry.append(cm_mis_record(batch))
+            slot = cm_mis_loss(model, data, pairs, config, generator, batch)
+            w = batch.mis_weights.to(slot.device, slot.dtype) / len(slot)
+            cover = batch.b_cov_t
+            loss = (w * slot).sum()
+            seen = monitor.observe(batch, slot)
+            if at % ALIGN_EVERY == 0 and head:
+                seen["coverage_replay_cosine"] = gradient_cosine(
+                    (w[:cover] * slot[:cover]).sum(), (w[cover:] * slot[cover:]).sum(),
+                    head,
+                )  # fmt: skip
+            telemetry.append(seen)
+            if data.tracker is not None:
+                data.tracker.log(f"cm_mis_{phase}", seen)
             rows = torch.cat([batch.unique_pos_ids, batch.neg_ids]).to(data.device)
             for line in batch.unique_entity_ids.tolist():
                 mine = rows[pairs.line[rows] == line]
@@ -2538,10 +2603,21 @@ def fit_pairs(
         for at, entry in enumerate(history):
             part = telemetry[at * per_epoch : (at + 1) * per_epoch]
             entry["cm_mis"] = {
-                key: float(np.mean([r[key] for r in part]))
-                for key in ("lines", "screens", "slots", "negatives")
-            } | {"largest_weight": max(r["largest_weight"] for r in part)}
+                key: float(np.mean(seen))
+                if (seen := [r[key] for r in part if key in r])
+                else None
+                for key in part[0] | {"coverage_replay_cosine": None}
+            } | {"mis_weight_max": max(r["mis_weight_max"] for r in part)}
         telemetry = []
+        summary, screens, by_line = monitor.summary()
+        if record is not None:
+            record["cm_mis"] = summary
+        if data.tracker is not None:
+            data.tracker.log(f"cm_mis_{phase}_phase", {
+                k: v for k, v in summary.items() if k != "passes"
+            })  # fmt: skip
+            data.tracker.table(f"cm_mis_{phase}_screens", screens)
+            data.tracker.table(f"cm_mis_{phase}_lines", by_line)
     for at, entry in enumerate(history if telemetry else []):
         entry.update(
             mining_telemetry(
@@ -2918,6 +2994,10 @@ def train(
             float(knowledge["weight_decay"]),
         )  # fmt: skip
     encoder = None if data.live is None else {"pretrained": live_record(model, data)}
+    digest = weights_digest(model.backbone())
+    log.info("stage-one weights: sha256 %s", digest)
+    if data.tracker is not None:
+        data.tracker.summary({"stage_one_digest": digest})
     phases, record = [], {}
     frozen, score, history = fit_pairs(
         model, data, pairs, config, generator(2), None, False, record
@@ -2956,6 +3036,7 @@ def train(
         "scores": pair_scores(model, data, pairs, every, config),
         "controls": basal_input_controls(model, data, pairs, config, every),
         "line_term": None,
+        "stage_one_digest": digest,
     }
     if term is None:
         return result
@@ -2978,6 +3059,15 @@ def train(
             model, data, pairs, every, config, other.__getitem__
         )
     return result
+
+
+def weights_digest(parameters: Sequence[torch.nn.Parameter]) -> str:
+    """The sha256 of the values of ``parameters`` (the stage-one weights that stage
+    two starts from: two runs with the same digest start stage two the same)."""
+    digest = hashlib.sha256()
+    for parameter in parameters:
+        digest.update(parameter.detach().float().cpu().numpy().tobytes())
+    return digest.hexdigest()
 
 
 def geneeffect_table(
@@ -3930,13 +4020,19 @@ def line_table(
 
 
 def run(
-    config: Mapping[str, Any], run_id: str, device: str, validation_only: bool = False
+    config: Mapping[str, Any],
+    run_id: str,
+    device: str,
+    validation_only: bool = False,
+    wandb: str | None = None,
+    group: str | None = None,
 ) -> Path:
     """One run. With ``validation_only`` (a run of a search) no test row is scored:
     the scores, controls and SL metrics are of the training and validation lines
     (``scored_rows``), the stage-one metrics of their lines, and ``metrics.json``
     holds ``validation_only`` and each validation line's metrics (``sl_lines``);
-    ``score_test`` scores its ``best.pt`` on test later."""
+    ``score_test`` scores its ``best.pt`` on test later. The run's ``Tracker`` writes
+    ``telemetry/`` (and with ``wandb``, a W&B run of that project in ``group``)."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
         raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
@@ -3949,7 +4045,12 @@ def run(
     data, base, counts = load_data(config, torch.device(device))
     log.info("inputs: %s", counts)
     model = build_model(config, data)
-    result = train(model, data, config, validation_only)
+    data.tracker = Tracker(run_dir, run_id, config, wandb, group)
+    try:
+        result = train(model, data, config, validation_only)
+    except BaseException:
+        data.tracker.close(failed=True)
+        raise
     torch.save({"weights": model.state_dict(), "config": jsonable(config)},
                run_dir / "best.pt")  # fmt: skip
     every = scored_rows(data, validation_only)
@@ -4047,8 +4148,21 @@ def run(
         "score_values": result["score_values"],
         "resources": resources(started, device),
         "provenance": provenance(config),
+        "stage_one_digest": result["stage_one_digest"],
     }
+    metrics["provenance"]["best_pt_sha256"] = hashlib.sha256(
+        (run_dir / "best.pt").read_bytes()
+    ).hexdigest()
     write_json(run_dir / "metrics.json", jsonable(metrics))
+    val = metrics["sl"]["val"]
+    data.tracker.summary({
+        "stage_one_digest": result["stage_one_digest"],
+        "chosen_phase": result["chosen"],
+        **{f"val_{m}": val[m] for m in METRICS},
+        "val_four_metric_mean": float(np.mean([val[m] for m in METRICS])),
+        "seconds": metrics["resources"]["seconds"],
+    })  # fmt: skip
+    data.tracker.close()
     if not validation_only:  # the report's tables read the test side
         write_text(run_dir / "results.md", results_markdown(metrics))
     return run_dir
@@ -4409,6 +4523,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--score-test", action="store_true",
         help="score the finished validation-only run's best.pt on test, no training",
     )  # fmt: skip
+    parser.add_argument(
+        "--wandb", metavar="PROJECT",
+        help="also log the run to this W&B project (WANDB_MODE=offline: no network)",
+    )  # fmt: skip
+    parser.add_argument("--wandb-group", help="the W&B group of the run")
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
@@ -4419,7 +4538,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.score_test:
         out = score_test(config, args.run_id, args.device)
     else:
-        out = run(config, args.run_id, args.device, args.validation_only)
+        out = run(
+            config, args.run_id, args.device, args.validation_only, args.wandb,
+            args.wandb_group,
+        )  # fmt: skip
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0
 

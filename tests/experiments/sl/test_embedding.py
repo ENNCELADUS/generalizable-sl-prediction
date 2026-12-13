@@ -3456,7 +3456,7 @@ def test_a_validation_only_run_scores_no_test_row_until_its_checkpoint_is_scored
 
 CM_MIS = {"b_cov": 12, "b_mac": 4, "b_blk": 4, "l_cov": 4, "l_mac": 2,
           "l_max": 6, "k_blk": 4, "k_total": 64, "tau": 0.0,
-          "confidence_weighted": False}  # fmt: skip
+          "stratified_negatives": False, "confidence_weighted": False}  # fmt: skip
 
 
 def test_the_cm_mis_hierarchy_holds_the_training_rows_by_screen_and_class():
@@ -3509,7 +3509,7 @@ def test_stage_two_trains_with_cm_mis_and_records_its_steps():
         steps = history[0]["cm_mis"]
         assert 1 <= steps["lines"] <= spec["l_max"]
         assert steps["slots"] >= spec["b_mac"] + 1
-        assert steps["largest_weight"] < 1 / (1 - 12 / 16)
+        assert steps["mis_weight_max"] < 1 / (1 - 12 / 16)
 
 
 def test_the_cm_mis_loss_reads_each_row_on_its_own_line():
@@ -3522,20 +3522,20 @@ def test_the_cm_mis_loss_reads_each_row_on_its_own_line():
     pairs = embedding.pair_rows(data, config)
     batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
     seen = []
-    monkey = embedding.cm_mis_pairwise_loss
+    monkey = embedding.cm_mis_slot_losses
 
     def capture(pos, neg, b):
         seen.append(torch.cat([pos, neg]))
         return monkey(pos, neg, b)
 
-    embedding.cm_mis_pairwise_loss = capture
+    embedding.cm_mis_slot_losses = capture
     try:
         with torch.no_grad():
             embedding.cm_mis_loss(
                 model, data, pairs, config, torch.Generator().manual_seed(0), batch
             )
     finally:
-        embedding.cm_mis_pairwise_loss = monkey
+        embedding.cm_mis_slot_losses = monkey
     at = torch.cat([batch.unique_pos_ids, batch.neg_ids])
     u = model.gene_vectors()
     with torch.no_grad():
@@ -3580,3 +3580,46 @@ def test_the_cm_mis_keys_are_checked(tmp_path):
     for changes, message in cases:
         with pytest.raises(ValueError, match=message):
             load(**changes)
+
+
+def test_a_tracked_stratified_cm_mis_phase_checks_its_passes_and_logs(tmp_path):
+    """Stratified negatives by the class percentile, the monitor's check that each
+    coverage pass has every positive once, and the tracker's files."""
+    import json as _json
+
+    from src.experiments.sl.tracking import Tracker
+
+    data = distinct_world()
+    keep = embedding.training_rows(data.rows)
+    strata = embedding.negative_strata(data.rows, keep)
+    assert set(np.unique(strata[keep])) <= set(range(len(embedding.STRATA_EDGES) + 2))
+    spec = CM_MIS | {"stratified_negatives": True, "confidence_weighted": True}
+    config = stage_two(score_loss=weighted(1.0), cm_mis=spec)
+    pairs = embedding.pair_rows(data, config)
+    per_pass = embedding.CMMISMonitor(pairs.cm_mis, len(data.rows)).steps_per_pass
+    config = stage_two(score_loss=weighted(1.0), cm_mis=spec, max_epochs=2,
+                       steps_per_epoch=per_pass)  # fmt: skip
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    assert pairs.cm_mis.strata
+    data.tracker = Tracker(tmp_path, "run", config)
+    record = {}
+    embedding.fit_pairs(
+        model, data, pairs, config, torch.Generator().manual_seed(0), 1.0,
+        record=record,
+    )  # fmt: skip
+    summary = record["cm_mis"]
+    passes = summary["steps"] // summary["steps_per_pass"]
+    assert passes >= 1 and len(summary["passes"]) == passes
+    assert summary["passes_exactly_once"]
+    assert 0 <= summary["replay_screen_total_variation"] <= 1
+    steps = [_json.loads(x) for x in (tmp_path / "telemetry" / "train.jsonl").open()]
+    assert [r["step"] for r in steps] == list(range(2 * per_pass))
+    assert {"lr_head", "grad_norm_head", "grad_norm_backbone"} <= set(steps[0])
+    draws = (tmp_path / "telemetry" / "cm_mis_whole_model.jsonl").read_text()
+    first = _json.loads(draws.splitlines()[0])
+    assert "coverage_replay_cosine" in first and 0 < first["ess_fraction"] <= 1
+    lines = _json.loads(
+        (tmp_path / "telemetry" / "cm_mis_whole_model_lines.json").read_text()
+    )
+    assert sum(r["positives"] for r in lines) == pairs.cm_mis.N

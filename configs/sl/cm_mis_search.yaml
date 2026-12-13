@@ -1,0 +1,29 @@
+# The adaptive search of the CM-MIS sampler's budgets in SL stage two (design
+# docs/specs/2026-12-13-coverage-macro-mis-sampler.md, local): 24 trials of TPE on
+# b_mac, l_mac and k_blk around the default model, the evidence weights on the
+# negatives, stratified negatives, seed 0, validation only (no test row).
+# `hpc/run.sh sl-cm-mis-search configs/sl/cm_mis_search.yaml --preflight` (one GPU), then
+# `hpc/run.sh sl-cm-mis-search configs/sl/cm_mis_search.yaml --gpus 0,1,2,3`
+kind: sl_cm_mis_search
+base: configs/sl/default_evidence_weighted_bce.yaml
+trials: 24
+startup_trials: 8
+sampler_seed: 0
+workers: 4
+val_lines: 17
+batch: 256
+fixed:
+  b_blk: 32
+  l_cov: 4
+  k_total: 1024
+  tau: 0.0
+  stratified_negatives: true
+  confidence_weighted: true
+space:
+  b_mac: {low: 32, high: 128, step: 8}
+  l_mac: [1, 2, 4, 8]
+  k_blk: {low: 16, high: 128, step: 8}
+presets:
+  - {b_mac: 64, l_mac: 2, k_blk: 32}  # the design's nominal budgets
+  - {b_mac: 64, l_mac: 4, k_blk: 64}  # recommended
+wandb: sl-cm-mis-hpo
