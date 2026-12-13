@@ -289,14 +289,6 @@
   <text x="1890" y="141" font-size="19" font-weight="700" text-anchor="middle">evidence-weighted</text>
   <text x="1890" y="168" font-size="19" text-anchor="middle">BCE vs 0/1 label</text>
   <path d="M1890,186 V256" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
-
-  <!-- the evidence weight of a training row -->
-  <rect x="1432" y="462" width="560" height="86" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
-  <g font-size="18">
-    <text x="1448" y="488" xml:space="preserve"><tspan font-weight="700">weight</tspan>  <tspan font-style="italic">w</tspan> = 1 − 2<tspan font-style="italic">a</tspan>·<tspan font-style="italic">t</tspan>(<tspan font-style="italic">q</tspan>) on a not-SL row,  <tspan font-style="italic">w</tspan> = 1 on an SL row</text>
-    <text x="1448" y="513" fill="#555"><tspan font-style="italic" fill="#1a1a1a">q</tspan>: percentile of the row's score in its screen and class</text>
-    <text x="1448" y="538" fill="#555" xml:space="preserve"><tspan font-style="italic" fill="#1a1a1a">a</tspan> = 1.96, so 0.18 ≤ <tspan font-style="italic" fill="#1a1a1a">w</tspan> ≤ 1;  loss = Σ <tspan font-style="italic" fill="#1a1a1a">w</tspan>·BCE / Σ <tspan font-style="italic" fill="#1a1a1a">w</tspan></text>
-  </g>
 </g>
 
 <!-- ============ PANEL C ============ -->
