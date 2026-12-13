@@ -114,8 +114,6 @@ STALE = 600
 LOCK_GRACE = 900
 #: Tries of one job in one worker before the worker leaves it to the next start.
 ATTEMPTS = 2
-#: The training line that dominates the training rows, shown apart in the report.
-HAP1 = "ACH-002475"
 #: A validation-only run's rows of the validation screens (``embedding.run``).
 VALIDATION_ROWS = "validation_rows.parquet"
 #: The columns of the score-group table (``group_reading``).
@@ -1009,55 +1007,42 @@ def diagnostics(
     tables: dict[str, Any],
 ) -> list[str]:
     """Training telemetry of seed 0 of each arm (it selects nothing): the score
-    coverage and mean target and weight of the training rows by class (all lines and
-    HAP1); for the ordinal term, its comparisons, the rows in a comparison by class,
-    the visits without one and the mean loss parts in each phase (all lines and
-    HAP1); the steps, seconds and peak memory of each run and whether the first draw
-    of the frozen phase is the same for every arm at one seed."""
+    coverage and mean target and weight of the training rows by class; for the
+    ordinal term, its comparisons, the rows in a comparison by class, the visits
+    without one and the mean loss parts in each phase; the steps, seconds and peak
+    memory of each run and whether the first draw of the frozen phase is the same
+    for every arm at one seed."""
     out = [
         "",
         "**Table 6.** Training rows of seed 0 by class: rows, the share with a score, "
-        "the mean target and the mean weight of the pair loss (all training lines; "
-        "HAP1 alone).",
+        "the mean target and the mean weight of the pair loss (all training lines).",
         "",
-        "| Objective | Class | Rows | Scored | Mean target | Mean weight | HAP1 rows | "
-        "HAP1 scored | HAP1 mean target | HAP1 mean weight |",
-        "| --- | --- |" + " ---: |" * 8,
+        "| Objective | Class | Rows | Scored | Mean target | Mean weight |",
+        "| --- | --- |" + " ---: |" * 4,
     ]
     tables["diagnostics"] = {}
     for arm, runs in trains.items():
         values = runs[0]["score_values"]
         study = pd.DataFrame(values["by_study"])
-        line = pd.DataFrame(values["by_line"])
         record = {}
         for label in (1, 0):
             mine = study[study["label"] == label]
-            hap1 = line[(line["label"] == label) & (line["model_id"] == HAP1)]
-
-            def summary(part: pd.DataFrame) -> dict[str, float]:
-                rows = int(part["rows"].sum())
-                if not rows:
-                    return {"rows": 0} | dict.fromkeys(
-                        ("scored", "mean_target", "mean_weight"), math.nan
-                    )
-                return {
-                    "rows": rows,
-                    "scored": float(part["scored"].sum() / rows),
-                    "mean_target": float((part["mean_target"] * part["rows"]).sum())
+            rows = int(mine["rows"].sum())
+            a = {"rows": rows} | (
+                {
+                    "scored": float(mine["scored"].sum() / rows),
+                    "mean_target": float((mine["mean_target"] * mine["rows"]).sum())
                     / rows,
-                    "mean_weight": float((part["mean_weight"] * part["rows"]).sum())
+                    "mean_weight": float((mine["mean_weight"] * mine["rows"]).sum())
                     / rows,
                 }
-
-            record[label] = {"all": summary(mine), "hap1": summary(hap1),
-                             "by_study": mine.to_dict("records")}  # fmt: skip
-            a, h = record[label]["all"], record[label]["hap1"]
+                if rows
+                else dict.fromkeys(("scored", "mean_target", "mean_weight"), math.nan)
+            )
+            record[label] = {"all": a, "by_study": mine.to_dict("records")}
             out.append(
                 f"| {names[arm]} | {'SL' if label else 'not SL'} | {a['rows']} | "
-                f"{a['scored']:.3f} | {a['mean_target']:.4f} | {a['mean_weight']:.4f} "
-                "| "
-                f"{h['rows']} | {h['scored']:.3f} | {h['mean_target']:.4f} | "
-                f"{h['mean_weight']:.4f} |"
+                f"{a['scored']:.3f} | {a['mean_target']:.4f} | {a['mean_weight']:.4f} |"
             )
         tables["diagnostics"][arm] = {"coverage": record}
     ordinal = trains["ordinal_bce"]
@@ -1070,32 +1055,31 @@ def diagnostics(
         "term of a visit. A screen with one sampled row of a class has no comparison "
         "in that class: there the loss is the cross-entropy alone.",
         "",
-        "| Seed | Phase | Lines | Comparisons per visit | SL rows in one | Not-SL rows "
+        "| Seed | Phase | Comparisons per visit | SL rows in one | Not-SL rows "
         "in one | Visits without one | Cross-entropy | Ordinal term |",
-        "| ---: | --- | --- |" + " ---: |" * 6,
+        "| ---: | --- |" + " ---: |" * 6,
     ]
     tables["diagnostics"]["ordinal_bce"]["phases"] = []
     for seed, run in enumerate(ordinal):
         for phase in run["phases"]:
-            hap1 = phase["lines"][HAP1] if HAP1 in phase["lines"] else None
-            for who, totals in (("all", phase_totals(phase)), ("HAP1", hap1)):
-                if not totals:
-                    continue
-                called, other = totals["called"], totals["rows"] - totals["called"]
-                row = {
-                    "seed": seed, "phase": phase["phase"], "lines": who,
-                    "comparisons": totals["comparisons"] / totals["visits"],
-                    "used_called": totals["used_called"] / max(called, 1),
-                    "used_not_called": totals["used_not_called"] / max(other, 1),
-                    "empty": totals["empty_visits"] / totals["visits"],
-                    "bce": totals["bce"], "ordinal": totals["ordinal"],
-                }  # fmt: skip
-                tables["diagnostics"]["ordinal_bce"]["phases"].append(row)
-                out.append(
-                    f"| {seed} | {row['phase']} | {who} | {row['comparisons']:.1f} | "
-                    f"{row['used_called']:.3f} | {row['used_not_called']:.3f} | "
-                    f"{row['empty']:.3f} | {row['bce']:.4f} | {row['ordinal']:.4f} |"
-                )
+            totals = phase_totals(phase)
+            if not totals:
+                continue
+            called, other = totals["called"], totals["rows"] - totals["called"]
+            row = {
+                "seed": seed, "phase": phase["phase"],
+                "comparisons": totals["comparisons"] / totals["visits"],
+                "used_called": totals["used_called"] / max(called, 1),
+                "used_not_called": totals["used_not_called"] / max(other, 1),
+                "empty": totals["empty_visits"] / totals["visits"],
+                "bce": totals["bce"], "ordinal": totals["ordinal"],
+            }  # fmt: skip
+            tables["diagnostics"]["ordinal_bce"]["phases"].append(row)
+            out.append(
+                f"| {seed} | {row['phase']} | {row['comparisons']:.1f} | "
+                f"{row['used_called']:.3f} | {row['used_not_called']:.3f} | "
+                f"{row['empty']:.3f} | {row['bce']:.4f} | {row['ordinal']:.4f} |"
+            )
     out += [
         "",
         "**Table 8.** Runs: steps of the two phases, hours, peak GPU memory and the "

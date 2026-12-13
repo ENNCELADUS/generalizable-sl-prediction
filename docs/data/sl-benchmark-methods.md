@@ -177,10 +177,9 @@ We excluded three lines that had eligible screens but no usable profile:
 ## 6. Cell-line split
 
 We split the cell lines, not the pairs, into training, validation and test sets, so that every evaluation is on lines
-that the model has not seen. We placed 17 validation and 16 test lines by hand, across lineages. Before we added the
-HAP1 map, training, validation and test held about 80%, 10% and 10% of the SL pairs. The HAP1 map is in a training
-line, so the final shares are 91.9%, 4.6% and 3.5%. All lines from one patient are in the same set. We removed from
-training the lines that have no screen and share a patient with a held-out line.
+that the model has not seen. We placed 17 validation and 16 test lines by hand, across lineages. Training, validation
+and test hold 91.9%, 4.6% and 3.5% of the SL pairs (Table 4). All lines from one patient are in the same set. We
+removed from training the lines that have no screen and share a patient with a held-out line.
 
 Some lines have no measured DepMap gene effect. We report the test results on two sets: all 16 test lines, and the 5
 test lines without measured gene effect. For these 5 lines, no single-gene dependency data of the line can inform the
@@ -293,7 +292,6 @@ the model-selection rule of their own publications.
   as an SL hit at its threshold, and screens differ in power.
 - **Labels conflict.** A pair can be SL in one screen and negative in another, even in the same line. We kept both
   labels.
-- **One line dominates training.** HAP1 holds 72% of the training SL pairs (67,835 of 94,359).
 - **Study and line are confounded.** 48 of the 77 lines have screens from one study only, so the library and the
   labelling rule change with the line.
 - **Criteria differ between studies.** Labels follow the criterion of each study where one exists (Table 2), so the

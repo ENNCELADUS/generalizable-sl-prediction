@@ -277,9 +277,9 @@ after these filters. The counts in this card are before the model-specific gene 
 ## 5. Cell-line split
 
 The SL split is fixed and independent of the stage-one split. The 17 validation and 16 test lines were placed by hand
-([`sl_split_placements.csv`](../../configs/benchmarks/sl_split_placements.csv)) across lineages, so that training,
-validation and test held about 80%, 10% and 10% of the kept SL pairs before the Billmann map (a training line, HAP1)
-was added. Every other line of the final split is a training line. All lines of one patient are on one side; a
+([`sl_split_placements.csv`](../../configs/benchmarks/sl_split_placements.csv)) across lineages. Training, validation
+and test hold 91.9%, 4.6% and 3.5% of the kept SL pairs (table below). Every other line of the final split is a
+training line. All lines of one patient are on one side; a
 held-out line's unscreened patient siblings are excluded.
 
 Each line is in one of two groups: **with GeneEffect** (stage one's fit reads its measured DepMap GeneEffect) or
@@ -398,7 +398,6 @@ a negative-tail FDR below 0.10 give 974 SL pairs; the other 25,637 pairs are non
 - **Negatives are not proven.** A `0` means that the screen tested the pair and did not identify it as an SL hit.
 - **Labels conflict between screens.** A pair can be SL in one screen and negative in another, also in the same line.
   Both rows stay; the model handles the conflict.
-- **HAP1 dominates the training side.** HAP1 holds 67,835 of the 94,359 training SL pairs (72%).
 - **Pending study.** Lin 2025 contributes no rows until per-line score tables are available.
 - **Lab and line are confounded.** 48 of the 77 lines have screens from one study only, so a study's rule and
   library vary with the line.

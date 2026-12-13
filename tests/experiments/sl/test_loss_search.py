@@ -176,7 +176,7 @@ def phase(name: str, ordinal: bool, digest: str) -> dict[str, Any]:
         totals |= {"comparisons": 300, "used_called": 200, "used_not_called": 250,
                    "empty_visits": 1, "bce": 0.5, "ordinal": 0.3}  # fmt: skip
     return {"phase": name, "steps": 400, "first_draw": digest,
-            "lines": {loss_search.HAP1: totals, "t0": totals}}  # fmt: skip
+            "lines": {"t0": totals, "t1": totals}}  # fmt: skip
 
 
 def write_run(job: loss_search.Job) -> None:
@@ -207,7 +207,7 @@ def write_run(job: loss_search.Job) -> None:
         return
     ordinal = (config["stage_two"]["score_loss"] or {}).get("form") == "ordinal"
     coverage = [
-        {"study_id": "S", "model_id": loss_search.HAP1, "label": c, "rows": 10,
+        {"study_id": "S", "model_id": "t0", "label": c, "rows": 10,
          "scored": 8, "mean_target": 0.5 * c, "mean_weight": 1.0}
         for c in (0, 1)
     ]  # fmt: skip
