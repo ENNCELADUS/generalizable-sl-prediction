@@ -3257,8 +3257,8 @@ def stage_one_lines(
     patient is eligible when each of its candidates is a single-cell line with cells
     and no line of the patient has an SL label (``sl_lines``). Every other candidate is
     a fit line, so no patient has a fit line and an early-stop line. A held-out SL line
-    (``split.val``, ``split.test``) or an ``excluded`` one, or a line of their
-    patients, in either set raises. Also the counts of the draw."""
+    (``split.val``, ``split.test``) or a line of its patient, or an ``excluded`` line,
+    in either set raises. Also the counts of the draw."""
     from src.data.splits import assert_fit_eligible
 
     candidates = [
@@ -3287,7 +3287,9 @@ def stage_one_lines(
         if model_id in split.all_model_ids:
             assert_fit_eligible(model_id, split)
     held = {*split.val, *split.test, *excluded}
-    held_patients = set(patient.reindex(sorted(held)).dropna())
+    # excluded by membership only: the final split's excluded lines are patient
+    # siblings of its stage-one held-out lines, which are SL training lines
+    held_patients = set(patient.reindex(sorted({*split.val, *split.test})).dropna())
     leaked = sorted(
         m for m in {*fit, *stop} if m in held or patient[m] in held_patients
     )

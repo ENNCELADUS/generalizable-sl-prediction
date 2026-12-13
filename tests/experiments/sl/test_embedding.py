@@ -1005,7 +1005,8 @@ def stage_one_world():
     )
     patient = pd.Series(
         {**{m: f"p{m}" for m in train}, "S1": "pS", "U1": "pU", "V1": "pV",
-         "X1": "pX", "E1": "pV", "B1": "pT0", "B2": "pS", "B4": "pV", "S9": "pT1"}
+         "X1": "pX", "E1": "pV", "E2": "pT5", "B1": "pT0", "B2": "pS", "B4": "pV",
+         "S9": "pT1"}
     )  # fmt: skip
     return split, patient, {*train, "S1", "V1", "X1", "B1", "B2", "B4", "E1"}
 
@@ -1016,9 +1017,10 @@ def test_stage_one_fits_the_sl_training_lines_and_stops_on_lines_without_sl():
 
     def lines(bulk):
         return embedding.stage_one_lines(
-            split, {"E1"}, bulk, patient, sl_lines, labelled, set(split.train)
+            split, {"E1", "E2"}, bulk, patient, sl_lines, labelled, set(split.train)
         )
 
+    # E2 is excluded as a sibling of T5, a stage-one held-out line that trains here
     fit, stop, counts = lines(["B1", "B2"])
     assert {"S1", "B1", "B2", "T0", "T1"} <= set(fit)  # SL training lines are fit
     # about 10% of the 18 eligible lines (T2..T19), whole patients, fixed by the seed
@@ -1026,7 +1028,7 @@ def test_stage_one_fits_the_sl_training_lines_and_stops_on_lines_without_sl():
     assert lines(["B1", "B2"])[1] == stop
     assert not set(stop) & (set(fit) | sl_lines)
     assert not {patient[m] for m in stop} & {patient[m] for m in fit}
-    held = {"V1", "X1", "E1", "U1"}
+    held = {"V1", "X1", "E1", "E2", "U1"}
     assert not held & (set(fit) | set(stop))
     assert sorted(fit + stop) == sorted([*split.train[:21], "B1", "B2"])
     assert counts == {"sl_training_lines_in_fit": 1, "stop_patients": 2}
