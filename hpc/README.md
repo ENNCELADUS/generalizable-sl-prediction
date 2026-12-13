@@ -1174,7 +1174,7 @@ freezes each study's best trial, its three checkpoints and the controls' six are
 (`sl-embedding --score-test`: the checkpoint is restored and must give the run's validation metrics again), and
 `report/results.md` is written. A worker runs whichever job is next on its free GPUs; workers on both containers
 share the study through its files. A worker that starts again goes on from where the study stands: a finished run
-does not run again (the claims of a stopped worker are free after 5 minutes). One worker on each container:
+does not run again (the claims of a stopped worker are free after 10 minutes). One worker on each container:
 
 ```bash
 mkdir -p outputs/launches
@@ -1185,3 +1185,15 @@ PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh sl-loss-search configs
 The study is `outputs/sl/loss_search/v2_losses/`: `benchmark.json` (the labels' checksum and the rebuild checks),
 `search/<study>.md` (every told trial), `trials/`, `selected.json`, `report/` and `logs/<run id>.<train|test>.log`.
 The runs are `outputs/sl/embedding/v2_losses_<arm>[_trial<NN>]_seed<N>/` with `best.pt` (with the LoRA).
+
+### The default (SL protocol §26)
+
+`configs/sl/default_evidence_weighted_bce.yaml`: trial 39 of the structure search with the evidence-weighted binary
+cross-entropy at trial 7 of the loss comparison (`stage_two.score_loss.form: weighted`, scale 1.9593532842199926). Its
+result is the three runs `v2_losses_confidence_weighted_bce_trial07_seed{0,1,2}` of the loss comparison; the file
+equals their resolved config but for the seed. To train it again (three seeds, one GPU each):
+
+```bash
+for s in 0 1 2; do PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s \
+  configs/sl/default_evidence_weighted_bce.yaml; done
+```

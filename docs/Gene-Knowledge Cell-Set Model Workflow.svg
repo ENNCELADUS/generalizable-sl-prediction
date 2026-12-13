@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2120 955" width="2120" height="955" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
-<title>Contextual gene-embedding model, the default: Stack-Large mean cell embedding, conditional adapter, pair head in two parts, soft target</title>
-<!-- The default of configs/sl/objective_soft_target_full_same_line_distinct_root.yaml (SL protocol §9, §16, §18.2, §20.9): Stack-Large mean cell embedding (pseudo-cells for bulk-only lines), wider cell map, no basal mean token, conditional adapter V = u_g + A([u_g ; h(c)]) with a zero-start last layer, pair head in two parts at the fixed reference (no cells, h = 0), trained on the full soft target (§20.5). -->
+<title>Contextual gene-embedding model, the default: Stack-Large with a LoRA, conditional adapter, pair head in two parts, evidence-weighted binary cross-entropy</title>
+<!-- The default of configs/sl/default_evidence_weighted_bce.yaml (SL protocol §26; trial 39 of the structure search, §22.2): Stack-Large mean cell embedding (1,600 values; pseudo-cells for bulk-only lines) with a LoRA of rank 8 that trains in the whole-model phase of stage two (§21), cell map RMSNorm, 1,600 -> 1,024 -> 256 with a zero-start last layer, no basal mean token, width 256 for u_g, h(c) and V, conditional adapter V = u_g + A([u_g ; h(c)]), pair head in two parts at the fixed reference (no cells, h = 0), trained on the evidence-weighted binary cross-entropy (in code: score_loss form weighted, scale 1.9593532842199926; §25). -->
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8d93"/></marker>
@@ -122,7 +122,7 @@
   <path d="M481,236 H509" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
 
   <!-- u_g: its centre is above the left half of the concatenation -->
-  <text x="516" y="209" font-size="26"><tspan font-weight="700">u<tspan font-size="18" dy="7">g</tspan></tspan><tspan dy="-7" dx="6">(gene vector)</tspan></text>
+  <text x="516" y="209" font-size="26"><tspan font-weight="700">u<tspan font-size="18" dy="7">g</tspan></tspan><tspan dy="-7" dx="6">(gene vector, 256)</tspan></text>
   <g stroke="#3b6fc0" stroke-width="1.5"><rect x="511" y="224" width="22.75" height="24" fill="#A9C6EE"/><rect x="533.75" y="224" width="22.75" height="24" fill="#B3CCF0"/><rect x="556.5" y="224" width="22.75" height="24" fill="#BDD3F2"/><rect x="579.25" y="224" width="22.75" height="24" fill="#C7DAF4"/><rect x="602" y="224" width="22.75" height="24" fill="#D1E0F6"/><rect x="624.75" y="224" width="22.75" height="24" fill="#DBE7F8"/><rect x="647.5" y="224" width="22.75" height="24" fill="#E5EEFA"/><rect x="670.25" y="224" width="22.75" height="24" fill="#EFF4FC"/></g>
   <path d="M602,248 V361" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   <path d="M693,236 H883 Q891,236 891,244 V358" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
@@ -148,7 +148,7 @@
   <!-- V(g,c) and the GeneEffect head of stage 1 -->
   <text x="1037" y="295" font-size="29" font-weight="700" text-anchor="middle">V(g,c)</text>
   <text x="1037" y="324" font-size="23" text-anchor="middle">gene-in-line</text>
-  <text x="1037" y="350" font-size="23" text-anchor="middle">embedding</text>
+  <text x="1037" y="350" font-size="23" text-anchor="middle">embedding, 256</text>
   <rect x="939" y="359" width="198" height="42" rx="9" fill="#fff" stroke="#555" stroke-width="5"/>
   <g stroke="#3b6fc0" stroke-width="1.5"><rect x="949" y="369" width="22.25" height="22" fill="#8FB5E7"/><rect x="971.25" y="369" width="22.25" height="22" fill="#A0C0EB"/><rect x="993.5" y="369" width="22.25" height="22" fill="#B1CBEF"/><rect x="1015.75" y="369" width="22.25" height="22" fill="#C2D6F3"/><rect x="1038" y="369" width="22.25" height="22" fill="#D3E1F6"/><rect x="1060.25" y="369" width="22.25" height="22" fill="#E1EAF8"/><rect x="1082.5" y="369" width="22.25" height="22" fill="#EBF1FA"/><rect x="1104.75" y="369" width="22.25" height="22" fill="#F4F8FC"/></g>
   <path d="M1037,403 V444" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
@@ -172,6 +172,9 @@
   <text x="264" y="540" font-size="19" text-anchor="middle">Stack-</text>
   <text x="264" y="563" font-size="19" text-anchor="middle">Large</text>
   <use href="#snow" x="292" y="493" width="17" height="17"/>
+  <rect x="190" y="464" width="98" height="26" rx="6" fill="#FDCDA4" stroke="#DD9E7F" stroke-width="2"/>
+  <text x="239" y="483" font-size="16" text-anchor="middle">LoRA, rank 8</text>
+  <path d="M239,490 V508" stroke="#DD9E7F" stroke-width="2"/>
   <path d="M306,545 H344" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   <rect x="346" y="511" width="92" height="68" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
   <text x="392" y="540" font-size="21" text-anchor="middle">mean</text>
@@ -179,10 +182,11 @@
   <path d="M438,545 H472" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   <use href="#map" x="474" y="504" fill="#8FB5E7" stroke="#3b6fc0"/>
   <text x="513" y="553" font-size="24" text-anchor="middle">MLP</text>
+  <text x="513" y="606" font-size="16" text-anchor="middle" fill="#555">1,600→1,024→256</text>
   <path d="M554,545 H586" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
   <g stroke="#3b6fc0" stroke-width="1.5"><rect x="588" y="533" width="19" height="24" fill="#A9C6EE"/><rect x="607" y="533" width="19" height="24" fill="#B3CCF0"/><rect x="626" y="533" width="19" height="24" fill="#BDD3F2"/><rect x="645" y="533" width="19" height="24" fill="#C7DAF4"/><rect x="664" y="533" width="19" height="24" fill="#D1E0F6"/><rect x="683" y="533" width="19" height="24" fill="#DBE7F8"/><rect x="702" y="533" width="19" height="24" fill="#E5EEFA"/><rect x="721" y="533" width="19" height="24" fill="#EFF4FC"/></g>
   <text x="664" y="588" font-size="25" text-anchor="middle"><tspan font-weight="700">h</tspan>(c)</text>
-  <text x="664" y="614" font-size="20" text-anchor="middle" fill="#555">basal state</text>
+  <text x="664" y="614" font-size="20" text-anchor="middle" fill="#555">basal state, 256</text>
 
   <!-- bulk-only lines -> 32 pseudo-cells -> Stack-Large -->
   <g id="bulk-pseudo">
@@ -282,9 +286,17 @@
 
   <!-- the loss on the score -->
   <rect x="1788" y="112" width="204" height="72" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
-  <text x="1890" y="141" font-size="21" font-weight="700" text-anchor="middle">BCE loss</text>
-  <text x="1890" y="168" font-size="21" text-anchor="middle">vs soft target</text>
+  <text x="1890" y="141" font-size="19" font-weight="700" text-anchor="middle">evidence-weighted</text>
+  <text x="1890" y="168" font-size="19" text-anchor="middle">BCE vs 0/1 label</text>
   <path d="M1890,186 V256" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+
+  <!-- the evidence weight of a training row -->
+  <rect x="1432" y="462" width="560" height="86" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
+  <g font-size="18">
+    <text x="1448" y="488" xml:space="preserve"><tspan font-weight="700">weight</tspan>  <tspan font-style="italic">w</tspan> = 1 − 2<tspan font-style="italic">a</tspan>·<tspan font-style="italic">t</tspan>(<tspan font-style="italic">q</tspan>) on a not-SL row,  <tspan font-style="italic">w</tspan> = 1 on an SL row</text>
+    <text x="1448" y="513" fill="#555"><tspan font-style="italic" fill="#1a1a1a">q</tspan>: percentile of the row's score in its screen and class</text>
+    <text x="1448" y="538" fill="#555" xml:space="preserve"><tspan font-style="italic" fill="#1a1a1a">a</tspan> = 1.96, so 0.18 ≤ <tspan font-style="italic" fill="#1a1a1a">w</tspan> ≤ 1;  loss = Σ <tspan font-style="italic" fill="#1a1a1a">w</tspan>·BCE / Σ <tspan font-style="italic" fill="#1a1a1a">w</tspan></text>
+  </g>
 </g>
 
 <!-- ============ PANEL C ============ -->

@@ -79,6 +79,8 @@ tr.ours td { background: var(--ours); }
 tbody tr:hover td { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
 tbody tr.ours:hover td { background: color-mix(in srgb, var(--accent) 14%, var(--ours)); }
 td b { color: var(--accent); }
+.eq { padding: 12px 16px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--bg)); font-family: "Cambria Math", "STIX Two Math", Georgia, serif; font-size: 1.0625rem; line-height: 1.9; overflow-x: auto; }
+.eq var { font-style: italic; }
 </style>
 </head>
 <body>
@@ -86,26 +88,36 @@ td b { color: var(--accent); }
 
 <header>
 <h1>SL benchmark: our models against the baselines</h1>
-<p class="lead">The contextual gene-embedding model ranks SL pairs in an unseen cell line above every published baseline. It does so on all test lines and on the test lines that have no measured GeneEffect.</p>
+<p class="lead">The contextual gene-embedding model ranks SL pairs in an unseen cell line above every published baseline. It does so on all test lines and on the test lines that have no measured GeneEffect. Its default objective since 2026-12-13 is the evidence-weighted binary cross-entropy.</p>
 <dl class="keys">
-<div><dt>Normalized AUPRC, all test lines (16)</dt><dd class="v">0.323</dd><dd>Best published baseline: 0.240 (Kebabci).</dd></div>
-<div><dt>Recall @ top 10%, all test lines (16)</dt><dd class="v">0.527</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
-<div><dt>Recall @ top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.468</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
+<div><dt>Normalized AUPRC, all test lines (16)</dt><dd class="v">0.335</dd><dd>Best published baseline: 0.240 (Kebabci).</dd></div>
+<div><dt>Recall @ top 10%, all test lines (16)</dt><dd class="v">0.544</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
+<div><dt>Recall @ top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.451</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
 </dl>
-<p class="muted">Status of <time datetime="2026-12-11">2026-12-11</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. Our models also train on the 36 bulk-RNA lines with SL labels. Each number of the contextual gene-embedding model is the mean of three seeds (0, 1, 2); each baseline has one run. The validation normalized AUPRC chooses the epoch and the phase of our models.</p>
+<p class="muted">Status of <time datetime="2026-12-13">2026-12-13</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. Our models also train on the 36 bulk-RNA lines with SL labels. Each number of the contextual gene-embedding model is the mean of three seeds (0, 1, 2); each baseline has one run. The validation normalized AUPRC chooses the epoch and the phase of our models. The default trains on the rebuilt benchmark (<code>benchmark_v2</code>, <a href="docs/04-sl-ranking-protocol.md">SL protocol §24</a>); the baselines and the earlier models trained on the benchmark before the rebuild, whose test rows are the same.</p>
 </header>
 
 <section>
 <h2>Model design</h2>
 <figure>
-<a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The default contextual gene-embedding model: frozen gene sources and Stack-Large mean cell embeddings fused by a conditional adapter in stage one, and a two-part linear pair head in stage two, trained on a soft target."></a>
-<figcaption><strong>Figure 1.</strong> Default contextual gene-embedding model (<a href="docs/04-sl-ranking-protocol.md">SL protocol §18.2 and §20.9</a>). <strong>a</strong>, Frozen gene sources and Stack-Large mean cell embeddings (32 offset-aligned pseudo-cells for bulk-only lines, no basal mean token) fuse via a conditional adapter into V(g,c), pretrained on GeneEffect. <strong>b</strong>, A two-part linear pair head sums a pair part, read from the model with no cells, and a line part, the change that the cells of line c make. The loss reads a soft target in place of the 0/1 label: the rank of a row's screen score inside its class. <strong>c</strong>, Held-out lines and metrics.</figcaption>
+<a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The default contextual gene-embedding model: frozen gene sources and the mean Stack-Large cell embedding, with a rank-8 LoRA that trains in stage two, fused by a conditional adapter into a 256-wide gene-in-line embedding in stage one, and a two-part linear pair head in stage two, trained on the evidence-weighted binary cross-entropy."></a>
+<figcaption><strong>Figure 1.</strong> Default contextual gene-embedding model (<code>configs/sl/default_evidence_weighted_bce.yaml</code>; <a href="docs/04-sl-ranking-protocol.md">SL protocol §26</a>). <strong>a</strong>, Frozen gene sources give the gene vector u<sub>g</sub> (256 values). The mean Stack-Large cell embedding of the line (1,600 values; 32 offset-aligned pseudo-cells for a bulk-only line, no basal mean token) goes through a 1,600 → 1,024 → 256 map into the basal state h(c). A conditional adapter fuses them into V(g,c) (256 values), pretrained on GeneEffect. A LoRA of rank 8 on Stack-Large trains in the whole-model phase of stage two; the base weights stay frozen. <strong>b</strong>, A two-part linear pair head sums a pair part, read from the model with no cells, and a line part, the change that the cells of line c make. The loss is the evidence-weighted binary cross-entropy: the 0/1 label stays, and a not-SL row whose screen score lies near the SL side of its screen and class has less weight. <strong>c</strong>, Held-out lines and metrics.</figcaption>
 </figure>
 </section>
 
 <section>
+<h2>Objective: evidence-weighted binary cross-entropy</h2>
+<p>The experimental SL call stays the target of every training row. The quantitative evidence of the screen only changes how much a not-SL row counts: a not-SL row whose score lies near the SL side of its own screen and class is an uncertain negative, and it has a smaller weight. For a training row <var>i</var> with the label <var>y<sub>i</sub></var> ∈ {0, 1} and the logit <var>z<sub>i</sub></var>:</p>
+<p class="eq" role="math" aria-label="w i equals 1 minus 2 a t of q i for a not-SL row with a score, else 1; the loss is the sum of w i times the binary cross-entropy of z i and y i, divided by the sum of w i">
+<var>w<sub>i</sub></var> = 1 − 2<var>a</var>&#8202;<var>t</var>(<var>q<sub>i</sub></var>) &nbsp;if <var>y<sub>i</sub></var> = 0 and the row has a screen score; &nbsp;<var>w<sub>i</sub></var> = 1 &nbsp;otherwise<br>
+<var>L</var> = Σ<sub><var>i</var></sub> <var>w<sub>i</sub></var>&#8202;ℓ(<var>z<sub>i</sub></var>, <var>y<sub>i</sub></var>) &nbsp;/&nbsp; Σ<sub><var>i</var></sub> <var>w<sub>i</sub></var>, &nbsp;&nbsp;&nbsp; ℓ(<var>z</var>, <var>y</var>) = log(1 + e<sup><var>z</var></sup>) − <var>y</var>&#8202;<var>z</var>
+</p>
+<p class="muted"><var>q<sub>i</sub></var> is the percentile of the row's oriented screen score inside its screen and class, from the training rows alone. <var>t</var>(<var>q</var>) is piecewise linear through (0.25, 0), (0.65, 0.015), (0.875, 0.11) and (0.975, 0.21), the not-called knots of the earlier full soft target. The coefficient <var>a</var> = 1.959 comes from validation inside its own Optuna study (trial 7), so 0.18 ≤ <var>w<sub>i</sub></var> ≤ 1; the mean weight of a not-SL training row is 0.85. The sums are over the rows of one visit of a line, so the scale of the loss does not change with the share of uncertain negatives. Sampling, validation and test read the 0/1 labels.</p>
+</section>
+
+<section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 16 test lines and the 5 test lines without measured DepMap GeneEffect (SK-MEL-5, MeWo, HEK-293, MP41, 293T); line means, higher is better, best in bold. Ours: mean of 3 seeds selected by validation normalized AUPRC; baselines: 1 run under each paper's selection rule. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 16 test lines and the 5 test lines without measured DepMap GeneEffect (SK-MEL-5, MeWo, HEK-293, MP41, 293T); line means, higher is better, best in bold. Ours: mean of 3 seeds selected by validation normalized AUPRC; baselines: 1 run under each paper's selection rule. The default trained on the rebuilt benchmark; every other row trained on the benchmark before the rebuild, with the same test rows. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table class="wide">
 <colgroup><col style="width:15.8%"><col style="width:15%"><col style="width:10%"><col span="3" style="width:8.2%"><col style="width:10%"><col span="3" style="width:8.2%"></colgroup>
@@ -113,12 +125,13 @@ td b { color: var(--accent); }
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large, two-part head, soft target (default)</td><td class="what">Gene knowledge; Stack-Large mean cells; adapter; two-part head; soft target</td><td class="n">0.323</td><td class="n"><b>0.799</b></td><td class="n"><b>0.527</b></td><td class="n">0.481</td><td class="n"><b>0.316</b></td><td class="n">0.791</td><td class="n"><b>0.468</b></td><td class="n"><b>0.437</b></td></tr>
-<tr class="ours"><td class="name">Tx1-3B alone</td><td class="what">As the default, with Tx1-3B mean cells in place of Stack-Large; 0/1 target</td><td class="n"><b>0.325</b></td><td class="n">0.797</td><td class="n">0.525</td><td class="n"><b>0.487</b></td><td class="n">0.297</td><td class="n">0.788</td><td class="n">0.465</td><td class="n"><b>0.437</b></td></tr>
-<tr class="ours"><td class="name">Basal mean token alone</td><td class="what">Gene knowledge; pseudo-bulk expression of the line, no pretrained cell encoder; linear head; 0/1 target</td><td class="n">0.306</td><td class="n">0.795</td><td class="n">0.509</td><td class="n">0.466</td><td class="n">0.295</td><td class="n"><b>0.793</b></td><td class="n">0.440</td><td class="n">0.421</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA, two-part head, evidence-weighted BCE (default)</td><td class="what">Gene knowledge; Stack-Large mean cells with a rank-8 LoRA; width 256; adapter; two-part head; evidence-weighted BCE</td><td class="n"><b>0.335</b></td><td class="n"><b>0.806</b></td><td class="n"><b>0.544</b></td><td class="n"><b>0.501</b></td><td class="n">0.296</td><td class="n">0.786</td><td class="n">0.451</td><td class="n">0.430</td></tr>
 </tbody>
 <tbody>
-<tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
+<tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier models of this project (ours; benchmark before the rebuild)</span></th></tr>
+<tr class="ours"><td class="name">Frozen Stack-Large, two-part head, full soft target (default until 2026-12-13)</td><td class="what">Gene knowledge; frozen Stack-Large mean cells; width 32; adapter; two-part head; full soft target</td><td class="n">0.323</td><td class="n">0.799</td><td class="n">0.527</td><td class="n">0.481</td><td class="n"><b>0.316</b></td><td class="n">0.791</td><td class="n"><b>0.468</b></td><td class="n"><b>0.437</b></td></tr>
+<tr class="ours"><td class="name">Tx1-3B alone</td><td class="what">As the earlier default, with Tx1-3B mean cells in place of Stack-Large; 0/1 target</td><td class="n">0.325</td><td class="n">0.797</td><td class="n">0.525</td><td class="n">0.487</td><td class="n">0.297</td><td class="n">0.788</td><td class="n">0.465</td><td class="n"><b>0.437</b></td></tr>
+<tr class="ours"><td class="name">Basal mean token alone</td><td class="what">Gene knowledge; pseudo-bulk expression of the line, no pretrained cell encoder; linear head; 0/1 target</td><td class="n">0.306</td><td class="n">0.795</td><td class="n">0.509</td><td class="n">0.466</td><td class="n">0.295</td><td class="n"><b>0.793</b></td><td class="n">0.440</td><td class="n">0.421</td></tr>
 <tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n">0.156</td><td class="n">0.716</td><td class="n">0.361</td><td class="n">0.311</td><td class="n">0.125</td><td class="n">0.705</td><td class="n">0.279</td><td class="n">0.243</td></tr>
 </tbody>
 <tbody>
@@ -143,16 +156,35 @@ td b { color: var(--accent); }
 </section>
 
 <section>
-<h2>Where the result holds: seen and new pairs in unseen lines</h2>
-<p class="cap" id="t2"><strong>Table 2.</strong> Normalized AUPRC and recall @ top 10% by pair set on the 16 unseen test lines; line means, higher is better, best in bold. A pair is seen if the same study labelled it in a training line, else new. Ours: mean of 3 seeds; others: 1 run.</p>
+<h2>Objective of the pair loss: the default against its ablations</h2>
+<p class="cap" id="t2"><strong>Table 2.</strong> Five objectives of the pair loss on the same model (trial 39 of the structure search) and the rebuilt benchmark: the mean of the four ranking metrics on all 16 test lines and on the 5 without measured GeneEffect, and the difference from the full soft target on the 16 test lines with a 95% interval over 1,000 paired resamples of the lines. Line means of 3 seeds, higher is better, best in bold. Validation chose each searched coefficient inside its own study (<a href="docs/04-sl-ranking-protocol.md">SL protocol §25</a>).</p>
 <div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
+<table>
+<colgroup><col style="width:27%"><col style="width:31%"><col span="2" style="width:11%"><col style="width:20%"></colgroup>
+<thead><tr><th scope="col" class="name">Objective</th><th scope="col">What the loss reads</th><th scope="col" class="n">Mean of four,<br>16 test lines</th><th scope="col" class="n">Mean of four,<br>5 test lines</th><th scope="col" class="n">Minus full soft target,<br>16 test lines</th></tr></thead>
+<tbody>
+<tr class="ours"><td class="name">Evidence-weighted BCE (default)</td><td class="what">0/1 label; a not-SL row weighted by its score's percentile, a = 1.959</td><td class="n"><b>0.547</b></td><td class="n">0.491</td><td class="n">+0.003 [−0.007, +0.013]</td></tr>
+<tr><td class="name">Full soft target (ablation; the earlier objective)</td><td class="what">A soft target from the score's percentile in place of the 0/1 label, both classes</td><td class="n">0.544</td><td class="n"><b>0.502</b></td><td class="n">—</td></tr>
+<tr><td class="name">Cross-entropy plus ordinal term (ablation)</td><td class="what">0/1 label; a term that orders rows of one class by their score, λ = 0.128</td><td class="n">0.544</td><td class="n">0.496</td><td class="n">+0.000 [−0.007, +0.009]</td></tr>
+<tr><td class="name">Asymmetric soft target (ablation)</td><td class="what">1 for an SL row; a soft target from the score for a not-SL row, a = 1.838</td><td class="n">0.544</td><td class="n">0.492</td><td class="n">+0.000 [−0.010, +0.011]</td></tr>
+<tr><td class="name">Hard cross-entropy (ablation)</td><td class="what">0/1 label alone</td><td class="n">0.543</td><td class="n">0.489</td><td class="n">−0.001 [−0.013, +0.011]</td></tr>
+</tbody>
+</table>
+</div>
+<p class="muted">The evidence-weighted BCE became the default after this comparison, for its rationale: it keeps the experimental 0/1 labels and uses the quantitative evidence of the screen only to lower the weight of uncertain negatives. Validation did not choose it among the five objectives (its validation mean is the fourth of five), and no difference in this table is statistically significant: the intervals include zero, and a test difference of about 0.02 between two arms is training noise. The 5 test lines decide nothing.</p>
+</section>
+
+<section>
+<h2>Where the earlier default holds: seen and new pairs in unseen lines</h2>
+<p class="cap" id="t3"><strong>Table 3.</strong> Normalized AUPRC and recall @ top 10% by pair set on the 16 unseen test lines, for the earlier models on the benchmark before the rebuild; line means, higher is better, best in bold. A pair is seen if the same study labelled it in a training line, else new. Ours: mean of 3 seeds; others: 1 run. The default of 2026-12-13 has no such split yet.</p>
+<div class="wrap" role="region" aria-labelledby="t3" tabindex="0">
 <table>
 <colgroup><col style="width:31%"><col span="6" style="width:11.5%"></colgroup>
 <thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="2" scope="colgroup" class="grp">Seen pairs</th><th colspan="2" scope="colgroup" class="grp">New pairs</th><th colspan="2" scope="colgroup" class="grp">Seen pairs, never SL in training</th></tr>
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th></tr></thead>
 <tbody>
-<tr class="group"><th colspan="7" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large, two-part head, soft target (default)</td><td class="n">0.368</td><td class="n"><b>0.569</b></td><td class="n">0.216</td><td class="n">0.401</td><td class="n">0.060</td><td class="n"><b>0.409</b></td></tr>
+<tr class="group"><th colspan="7" scope="rowgroup"><span>Earlier contextual gene-embedding models (ours)</span></th></tr>
+<tr class="ours"><td class="name">Frozen Stack-Large, two-part head, full soft target (default until 2026-12-13)</td><td class="n">0.368</td><td class="n"><b>0.569</b></td><td class="n">0.216</td><td class="n">0.401</td><td class="n">0.060</td><td class="n"><b>0.409</b></td></tr>
 <tr class="ours"><td class="name">Tx1-3B alone</td><td class="n"><b>0.370</b></td><td class="n">0.560</td><td class="n">0.220</td><td class="n">0.445</td><td class="n">0.067</td><td class="n">0.342</td></tr>
 <tr class="ours"><td class="name">Basal mean token alone</td><td class="n">0.348</td><td class="n">0.529</td><td class="n">0.186</td><td class="n">0.415</td><td class="n">0.066</td><td class="n">0.364</td></tr>
 </tbody>

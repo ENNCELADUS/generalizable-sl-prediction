@@ -3,7 +3,8 @@
 Updated 2026-12-03. The executable protocol for **stage two (context-specific SL ranking in held-out cell lines)** under
 [the research blueprint](01-blueprint.md): objective (§1), active metrics and test sets (§2), rules (§3), label
 ceilings (§4), the active contextual gene-embedding model (§5), the normalized-AUPRC benchmark and text encoder (§6),
-the basal input gate (§7), and the cell-embedding representation comparison (§8). Data card:
+the basal input gate (§7), and the cell-embedding representation comparison (§8). The default model since 2026-12-13
+is in §26; the default of an earlier section is the one of its date. Data card:
 [SL benchmark card](data/sl-preprocessing.md). Commands: [runbook](../hpc/README.md).
 
 Retired tracks (the unbuilt nine-context split, the first three-screen stage-two run, the modular conditional/buffer
@@ -2699,8 +2700,8 @@ and q_i − q_j ≥ 0.5 (0 without one). A row without q keeps its hard label an
 draws, the benchmark labels and the evaluation do not change; each objective applies in both phases of stage two.
 
 **Search** (`src/experiments/sl/loss_search.py`, `configs/sl/v2_losses.yaml`). One Optuna study for each of the
-three coefficients, TPE with three startup trials (seeded from 42 and the trial number, so a restart or another
-worker gives the same suggestion), the three presets first and at the same time, then seven trials asked one after
+three coefficients, TPE with three startup trials (seed 42; the sampler's random state is kept in the study's
+`samplers/` folder, so the asks of a study are one seeded stream on any worker and after a restart), the three presets first and at the same time, then seven trials asked one after
 the other. The value of a trial is told after its three seeds finish: the mean over the 17 validation lines of each
 line's mean over seeds and the four metrics. The normalized AUPRC on validation still selects each run's epoch and
 phase. Each study's best trial (the earliest on a tie) is frozen in `selected.json`; the 15 checkpoints of the five
@@ -2723,4 +2724,55 @@ weight scale 1.959 (trial 7) and ordinal weight 0.128 (trial 7). Mean of four me
 No objective is above the full soft target beyond noise: on validation the ordinal term is +0.004 (95% interval
 −0.001 to +0.009), the other two new objectives −0.004; on the 16 test lines every difference to the base is at most
 +0.003 with intervals across zero. Hard cross-entropy is below the base on validation (−0.010, −0.019 to −0.002).
-The default objective is unchanged.
+After this result the user adopted the confidence-weighted cross-entropy as the default objective, for its rationale
+(§26).
+
+## 26. Default: evidence-weighted binary cross-entropy (2026-12-13)
+
+**Decision.** The user adopted the confidence-weighted cross-entropy of §25 as the objective of the default model, under
+the name **evidence-weighted binary cross-entropy** (in code: `stage_two.score_loss.form: weighted`). The default is
+`configs/sl/default_evidence_weighted_bce.yaml`, and its result is the three runs
+`v2_losses_confidence_weighted_bce_trial07_seed{0,1,2}` of the loss comparison (`outputs/sl/embedding/` on the H20,
+record `results/sl_v2_losses/`). The config file equals the resolved config of each of the three runs but for the seed
+(checked 2026-12-13). No run trained, searched or scored on test for this decision. The default of §20.9
+(`configs/sl/objective_soft_target_full_same_line_distinct_root.yaml`: frozen Stack-Large, width 32, the full soft
+target, the benchmark before §24) is historical. The full soft target, hard cross-entropy, the asymmetric soft target
+and the ordinal term stay as ablations (§25).
+
+**Model.** Trial 39 of the structure search (§22.2) at full precision. Stage one: the frozen gene sources (function
+text, ESM C 600M, STRING) through their MLPs into the gene vector $u_g \in \mathbb{R}^{256}$; the line's mean Stack-Large
+cell embedding (1,600 values; 32 offset-aligned pseudo-cells for a bulk-only line) through
+RMSNorm, Linear(1,600 → 1,024), GELU and Linear(1,024 → 256, zero start) into the basal state $h(c)$; the conditional
+adapter gives $V(g,c) = u_g + A([u_g; h(c)])$, pretrained on GeneEffect of 928 fit lines. Stage two: the pair head in two
+parts (§16) on 80 training lines (44 single-cell, 36 bulk-RNA), `row_draw: distinct_root`; a frozen phase, then the
+whole model, in which a LoRA of rank 8 on Stack-Large trains (learning rate $10^{-4}$; each training line reads a random
+set of 256 of its cells through the encoder, §21). Learning rates: stage one $8.61 \times 10^{-4}$, the head
+$6.06 \times 10^{-4}$, the backbone $4.55 \times 10^{-5}$.
+
+**Objective.** For a training row $i$ with the experimental label $y_i \in \{0, 1\}$ and the logit $z_i$, $q_i$ is the
+percentile of its oriented screen score inside its screen and class over the training rows with a finite score
+(`row_values.class_percentile`), and $t(q)$ is the piecewise-linear not-called knots of the full soft target
+((0.25, 0), (0.65, 0.015), (0.875, 0.11), (0.975, 0.21)). The weight is $w_i = 1 - 2a\,t(q_i)$ for a not-SL row with a
+finite score and $w_i = 1$ for every other row; the pair loss of a visit of a line is
+$\sum_i w_i\,\ell(z_i, y_i) / \sum_i w_i$, with $\ell$ the binary cross-entropy on the 0/1 label. Trial 7 of the
+loss search gives $a = 1.9593532842199926$ (`selected.json`), so $0.177 \le w_i \le 1$; the mean weight of a not-SL
+training row is 0.851 (seed 0). The draws, the labels of the benchmark and the evaluation do not change.
+
+**Rationale.** The experimental binary call stays the target of every row: the loss does not replace a label with a
+soft value. The quantitative evidence of the screen only lowers the contribution of a not-SL row whose score inside its
+own screen and class lies near the SL side, that is, an uncertain negative. The weights are normalized in each visit,
+so the scale of the loss does not change with the share of uncertain negatives.
+
+**Result** (three-seed means; line means; higher is better; the record's Tables 1 to 3):
+
+| Model | Validation (17), mean of four | Test 16: normalized AUPRC / AUROC / recall / NDCG @ 10% | Test 16, mean of four | Test 5, mean of four |
+| --- | ---: | --- | ---: | ---: |
+| Default: evidence-weighted cross-entropy | 0.5467 | 0.335 / 0.806 / 0.544 / 0.501 | 0.5466 | 0.4906 |
+| Ablation: full soft target | 0.5509 | 0.332 / 0.808 / 0.540 / 0.497 | 0.5440 | 0.5018 |
+
+**Claim boundary.** The objective was adopted after the comparison, for its rationale. Validation did not choose it
+among the objectives: its validation mean is the fourth of five (§25), below the ordinal term, the full soft target and
+the asymmetric soft target. No difference between it and the full soft target is statistically significant
+(validation −0.0042, 95% interval −0.0128 to +0.0045; 16 test lines +0.0026, −0.0073 to +0.0127), and the test
+difference is inside the training noise of §10. Validation chose only its coefficient $a$, inside its own study. The 5 test lines without measured GeneEffect
+are reported and do not enter the decision.

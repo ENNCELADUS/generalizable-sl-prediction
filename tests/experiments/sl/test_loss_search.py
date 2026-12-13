@@ -87,6 +87,15 @@ def test_the_base_is_trial_39_at_its_full_precision():
     assert base["stage_two"]["geneeffect_weights"] == [1.0]
 
 
+def test_the_default_is_the_base_with_the_chosen_evidence_weight():
+    """The default (SL protocol §26) is the config of the chosen trial of the
+    confidence-weighted study: the base with that objective and nothing else."""
+    base = load_config(Path("configs/sl/v2_losses_base.yaml"))
+    default = load_config(Path("configs/sl/default_evidence_weighted_bce.yaml"))
+    chosen = loss_search.arm_config(base, "confidence_weighted_bce", 1.9593532842199926)
+    assert default == chosen
+
+
 def test_a_preset_outside_its_range_is_refused(tmp_path):
     text = CONFIG.read_text().replace("presets: [0.10, 0.03, 0.30]", "presets: [0.9]")
     path = tmp_path / "v2_losses.yaml"

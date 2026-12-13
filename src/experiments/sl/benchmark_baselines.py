@@ -353,7 +353,7 @@ NAMES |= {
     f"{run}_s{seed}{suffix}": f"Gene-knowledge model, {model}, seed {seed}{control}"
     for run, model in (
         ("encoder_stack_decoupled",
-         "Stack-Large alone, pair head in two parts (the default)"),
+         "Stack-Large alone, pair head in two parts (the default of 2026-12-06)"),
         ("idgap_w1r_reporter_oracle",
          "clean stratified reporter channel on the measured GeneEffect residuals "
          "(diagnostic)"),

@@ -383,9 +383,10 @@ MCF10A). Do not compare validation scores across the rebuild.
 ## 6. Use of the labels
 
 Validation and test always use the original binary labels (`label`). The training side can use more than the binary label:
-the default's soft target ranks each row's score inside its class in its screen, and a row without a usable score
-keeps its binary label ([`row_values.py`](../../src/experiments/sl/row_values.py); objective and row weights in
-SL protocol §20). Validation selects the model, and test is scored once (SL protocol §3; metrics and results on the
+the default's evidence-weighted binary cross-entropy keeps the binary label and gives a not-SL row less weight when its
+score lies near the SL side of its class in its screen (SL protocol §26), and a row without a usable score has the
+weight 1 ([`row_values.py`](../../src/experiments/sl/row_values.py); objectives and row weights in
+SL protocol §20, §25 and §26). Validation selects the model, and test is scored once (SL protocol §3; metrics and results on the
 [model status page](../../model-status.html)). The metric rules (per screen, then study, line and set) are in
 [the methods text, Section 7](sl-benchmark-methods.md#7-evaluation-metrics).
 
