@@ -38,7 +38,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `guide_reads`: Guide UMI counts for each cell from raw 10x 5' guide-library reads, and the genome site and gene of each spacer (GSE206490, whose GEO files have no guide calls).
 - `perturbseq_readers`: One reader for each deposit form of the Perturb-seq collection; a reader gives the source gene table and chunks of per-cell labels and counts.
 - `build_sl_screen_benchmark`: Build the SL screen benchmark (docs/data/sl-preprocessing.md, blueprint §5).
-- `build_sl_split`: Build the SL split from the final split and the multi-study SL benchmark's lists; a reviewed placement (``configs/benchmarks/sl_split_placements.csv``) keeps a line and its patient on the training side.
+- `build_sl_split`: Build the SL split from the final split and the multi-study SL benchmark's lists; the reviewed placements (``configs/benchmarks/sl_split_placements.csv``) name the held-out lines, with their patients on one side; it fails if a Perturb-seq line or its patient is held out or a patient is on two sides, and prints the side counts.
 - `build_sl_study_benchmark`: Build the multi-study SL benchmark's labels from configs/benchmarks/sl_label_rules.csv (docs/data/sl-preprocessing.md); a `SUPPLEMENTS` study (Billmann 2026) drops the pairs that another study labels in the same line.
 - `sl_study_readers/`: One reader per ready label rule of the multi-study SL benchmark (core screens, combinatorial screens, anchor screens, and `gi_map`: the 298 HAP1 query screens of Billmann 2026).
 - `build_state_programs`: Fetch and pin the noise diagnosis's reference cell-state programs under configs/linear_model/reference/.

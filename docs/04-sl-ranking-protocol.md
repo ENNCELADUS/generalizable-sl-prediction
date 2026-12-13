@@ -32,10 +32,10 @@ generalises to **unseen cell lines** beyond pair identity, pan-essentiality, and
 ## 2. Metrics and test sets
 
 Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2026-12-12 (SL protocol §24; 8,101,917 rows in
-612 screens; labels SHA-256 `d67ddaf3…`; [card](data/sl-preprocessing.md)), 77 single-cell lines (44 train / 17
-validation / 16 test) plus 36 bulk-RNA training lines (80 training lines with a two-class genetic screen). The test rows
-did not change in the rebuild; validation has one more screen (MCF10A), so do not compare validation scores across the
-rebuild.
+612 screens; labels SHA-256 `d67ddaf3…`; [card](data/sl-preprocessing.md)), 77 single-cell lines (40 train / 17
+validation / 20 test) plus 36 bulk-RNA training lines (76 training lines with a two-class genetic screen). The
+split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, card §5) puts every Perturb-seq line and its patient
+on the training side; do not compare validation or test scores across it or across the label rebuild of 2026-12-12.
 
 - **Four ranking metrics** (computed per screen, averaged over screens, studies, then lines; `src/experiments/sl/benchmark_baselines.py`):
   1. **Normalized AUPRC** (chance-corrected AUPRC): $(\mathrm{AUPRC} - \pi) / (1 - \pi)$, where $\pi$ is the screen's
@@ -48,8 +48,8 @@ rebuild.
 - **Arm-comparison score:** `four_metric_mean`, the plain mean of the four metrics per line, compared between arms via
   a 95% paired line bootstrap (`paired_differences`, harness Tables 5 and 8).
 - **Two test sets** (reported in `model-status.html` Table 1 and harness Table 7):
-  1. **All test lines** (16 lines).
-  2. **Test lines without measured GeneEffect** (5 lines: SK-MEL-5, MeWo, HEK-293, MP41, 293T — a subset of the 16).
+  1. **All test lines** (20 lines).
+  2. **Test lines without measured GeneEffect** (3 lines: MeWo, MP41, SK-MEL-5 — a subset of the 20).
      Reported, and it decides nothing (§3).
 - **Row sets (`training_calls`):** pairs seen in the same study in training lines split by whether no training line
   called the pair SL, training lines differ, or every training line called it SL; plus unseen (new) pairs.
@@ -77,14 +77,14 @@ Follows the [GeneEffect protocol rules](03-geneeffect-protocol.md#5-rules) plus 
   validation normalized AUPRC.) Test metrics on the two test sets are logged for each arm and never used to choose.
 - **Reporting (2026-12-04).** A reported result is the mean of three seeds (seeds 0, 1, 2; each line's metrics, the
   mean over the runs; `src.experiments.sl.late_fusion`, the rows without `+`). Two tables: the `four_metric_mean`
-  on validation, the 16 test lines and the 5 test lines without measured GeneEffect; then every metric on the 16
-  test lines and on the 5 test lines. A table of seed 0 alone is for arms in development only (the seed-0 screen of
+  on validation, all test lines and the test lines without measured GeneEffect; then every metric on both test
+  sets. A table of seed 0 alone is for arms in development only (the seed-0 screen of
   a study, named so in its caption). The two-seed ensemble of §10 is an analysis, not a part of the default report.
   The studies up to §12 gave their seed-0 screens and three-seed contrasts before this rule.
-- **The 5 test lines decide nothing (the user's rule of 2026-12-04).** The 5 test lines without measured GeneEffect
-  keep their columns in every report. No choice reads them: not the final model, not the default, not an arm, and
-  not a statement that one model is above or below another. Five lines are too few for a stable difference. A
-  choice reads validation (the rules above); the 16 test lines are the result.
+- **The test lines without measured GeneEffect decide nothing (the user's rule of 2026-12-04).** They (3 lines
+  since 2026-12-13, 5 before) keep their columns in every report. No choice reads them: not the final model, not the
+  default, not an arm, and not a statement that one model is above or below another. So few lines are too few for a
+  stable difference. A choice reads validation (the rules above); all test lines are the result.
 - **Records (2026-12-13).** A result goes to `results/<run>/` and to the experiment registry
   (`results/registry.sqlite`, below); a study's status, outcome and decision go to `results/_registry/studies.yaml`.
   This protocol changes only when a method, a metric, a rule or the default changes.
@@ -199,11 +199,16 @@ cross-entropy of §25).
   + \underbrace{w_d \cdot \big(\phi(V_A(c), V_B(c)) - \phi(\bar V_A, \bar V_B)\big)}_{\Delta s(A, B, c)},$$
   where `flag` marks a combinatorial pair and $w_d$ starts as a copy of $w_p$. The score is symmetric in $A$ and $B$.
 - **Stage one (pretraining).** The target is $(\text{GeneEffect} - c_0)/s_0$, with one global centre $c_0$ and scale
-  $s_0$ over all fit-line values, and an MSE loss. The 928 fit lines are the labelled single-cell and bulk-only
-  training lines without every line with an SL label and every patient sibling of one. Early stopping reads the
-  GeneEffect loss on the SL training lines with GeneEffect. 32 lines and 512 genes in a step; learning rate
-  $8.61 \times 10^{-4}$; at most 30 epochs, patience 3.
-- **Stage two (SL training).** The 80 training lines (44 single-cell, 36 bulk-RNA; `bulk_training_lines: true`). A
+  $s_0$ over all fit-line values, and an MSE loss. The fit lines (974 since 2026-12-13; 373 with cells, 68 of them SL
+  training lines) are every labelled single-cell and bulk-only training-side line with GeneEffect, the SL training
+  lines included, but the early-stop lines. Early stopping reads the GeneEffect loss on the early-stop lines: a draw
+  of whole patients with a fixed seed (`STOP_SEED` 0) of about 10% of the labelled single-cell training lines without
+  an SL label (36 lines of 36 patients), so that no patient has a fit line and an early-stop line
+  (`stage_one_lines`). No validation or test line, no line of their patients and no excluded line enters the fit, the
+  early stop, the targets or a statistic fit on the fit lines; the code raises otherwise. (Until 2026-12-13: 928 fit
+  lines without any SL line or its patients, and early stopping on the SL training lines.) 32 lines and 512 genes in
+  a step; learning rate $8.61 \times 10^{-4}$; at most 30 epochs, patience 3.
+- **Stage two (SL training).** The 76 training lines (40 single-cell, 36 bulk-RNA; `bulk_training_lines: true`). A
   step draws 4 lines with replacement (`line_draw: line`) and, for each line, distinct rows of each class of each screen
   up to the quota $\max(1, \mathrm{round}(1024 / (2SK)))$ for a line with $S$ studies and $K$ screens in a study, from
   an order that every row of a class goes through before a row repeats (`row_draw: distinct_root`, §20.6). A line's
@@ -226,9 +231,10 @@ cross-entropy of §25).
 - **Selection and outputs.** Validation normalized AUPRC selects the epoch and the phase (§3). A run writes
   `scores/embedding.parquet`, the basal-input controls (`embedding_mean_input.parquet`, `embedding_other_line.parquet`,
   `embedding_no_cells.parquet`), `predictions.parquet`, `best.pt`, `metrics.json` and `results.md`.
-- **Result** (three-seed means of line means; mean of the four metrics, validation / 16 test lines / 5 test lines
-  without measured GeneEffect): 0.5467 / 0.5466 / 0.4906; on the 16 test lines normalized AUPRC 0.335, AUROC 0.806,
-  recall in the top 10% 0.544, NDCG in the top 10% 0.501 (`registry show sl_v2_losses`).
+- **Result** (on the split before 2026-12-13; three-seed means of line means; mean of the four metrics, validation /
+  16 test lines / 5 test lines without measured GeneEffect): 0.5467 / 0.5466 / 0.4906; on the 16 test lines
+  normalized AUPRC 0.335, AUROC 0.806, recall in the top 10% 0.544, NDCG in the top 10% 0.501 (`registry show
+  sl_v2_losses`).
 - **Claim boundary.** The objective was adopted after the comparison, for its rationale; validation did not choose it
   among the objectives (its validation mean is the fourth of five in §25). No difference between it and the full soft
   target is statistically significant (validation −0.0042, 95% interval −0.0128 to +0.0045; 16 test lines +0.0026,

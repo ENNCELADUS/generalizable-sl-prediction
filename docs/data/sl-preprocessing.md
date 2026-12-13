@@ -33,7 +33,7 @@ flowchart LR
   D --> E["HAP1 overlap removal<br/>Billmann 2026"]
   E --> F["labels.parquet<br/>612 screens, 135 lines"]
   F --> G["Screen selection<br/>genetic, two classes"]
-  G --> H["SL split<br/>44 / 17 / 16 lines"]
+  G --> H["SL split<br/>40 / 17 / 20 lines"]
 ```
 
 ## 2. Source data
@@ -276,24 +276,26 @@ after these filters. The counts in this card are before the model-specific gene 
 
 ## 5. Cell-line split
 
-The SL split is fixed and independent of the stage-one split. The 17 validation and 16 test lines were placed by hand
-([`sl_split_placements.csv`](../../configs/benchmarks/sl_split_placements.csv)) across lineages. Training, validation
-and test hold 91.9%, 4.6% and 3.5% of the kept SL pairs (table below). Every other line of the final split is a
-training line. All lines of one patient are on one side; a
-held-out line's unscreened patient siblings are excluded.
+The SL split is fixed and independent of the stage-one split. The 17 validation and 20 test lines were placed by hand
+([`sl_split_placements.csv`](../../configs/benchmarks/sl_split_placements.csv); rebuilt 2026-12-13): no Perturb-seq
+line of [`perturbseq_sources.json`](../../configs/data/perturbseq_sources.json) and no line of its patient is held
+out, and the test lines are lines with many SL pairs across lineages. Training, validation and test hold 88.6%, 5.1% and
+6.3% of the kept SL pairs (table below). Every other line of the final split is a training line. All lines of one
+patient are on one side; a held-out line's unscreened patient siblings are excluded (19 lines). The builder fails if a
+held-out line is a Perturb-seq line or of its patient, or if one patient has lines on two sides.
 
-Each line is in one of two groups: **with GeneEffect** (stage one's fit reads its measured DepMap GeneEffect) or
-**without GeneEffect**. The results are reported on two test sets: all 16 test lines, and the 5 test lines without
-GeneEffect.
+Each line is in one of two groups: **with GeneEffect** (stage one can read its measured DepMap GeneEffect) or
+**without GeneEffect**. The results are reported on two test sets: all 20 test lines, and the 3 test lines without
+GeneEffect (MeWo, MP41, SK-MEL-5).
 
 | Side | Lines | Without GeneEffect | Screens | SL pairs | Share of SL pairs | Non-SL pairs |
 |:--|--:|--:|--:|--:|--:|--:|
-| Training | 44 | 3 | 404 | 94,359 | 91.9% | 6,446,011 |
-| Validation | 17 | 5 | 30 | 4,736 | 4.6% | 191,533 |
-| Test | 16 | 5 | 32 | 3,572 | 3.5% | 303,381 |
+| Training | 40 | 5 | 403 | 90,988 | 88.6% | 6,350,118 |
+| Validation | 17 | 5 | 25 | 5,203 | 5.1% | 173,045 |
+| Test | 20 | 3 | 38 | 6,476 | 6.3% | 417,762 |
 
-The rebuild of 2026-12-12 kept every test row (312,012 rows of all screens) and added one validation screen (Hayward
-MCF10A). Do not compare validation scores across the rebuild.
+The split of 2026-12-13 moved the Perturb-seq lines (for example HCT 116, RKO, JURKAT, A-375, U-937, 293T, NCI-H1299,
+MIA PaCa-2, HCT-15) to training. Do not compare validation or test scores across this rebuild.
 
 <details>
 <summary><b>Table S2.</b> The 77 lines of the benchmark. "3 of 4" means that the benchmark keeps 3 of the line's 4 screens. Counts are over the kept screens. Every line has a prepared basal profile.</summary>
@@ -304,60 +306,60 @@ MCF10A). Do not compare validation scores across the rebuild.
 | eHAP | `SL-Nebenfuehr2026-eHAP` | Myeloid | train | no | 4 of 5 | 6,572 | 154,822 | 4.07 | Maric2025, Nebenfuehr2026, SeguraBayona2026 |
 | hTERT-RPE1 | `CVCL_4388` | Eye | train | no | 12 of 16 | 6,487 | 317,272 | 2.00 | Drainas2020, Feng2024_2, Fielden2025, GonatopoulosPournatzis2020, Hayward2026, SchootUiterkamp2026, Thompson2021, Zimmermann2018, van2021, van2023_2 |
 | K-562 | `ACH-000551` | Myeloid | train | yes | 5 | 2,355 | 124,182 | 1.86 | EsmaeiliAnvar2024, Fielden2025, Han2017, Horlbeck2018, Klingbeil2024 |
-| HPAF-II | `ACH-000094` | Pancreas | train | yes | 3 | 1,963 | 10,966 | 15.18 | Ebright2026, Harle2025, Klingbeil2024 |
-| IPC-298 | `ACH-000915` | Skin | train | yes | 2 | 1,559 | 13,391 | 10.43 | Ebright2026, Ito2021 |
+| HPAF-II | `ACH-000094` | Pancreas | test | yes | 3 | 1,963 | 10,966 | 15.18 | Ebright2026, Harle2025, Klingbeil2024 |
+| IPC-298 | `ACH-000915` | Skin | val | yes | 2 | 1,559 | 13,391 | 10.43 | Ebright2026, Ito2021 |
 | PANC-1 | `ACH-000164` | Pancreas | train | yes | 2 | 918 | 14,494 | 5.96 | Ebright2026, Flister2025_hybrid |
 | Panc 02.03 | `ACH-000042` | Pancreas | test | yes | 1 | 844 | 9,452 | 8.20 | Ebright2026 |
 | HT-29 | `ACH-000552` | Bowel | train | yes | 4 | 834 | 6,268 | 11.74 | Dede2020, Flister2025_hybrid, Najm2018, Rosenbluh2016 |
-| COLO 205 | `ACH-001039` | Bowel | train | yes | 1 | 790 | 9,506 | 7.67 | Ebright2026 |
+| COLO 205 | `ACH-001039` | Bowel | test | yes | 1 | 790 | 9,506 | 7.67 | Ebright2026 |
 | A549 | `ACH-000681` | Lung | train | yes | 11 | 775 | 129,247 | 0.60 | Dede2020, EsmaeiliAnvar2024, Flister2025_hybrid, Fong2024, Harle2025, Ito2021, Klingbeil2024, Najm2018, Shen2017, Zhang2026, Zhao2018 |
-| HCT-15 | `ACH-000997` | Bowel | val | yes | 1 | 728 | 9,568 | 7.07 | Ebright2026 |
-| LU99 | `ACH-000444` | Lung | train | yes | 1 of 2 | 445 | 7,201 | 5.82 | Knoll2025 |
+| HCT-15 | `ACH-000997` | Bowel | train | yes | 1 | 728 | 9,568 | 7.07 | Ebright2026 |
+| LU99 | `ACH-000444` | Lung | test | yes | 1 of 2 | 445 | 7,201 | 5.82 | Knoll2025 |
 | PC-9 | `ACH-000779` | Lung | val | no | 1 of 7 | 87 | 943 | 8.45 | Koferle2022, Parrish2021, Vichas2021 |
 | SW 1573 | `ACH-000677` | Lung | train | yes | 1 of 2 | 534 | 7,112 | 6.98 | Knoll2025 |
-| RKO | `ACH-000943` | Bowel | test | yes | 2 | 557 | 5,852 | 8.69 | Flister2025_hybrid, Rosenbluh2016 |
+| RKO | `ACH-000943` | Bowel | train | yes | 2 | 557 | 5,852 | 8.69 | Flister2025_hybrid, Rosenbluh2016 |
 | PA-TU-8988T | `ACH-000023` | Pancreas | val | yes | 1 | 499 | 18,565 | 2.62 | Dhoonmoon2020 |
-| HCT 116 | `ACH-000971` | Bowel | test | yes | 5 of 6 | 449 | 1,573 | 22.21 | Rosenbluh2016, Vizeacoumar2013 |
+| HCT 116 | `ACH-000971` | Bowel | train | yes | 5 of 6 | 449 | 1,573 | 22.21 | Rosenbluh2016, Vizeacoumar2013 |
 | SNU-410 | `ACH-000517` | Pancreas | val | yes | 1 | 488 | 9,808 | 4.74 | Ebright2026 |
-| DLD-1 | `ACH-001061` | Bowel | val | yes | 4 | 464 | 1,553 | 23.00 | Mengwasser2019, Rosenbluh2016 |
+| DLD-1 | `ACH-001061` | Bowel | train | yes | 4 | 464 | 1,553 | 23.00 | Mengwasser2019, Rosenbluh2016 |
 | MCF 10A | `ACH-001357` | Breast | val | no | 4 of 6 | 1,280 | 57,247 | 2.19 | Baxter2023, Fong2024, Hayward2026, Ku2020 |
-| JURKAT | `ACH-000995` | Lymphoid | test | yes | 2 | 417 | 77,617 | 0.53 | Horlbeck2018, Jung2022 |
-| MEL-JUSO | `ACH-000881` | Skin | train | yes | 4 | 370 | 9,623 | 3.70 | EsmaeiliAnvar2024, Ito2021, Najm2018 |
+| JURKAT | `ACH-000995` | Lymphoid | train | yes | 2 | 417 | 77,617 | 0.53 | Horlbeck2018, Jung2022 |
+| MEL-JUSO | `ACH-000881` | Skin | test | yes | 4 | 370 | 9,623 | 3.70 | EsmaeiliAnvar2024, Ito2021, Najm2018 |
 | MDA-MB-231 | `ACH-000768` | Breast | test | yes | 5 | 344 | 159,701 | 0.21 | Flister2025_genomewide, Flister2025_hybrid, Fong2024, Klingbeil2024, Zhang2026 |
-| A-375 | `ACH-000219` | Skin | test | yes | 5 | 326 | 5,745 | 5.37 | Alborzinia2023, EsmaeiliAnvar2024, Harle2025, Najm2018, Thompson2021 |
+| A-375 | `ACH-000219` | Skin | train | yes | 5 | 326 | 5,745 | 5.37 | Alborzinia2023, EsmaeiliAnvar2024, Harle2025, Najm2018, Thompson2021 |
 | THP-1 | `ACH-000146` | Myeloid | train | yes | 4 of 5 | 310 | 43,660 | 0.71 | Klingbeil2024, Najm2023, Wang2017_2 |
-| 22Rv1 | `ACH-000956` | Prostate | train | yes | 1 | 274 | 951 | 22.37 | Tang2022 |
-| Reh | `ACH-000960` | Lymphoid | train | yes | 3 | 265 | 41,309 | 0.64 | Najm2023 |
-| NCI-H1299 | `ACH-000510` | Lung | val | yes | 4 | 263 | 42,684 | 0.61 | Flister2025_genomewide, Flister2025_hybrid, Harle2025, Klingbeil2024 |
-| GI-1 | `ACH-000756` | CNS/Brain | train | yes | 1 | 231 | 4,477 | 4.91 | Ito2021 |
+| 22Rv1 | `ACH-000956` | Prostate | test | yes | 1 | 274 | 951 | 22.37 | Tang2022 |
+| Reh | `ACH-000960` | Lymphoid | test | yes | 3 | 265 | 41,309 | 0.64 | Najm2023 |
+| NCI-H1299 | `ACH-000510` | Lung | train | yes | 4 | 263 | 42,684 | 0.61 | Flister2025_genomewide, Flister2025_hybrid, Harle2025, Klingbeil2024 |
+| GI-1 | `ACH-000756` | CNS/Brain | test | yes | 1 | 231 | 4,477 | 4.91 | Ito2021 |
 | HeLa | `ACH-001086` | Cervix | val | no | 3 of 6 | 143 | 4,784 | 2.90 | Clements2020, Parrish2021, Shen2017, Zhao2018, Zimmermann2018 |
-| NALM-6 | `ACH-000938` | Lymphoid | train | yes | 2 of 7 | 181 | 36,806 | 0.49 | Benslimane2021, Hill2019 |
-| RH-30 | `ACH-000833` | Soft Tissue | train | yes | 1 | 179 | 2,223 | 7.45 | Klingbeil2024 |
-| MIA PaCa-2 | `ACH-000601` | Pancreas | val | yes | 3 of 11 | 167 | 24,379 | 0.68 | Flister2025_hybrid, Harle2025, Koferle2022, Zhang2026 |
-| LS 180 | `ACH-000957` | Bowel | train | yes | 1 | 160 | 4,956 | 3.13 | Flister2025_hybrid |
+| NALM-6 | `ACH-000938` | Lymphoid | val | yes | 2 of 7 | 181 | 36,806 | 0.49 | Benslimane2021, Hill2019 |
+| RH-30 | `ACH-000833` | Soft Tissue | test | yes | 1 | 179 | 2,223 | 7.45 | Klingbeil2024 |
+| MIA PaCa-2 | `ACH-000601` | Pancreas | train | yes | 3 of 11 | 167 | 24,379 | 0.68 | Flister2025_hybrid, Harle2025, Koferle2022, Zhang2026 |
+| LS 180 | `ACH-000957` | Bowel | val | yes | 1 | 160 | 4,956 | 3.13 | Flister2025_hybrid |
 | A427 | `ACH-000757` | Lung | val | yes | 1 | 157 | 8,667 | 1.78 | Fong2024 |
-| SNU-1 | `ACH-000932` | Esophagus/Stomach | train | yes | 1 | 155 | 4,961 | 3.03 | Flister2025_hybrid |
+| SNU-1 | `ACH-000932` | Esophagus/Stomach | test | yes | 1 | 155 | 4,961 | 3.03 | Flister2025_hybrid |
 | BxPC-3 | `ACH-000535` | Pancreas | train | yes | 2 | 149 | 10,492 | 1.40 | Ebright2026, Harle2025 |
 | Detroit 562 | `ACH-000207` | Head and Neck | test | yes | 1 | 144 | 4,972 | 2.81 | Flister2025_hybrid |
-| AsPC-1 | `ACH-000222` | Pancreas | train | yes | 2 | 135 | 2,564 | 5.00 | Harle2025, Klingbeil2024 |
+| AsPC-1 | `ACH-000222` | Pancreas | val | yes | 2 | 135 | 2,564 | 5.00 | Harle2025, Klingbeil2024 |
 | NCI-H209 | `ACH-000290` | Lung | val | yes | 1 | 116 | 2,245 | 4.91 | Klingbeil2024 |
 | MeWo | `ACH-000987` | Skin | test | no | 3 | 106 | 5,865 | 1.78 | Harle2025, Ito2021, Thompson2021 |
 | NCI-H1048 | `ACH-000866` | Lung | val | yes | 1 | 99 | 2,259 | 4.20 | Klingbeil2024 |
-| HEK-293 | `ACH-001085` | — | test | no | 1 | 94 | 6,098 | 1.52 | Du2017 |
+| HEK-293 | `ACH-001085` | — | train | no | 1 | 94 | 6,098 | 1.52 | Du2017 |
 | NCI-H211 | `ACH-000639` | Lung | train | yes | 1 | 90 | 2,287 | 3.79 | Klingbeil2024 |
 | RD | `ACH-000169` | Soft Tissue | val | yes | 1 | 87 | 2,314 | 3.62 | Klingbeil2024 |
 | MOLM-13 | `ACH-000362` | Myeloid | test | yes | 1 | 80 | 2,308 | 3.35 | Klingbeil2024 |
-| Set-2 | `ACH-000195` | Myeloid | train | yes | 1 | 78 | 2,306 | 3.27 | Klingbeil2024 |
-| OVCAR-8 | `ACH-000696` | Ovary/Fallopian Tube | train | yes | 4 | 77 | 2,347 | 3.18 | Dede2020, Najm2018, Wong2016 |
+| Set-2 | `ACH-000195` | Myeloid | val | yes | 1 | 78 | 2,306 | 3.27 | Klingbeil2024 |
+| OVCAR-8 | `ACH-000696` | Ovary/Fallopian Tube | test | yes | 4 | 77 | 2,347 | 3.18 | Dede2020, Najm2018, Wong2016 |
 | MCF-7 | `ACH-000019` | Breast | train | yes | 1 | 76 | 8,684 | 0.87 | Fong2024 |
 | PA-TU-8988S | `ACH-000022` | Pancreas | val | yes | 1 | 73 | 4,709 | 1.53 | Ito2021 |
-| LK-2 | `ACH-000769` | Lung | train | yes | 2 | 61 | 5,402 | 1.12 | Flister2025_hybrid, Harle2025 |
-| 293T | `CVCL_0063` | Kidney | test | no | 1 | 59 | 2,569 | 2.25 | Shen2017 |
-| PLC/PRF/5 | `ACH-001318` | Liver | train | yes | 1 | 58 | 18,873 | 0.31 | Liang2020 |
+| LK-2 | `ACH-000769` | Lung | test | yes | 2 | 61 | 5,402 | 1.12 | Flister2025_hybrid, Harle2025 |
+| 293T | `CVCL_0063` | Kidney | train | no | 1 | 59 | 2,569 | 2.25 | Shen2017 |
+| PLC/PRF/5 | `ACH-001318` | Liver | test | yes | 1 | 58 | 18,873 | 0.31 | Liang2020 |
 | T3M-4 | `ACH-000085` | Pancreas | train | yes | 1 | 55 | 2,308 | 2.33 | Klingbeil2024 |
 | SK-MEL-2 | `ACH-001190` | Skin | train | yes | 1 | 44 | 297 | 12.90 | Harle2025 |
-| SK-MES-1 | `ACH-000665` | Lung | test | yes | 1 | 42 | 300 | 12.28 | Harle2025 |
-| Capan-1 | `ACH-000354` | Pancreas | test | yes | 1 | 40 | 282 | 12.42 | Harle2025 |
+| SK-MES-1 | `ACH-000665` | Lung | train | yes | 1 | 42 | 300 | 12.28 | Harle2025 |
+| Capan-1 | `ACH-000354` | Pancreas | train | yes | 1 | 40 | 282 | 12.42 | Harle2025 |
 | KP-4 | `ACH-000265` | Pancreas | train | yes | 1 | 39 | 315 | 11.02 | Harle2025 |
 | NCI-H1975 | `ACH-000587` | Lung | train | yes | 1 | 39 | 316 | 10.99 | Harle2025 |
 | EBC-1 | `ACH-000563` | Lung | train | yes | 1 | 36 | 313 | 10.32 | Harle2025 |
@@ -365,19 +367,18 @@ MCF10A). Do not compare validation scores across the rebuild.
 | NCI-H2087 | `ACH-000841` | Lung | train | yes | 1 | 34 | 5,082 | 0.66 | Flister2025_hybrid |
 | SK-MEL-28 | `ACH-000615` | Skin | val | no | 1 | 33 | 344 | 8.75 | Harle2025 |
 | CFPAC-1 | `ACH-000138` | Pancreas | train | yes | 1 | 33 | 341 | 8.82 | Harle2025 |
-| CAL 27 | `ACH-000832` | Head and Neck | train | yes | 2 | 33 | 116,890 | 0.03 | Fong2024, Zhang2026 |
+| CAL 27 | `ACH-000832` | Head and Neck | test | yes | 2 | 33 | 116,890 | 0.03 | Fong2024, Zhang2026 |
 | MP41 | `ACH-002010` | Eye | test | no | 1 | 30 | 386 | 7.21 | Chan2025 |
 | A2058 | `ACH-000788` | Skin | train | yes | 1 | 28 | 309 | 8.31 | Harle2025 |
 | COR-L23 | `ACH-000662` | Lung | train | yes | 1 | 28 | 339 | 7.63 | Harle2025 |
 | SU.86.86 | `ACH-000114` | Pancreas | train | yes | 1 | 28 | 320 | 8.05 | Harle2025 |
 | HeLa S3 | `CVCL_0058` | Cervix | val | no | 1 | 28 | 1,137 | 2.40 | Fielden2025 |
 | SK-MEL-5 | `ACH-000730` | Skin | test | no | 1 | 27 | 349 | 7.18 | Harle2025 |
-| NCI-H23 | `ACH-000900` | Lung | val | yes | 1 | 24 | 327 | 6.84 | Harle2025 |
-| U-937 | `ACH-000406` | Myeloid | test | yes | 1 | 13 | 20,312 | 0.06 | Chai2020 |
+| NCI-H23 | `ACH-000900` | Lung | train | yes | 1 | 24 | 327 | 6.84 | Harle2025 |
+| U-937 | `ACH-000406` | Myeloid | train | yes | 1 | 13 | 20,312 | 0.06 | Chai2020 |
 | T24 | `ACH-000018` | Bladder/Urinary Tract | train | yes | 1 | 6 | 108,659 | 0.01 | Zhang2026 |
 | HT-1080 | `ACH-000054` | Soft Tissue | train | yes | 1 | 3 | 412 | 0.72 | Alborzinia2023 |
 | Hep 3B2.1-7 | `ACH-000625` | Liver | train | no | 1 of 3 | 1 | 3 | 25.00 | Koferle2022 |
-
 </details>
 
 ## 6. Use of the labels
@@ -419,5 +420,6 @@ uv run python -m src.data.builders.build_sl_split \
     --lists data/sl_studies/benchmark_v2/lists.csv \
     --model data/sl_dependency_v0/raw/depmap/Model.csv \
     --placements configs/benchmarks/sl_split_placements.csv \
+    --perturbseq configs/data/perturbseq_sources.json \
     --out configs/benchmarks/cell_line_sl_split.json
 ```

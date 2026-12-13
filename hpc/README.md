@@ -1000,7 +1000,9 @@ of the 455 lines of the Tx1 cache (`<out>/real/<ModelID>/embeddings.npy`, 658,47
 the 818 bulk-only and check lines (`<out>/bulk/`, the draws of `gene_in_line.bulk_pseudo_lines`: the same for every
 encoder). The weights are in `data/models/{se600m,stack,ember}/` with a `SOURCE.json` (file, bytes, SHA-256, URL). A
 script skips a finished line; build the real cells first (the record `<out>/bulk/report.json` reads them and is written
-by the last `--bulk` shard that finds every line; if no shard wrote it, run one `--bulk` shard again).
+by the last `--bulk` shard that finds every line; if no shard wrote it, run one `--bulk` shard again). A new SL split
+can add bulk-only lines (the split of 2026-12-13 added A-375's three patient siblings): run the `--bulk` embeddings
+and the `--counts --bulk` cache below again.
 
 ```bash
 # weights, once, through the mirror (no install into .venv-tx1; arc-state 0.10.5 is there)
