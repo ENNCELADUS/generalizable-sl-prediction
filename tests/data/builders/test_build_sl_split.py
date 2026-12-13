@@ -8,7 +8,12 @@ import json
 import pandas as pd
 import pytest
 
-from src.data.builders.build_sl_split import build_sl_split, main
+from src.data.builders.build_sl_split import (
+    build_sl_split,
+    main,
+    perturbseq_lines,
+    read_placements,
+)
 from src.data.extra_lines import load_bulk_lines
 from src.data.splits import FixedSplit, load_geneeffect_split
 
@@ -43,15 +48,21 @@ PATIENTS = pd.Series(
 
 def lists(lines: list[str]) -> pd.DataFrame:
     return pd.DataFrame(
-        {"study_id": "S", "list_id": lines, "model_id": lines,
-         "n_positive": 3, "n_negative": 30}
+        {"study_id": "S", "condition": "genetic", "list_id": lines,
+         "model_id": lines, "n_positive": 3, "n_negative": 30}
     )  # fmt: skip
 
 
 def test_placed_lines_are_held_out_and_stage_one_sides_do_not_bind():
     placed = {"T1": ("val", "r"), "U0": ("test", "r")}
     payload, table = build_sl_split(
-        FINAL, SPLIT, TABLE, lists(["T1", "U0", "V0"]), PATIENTS, placed=placed
+        FINAL,
+        SPLIT,
+        TABLE,
+        lists(["T1", "U0", "V0"]),
+        PATIENTS,
+        placed=placed,
+        perturbseq={"T0"},
     )
     assert (payload["val"], payload["test"]) == (["T1"], ["U0"])
     assert {"V0", "E0"} <= set(payload["train"])  # stage one's held-out lines train
@@ -63,7 +74,13 @@ def test_placed_lines_are_held_out_and_stage_one_sides_do_not_bind():
 
 def test_a_held_lines_unscreened_patient_siblings_are_excluded():
     payload, _ = build_sl_split(
-        FINAL, SPLIT, TABLE, lists(["T4"]), PATIENTS, placed={"T4": ("test", "r")}
+        FINAL,
+        SPLIT,
+        TABLE,
+        lists(["T4"]),
+        PATIENTS,
+        placed={"T4": ("test", "r")},
+        perturbseq=set(),
     )
     assert "B0" in payload["excluded"] and "B0" not in payload["bulk_labelled"]
     assert "X0" in payload["excluded"] and "B1" in payload["bulk_labelled"]
@@ -75,12 +92,31 @@ def test_a_screened_patient_sibling_must_be_placed_on_the_same_side():
     table = TABLE.assign(patient_id=TABLE["model_id"].map(patients))
     with pytest.raises(ValueError, match="not placed on test"):
         build_sl_split(FINAL, SPLIT, table, lists(["T4", "U0"]), patients,
-                       placed={"T4": ("test", "r")})  # fmt: skip
+                       placed={"T4": ("test", "r")}, perturbseq=set())  # fmt: skip
     payload, _ = build_sl_split(
         FINAL, SPLIT, table, lists(["T4", "U0"]), patients,
-        placed={"T4": ("test", "r"), "U0": ("test", "r")},
+        placed={"T4": ("test", "r"), "U0": ("test", "r")}, perturbseq=set(),
     )  # fmt: skip
     assert payload["test"] == ["T4", "U0"]
+
+
+def test_no_perturbseq_line_or_patient_sibling_is_held_out():
+    patients = PATIENTS.copy()
+    patients["P9"] = patients["T3"]  # a Perturb-seq line outside the split
+    for perturbseq in ({"T3"}, {"P9"}):
+        with pytest.raises(ValueError, match="Perturb-seq lines or their patients"):
+            build_sl_split(FINAL, SPLIT, TABLE, lists(["T3"]), patients,
+                           placed={"T3": ("val", "r")}, perturbseq=perturbseq)  # fmt: skip
+
+
+def test_a_patient_on_two_sides_fails():
+    from src.data.builders.build_sl_split import check_sides
+
+    payload = {"train": ["T0"], "val": ["T1"], "test": ["T2"],
+               "bulk_labelled": ["B0"], "bulk_unlabelled": []}  # fmt: skip
+    patients = pd.Series({"T0": "P0", "T1": "P1", "T2": "P2", "B0": "P1"})
+    with pytest.raises(ValueError, match="PatientIDs on train and val"):
+        check_sides(payload, patients, set())
 
 
 def test_main_writes_a_split_the_loaders_accept(tmp_path):
@@ -97,18 +133,33 @@ def test_main_writes_a_split_the_loaders_accept(tmp_path):
     (tmp_path / "placed.csv").write_text(
         "line_id,side,reason\nT1,val,reviewed\nT2,test,reviewed\n"
     )
+    (tmp_path / "perturbseq.json").write_text(
+        json.dumps(
+            {
+                "datasets": {
+                    "d": {
+                        "cell_lines": {
+                            "a": {"depmap_model_id": "T5", "cellosaurus_id": "C5"}
+                        }
+                    }
+                }
+            }
+        )
+    )
     out = tmp_path / "sl.json"
     main(["--final", str(final), "--lists", str(tmp_path / "lists.csv"),
           "--model", str(tmp_path / "Model.csv"), "--placements",
-          str(tmp_path / "placed.csv"), "--out", str(out)])  # fmt: skip
+          str(tmp_path / "placed.csv"), "--perturbseq",
+          str(tmp_path / "perturbseq.json"), "--out", str(out)])  # fmt: skip
     split = load_geneeffect_split(out)
     load_bulk_lines(out, split)
     assert (split.val, split.test) == (("T1",), ("T2",))
 
 
-def test_tracked_placements_hold_only_held_out_lines():
-    from src.data.builders.build_sl_split import read_placements
-
+def test_tracked_placements_hold_no_perturbseq_line():
     placed = read_placements("configs/benchmarks/sl_split_placements.csv")
     sides = [side for side, _ in placed.values()]
-    assert sides.count("val") >= 15 and sides.count("test") >= 15
+    assert (sides.count("val"), sides.count("test")) == (17, 20)
+    perturbseq = perturbseq_lines("configs/data/perturbseq_sources.json")
+    assert {"ACH-000551", "CVCL_4388", "CVCL_0063"} <= perturbseq
+    assert not perturbseq & set(placed)

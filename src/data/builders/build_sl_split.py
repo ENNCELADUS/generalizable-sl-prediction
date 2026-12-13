@@ -3,7 +3,8 @@ split's lines, for stage two only. The reviewed placements
 (configs/benchmarks/sl_split_placements.csv) name every validation and test line; every
 other line of the final split is a training line, whatever its stage-one side. A placed
 line's screened patient siblings must be placed on its side; its other patient siblings
-are excluded."""
+are excluded. No Perturb-seq line (configs/data/perturbseq_sources.json) and no
+line of its patient may be held out, and no patient has lines on two sides."""
 
 from __future__ import annotations
 
@@ -18,9 +19,9 @@ from src.data.splits import SPLIT_SCHEMA_VERSION, FixedSplit, load_geneeffect_sp
 
 POLICY = (
     "The SL split, for stage two only: {val} validation and {test} test lines "
-    "placed by hand so that training, validation and test hold about 80%, 10% and "
-    "10% of the kept SL pairs, across lineages; every other line of the final split "
-    "is a training line. Lines of one patient are on one side; a held-out line's "
+    "placed by hand across lineages, none a Perturb-seq line or of a Perturb-seq "
+    "line's patient; every other line of the final split is a training line. "
+    "Lines of one patient are on one side; a held-out line's "
     "unscreened patient siblings are excluded. Each line's group (with_geneeffect: "
     "stage one's production fit reads its GeneEffect; without_geneeffect: it does "
     "not) stratifies the results."
@@ -49,6 +50,65 @@ def read_placements(path: Path) -> dict[str, tuple[str, str]]:
     }
 
 
+def perturbseq_lines(path: Path) -> set[str]:
+    """The line ID of every Perturb-seq cell line of the sources: its ModelID, else
+    its Cellosaurus ID (the reviewed ID of a line without a ModelID)."""
+    sources = json.loads(Path(path).read_text())
+    lines = {
+        line["depmap_model_id"] or line["cellosaurus_id"]
+        for dataset in sources["datasets"].values()
+        for line in dataset["cell_lines"].values()
+    }
+    if "" in lines:
+        raise ValueError(f"{path}: a Perturb-seq line has no ModelID or Cellosaurus ID")
+    return lines
+
+
+def check_sides(payload: dict, patients: pd.Series, perturbseq: set[str]) -> None:
+    """Raise if a held-out line is a Perturb-seq line or of a Perturb-seq line's
+    patient, or if one patient has lines on two of the training side (single-cell and
+    bulk), validation and test."""
+    marked = set(patients.reindex(sorted(perturbseq)).dropna())
+    for side in SIDES:
+        bad = [m for m in payload[side] if m in perturbseq or patients[m] in marked]
+        if bad:
+            raise ValueError(f"Perturb-seq lines or their patients in {side}: {bad}")
+    train = [*payload["train"], *payload["bulk_labelled"], *payload["bulk_unlabelled"]]
+    of = {s: set(patients[m] for m in lines) for s, lines in
+          {"train": train, "val": payload["val"], "test": payload["test"]}.items()}  # fmt: skip
+    for left, right in (("train", "val"), ("train", "test"), ("val", "test")):
+        if of[left] & of[right]:
+            raise ValueError(
+                f"PatientIDs on {left} and {right}: {sorted(of[left] & of[right])}"
+            )
+
+
+def side_counts(rows: pd.DataFrame, lists: pd.DataFrame) -> pd.DataFrame:
+    """For each side of the split table ``rows``: its lines, those without
+    GeneEffect, and over the kept screens (genetic, both classes) the lines with one,
+    the screens, the SL and non-SL pairs and all rows."""
+    side = rows.set_index("model_id")["split"]
+    kept = lists[
+        (lists["condition"] == "genetic")
+        & (lists["n_positive"] > 0)
+        & (lists["n_negative"] > 0)
+        & lists["model_id"].isin(side.index)
+    ]
+    kept = kept.assign(split=kept["model_id"].map(side))
+    counts = kept.groupby("split").agg(
+        screened_lines=("model_id", "nunique"),
+        screens=("list_id", "size"),
+        sl_pairs=("n_positive", "sum"),
+        non_sl_pairs=("n_negative", "sum"),
+    )
+    counts["rows"] = counts["sl_pairs"] + counts["non_sl_pairs"]
+    lines = rows.groupby("split").agg(
+        lines=("model_id", "size"),
+        without_geneeffect=("group", lambda g: int((g == GROUPS[1]).sum())),
+    )
+    return lines.join(counts).fillna(0).astype(int).reindex(["train", *SIDES])
+
+
 def build_sl_split(
     final: dict,
     split: FixedSplit,
@@ -57,11 +117,12 @@ def build_sl_split(
     patients: pd.Series,
     *,
     placed: dict[str, tuple[str, str]],
+    perturbseq: set[str],
 ) -> tuple[dict, pd.DataFrame]:
     """The SL split's payload (without ``inputs``) and table. ``final`` is the final
     split's payload, ``table`` its table, ``patients`` maps every line it lists
     (single-cell and bulk) to its PatientID, and ``placed`` the held-out lines to
-    their side and reason."""
+    their side and reason; ``perturbseq`` are the Perturb-seq lines (``check_sides``)."""
     lines = [*split.train, *split.val, *split.test]
     unknown = sorted(set(placed) - set(lines))
     if unknown:
@@ -97,6 +158,7 @@ def build_sl_split(
         "excluded": dict(sorted(excluded.items())),
         "placed": {m: r for m, (_, r) in sorted(placed.items())},
     }
+    check_sides(payload, patients, perturbseq)
     order = [*payload["train"], *payload["val"], *payload["test"]]
     rows = table.set_index("model_id").loc[order].reset_index()[table.columns]
     rows["split"] = (
@@ -115,27 +177,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lists", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--placements", type=Path, required=True)
+    parser.add_argument("--perturbseq", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    lists = pd.read_csv(args.lists)
     payload, table = build_sl_split(
         json.loads(args.final.read_text()),
         load_geneeffect_split(args.final),
         pd.read_csv(args.final.with_suffix(".csv"), dtype=str),
-        pd.read_csv(args.lists),
+        lists,
         read_models(args.model)["patient_id"],
         placed=read_placements(args.placements),
+        perturbseq=perturbseq_lines(args.perturbseq),
     )
     payload["inputs"] = {
         "final_split": {"path": str(args.final)},
         "lists": {"path": str(args.lists)},
         "placements": {"path": str(args.placements)},
+        "perturbseq": {"path": str(args.perturbseq)},
     }
     args.out.write_text(json.dumps(payload, indent=2) + "\n")
     table.to_csv(args.out.with_suffix(".csv"), index=False)
     print(
         f"{args.out}: train {len(payload['train'])}, val {len(payload['val'])}, "
-        f"test {len(payload['test'])}; {len(payload['excluded'])} excluded"
+        f"test {len(payload['test'])}; {len(payload['excluded'])} excluded; no "
+        "Perturb-seq line or its patient held out; no patient on two sides"
     )
+    print(side_counts(table, lists).to_string())
     return 0
 
 

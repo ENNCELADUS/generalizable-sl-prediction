@@ -1,34 +1,38 @@
 line_id,side,reason
-ACH-000997,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000023,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000517,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-001061,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-001357,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000510,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000601,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000757,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-001086,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000290,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000866,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000169,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000779,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000022,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000615,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-CVCL_0058,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000900,val,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000042,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000943,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000971,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000995,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000768,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000219,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000207,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000362,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000665,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000354,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000730,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000406,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-000987,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-002010,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-CVCL_0063,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
-ACH-001085,test,manual SL split 2026-11-04: about 80/10/10% of the kept SL pairs across lineages
+ACH-001357,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000023,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000022,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000517,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000757,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-001086,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+CVCL_0058,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000290,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000866,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000779,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000169,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000615,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000915,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000938,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000957,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000222,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000195,val,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000042,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000768,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000207,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000987,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000362,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-002010,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000730,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000094,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-001039,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000444,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000881,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000956,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000960,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000756,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000833,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000932,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000696,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000769,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-001318,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"
+ACH-000832,test,"Perturb-seq-in-train v2 split 2026-12-13: zero Perturb-seq in val/test, 20 higher-signal test lines across lineages"

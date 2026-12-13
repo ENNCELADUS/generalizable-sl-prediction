@@ -200,7 +200,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
         "stage_one": {s: {"lines": n, "line_spearman": 0.1} for s, n in SIDES.items()},
         "stage_one_base": {s: {"lines": n} for s, n in SIDES.items()},
         "counts": {"fit_lines": 80, "fit_lines_with_cells": 40, "stop_lines": 8,
-                   "sl_lines_left_out": 8, "patient_mates_left_out": 0, "cells": 1,
+                   "sl_training_lines_in_fit": 8, "stop_patients": 8, "cells": 1,
                    "genes": 30, "gene_source_coverage": {"knowledge": 29},
                    "training_rows": 1, "bulk_training_lines": 0,
                    "held_rows_seen_only_in_bulk_training_lines": {"val": 0, "test": 0}},
@@ -992,33 +992,56 @@ def test_the_cross_line_configs_change_one_thing_for_each_row():
         expected = copy.deepcopy(config)
 
 
-def test_stage_one_fits_no_sl_line_and_no_line_of_an_sl_lines_patient():
+def stage_one_world():
+    """20 single-cell training lines T0..T19 without an SL label, an SL training line
+    S1, an unlabelled U1, a held-out V1 and X1, an excluded E1 (V1's patient), and
+    bulk-only B1 (T0's patient), B2 (S1's patient) and B4 (V1's patient). T1 shares
+    a patient with S9, an SL line outside the split."""
     from src.data.splits import FixedSplit
 
+    train = tuple(f"T{i}" for i in range(20))
     split = FixedSplit(
-        train=("T1", "T2", "T3", "S1", "U1"), val=("V1",), test=("X1",),
-        unlabeled_train=("U1",),
-    )  # fmt: skip
-    patient = pd.Series(
-        {"T1": "p1", "T2": "p2", "T3": "p3", "S1": "p4", "U1": "p5", "V1": "p6",
-         "X1": "p7", "B1": "p8", "B2": "p4", "B3": "p9", "B4": "p6", "S9": "p2"}
-    )  # fmt: skip
-    labelled = {"T1", "T2", "T3", "S1", "V1", "X1", "B1", "B2", "B4"}
-    fit, stop, left_out = embedding.stage_one_lines(
-        split,
-        ["B1", "B2", "B3", "B4"],
-        patient,
-        sl_lines={"S1", "V1", "X1", "S9"},  # S9: an SL line outside the split
-        sl_train={"S1"},
-        with_geneeffect=labelled,
+        train=(*train, "S1", "U1"), val=("V1",), test=("X1",), unlabeled_train=("U1",)
     )
-    # T2 shares a patient with S9, B2 with S1, B4 with V1; B3 has no GeneEffect
-    assert fit == ["T1", "T3", "B1"] and stop == ["S1"]
-    assert left_out == {"sl_lines_left_out": 1, "patient_mates_left_out": 3}
-    with pytest.raises(ValueError, match="nothing to stop on"):
-        embedding.stage_one_lines(
-            split, [], patient, {"S1"}, sl_train=set(), with_geneeffect=labelled
+    patient = pd.Series(
+        {**{m: f"p{m}" for m in train}, "S1": "pS", "U1": "pU", "V1": "pV",
+         "X1": "pX", "E1": "pV", "B1": "pT0", "B2": "pS", "B4": "pV", "S9": "pT1"}
+    )  # fmt: skip
+    return split, patient, {*train, "S1", "V1", "X1", "B1", "B2", "B4", "E1"}
+
+
+def test_stage_one_fits_the_sl_training_lines_and_stops_on_lines_without_sl():
+    split, patient, labelled = stage_one_world()
+    sl_lines = {"S1", "V1", "X1", "S9"}
+
+    def lines(bulk):
+        return embedding.stage_one_lines(
+            split, {"E1"}, bulk, patient, sl_lines, labelled, set(split.train)
         )
+
+    fit, stop, counts = lines(["B1", "B2"])
+    assert {"S1", "B1", "B2", "T0", "T1"} <= set(fit)  # SL training lines are fit
+    # about 10% of the 18 eligible lines (T2..T19), whole patients, fixed by the seed
+    assert len(stop) == 2 and set(stop) <= {f"T{i}" for i in range(2, 20)}
+    assert lines(["B1", "B2"])[1] == stop
+    assert not set(stop) & (set(fit) | sl_lines)
+    assert not {patient[m] for m in stop} & {patient[m] for m in fit}
+    held = {"V1", "X1", "E1", "U1"}
+    assert not held & (set(fit) | set(stop))
+    assert sorted(fit + stop) == sorted([*split.train[:21], "B1", "B2"])
+    assert counts == {"sl_training_lines_in_fit": 1, "stop_patients": 2}
+    for bulk in (["E1"], ["B4"]):  # an excluded line, a line of V1's patient
+        with pytest.raises(ValueError, match="held-out or excluded"):
+            lines(bulk)
+
+
+def test_no_held_out_or_excluded_line_has_a_geneeffect_target():
+    targets = torch.full((3, 2), torch.nan)
+    targets[0] = 1.0
+    embedding.check_targets(targets, ["T0", "V1", "E1"], {"V1", "E1"})
+    targets[2, 1] = 0.5
+    with pytest.raises(ValueError, match=r"\['E1'\]"):
+        embedding.check_targets(targets, ["T0", "V1", "E1"], {"V1", "E1"})
 
 
 def test_the_context_rows_change_one_thing_from_the_wide_row():

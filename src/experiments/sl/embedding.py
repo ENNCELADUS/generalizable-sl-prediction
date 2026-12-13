@@ -3,12 +3,13 @@
 (``src/model/sl_embedding.py``), two stages:
 
 1. Stage one, pretraining: GeneEffect itself of the fit lines, which are the labelled
-   training-side lines without any SL label (and not of an SL line's patient), on one
+   training-side lines, SL training lines included, but the early-stop lines, on one
    scale for every gene: ``(GeneEffect - centre) / scale``, with the mean and the SD of
    all the fit lines' values (``target_scale``). Thus the untrained model predicts one
    value for every gene, and a trained epoch can lower the loss. The epoch kept has
-   the lowest loss on the SL training lines with GeneEffect, which are out of sample.
-   Thus the model reads every SL line, training or held out, out of sample.
+   the lowest loss on the early-stop lines: a fixed draw of patients of about 10% of
+   the labelled single-cell training lines without an SL label (``stage_one_lines``).
+   No held-out or excluded SL line, or line of its patient, enters stage one.
 2. Stage two: the pair head on the frozen stage-one model, then the whole model with
    the GeneEffect loss kept at each weight of ``stage_two.geneeffect_weights``. Rows
    are the SL training lines' genetic screens with both classes, drawn as the benchmark
@@ -816,11 +817,11 @@ class Data:
     the knowledge context (None: none, or the form reads no input). With the config's
     ``alignment``: its weight (``alignment``); ``paired``, the fit lines with cells
     and bulk RNA that are in the loss, ``paired_held``, those that are not, and
-    ``paired_check``, the SL training lines with both (never in the
-    loss), whose ``expression`` row is the bulk RNA; ``bulk_stop``, the bulk-only SL
-    training lines with GeneEffect (``targets`` holds theirs too). ``training_lines``
-    (sorted CPU ``LongTensor``): the positions in ``lines`` of the SL training lines
-    (those with a row of ``training_rows``)."""
+    ``paired_check``, the SL training lines with both that are not in
+    ``paired`` (never in the loss), whose ``expression`` row is the bulk RNA;
+    ``bulk_stop``, the bulk-only SL training lines with GeneEffect (``targets`` holds
+    theirs too). ``training_lines`` (sorted CPU ``LongTensor``): the positions in
+    ``lines`` of the SL training lines (those with a row of ``training_rows``)."""
 
     genes: list[str]
     lines: list[str]
@@ -3233,45 +3234,87 @@ def seen_only_in(rows: pd.DataFrame, lines: Sequence[str]) -> dict[str, int]:
     }
 
 
+#: Stage one's early-stop lines: a draw with this seed of about this share of the
+#: labelled single-cell training lines without an SL label, one patient at a time.
+STOP_SHARE, STOP_SEED = 0.1, 0
+
+
 def stage_one_lines(
     split: Any,
+    excluded: set[str],
     bulk_labelled: Sequence[str],
     patient: pd.Series,
     sl_lines: set[str],
-    sl_train: set[str],
     with_geneeffect: set[str],
+    with_cells: set[str],
 ) -> tuple[list[str], list[str], dict[str, int]]:
-    """Stage one's fit lines and early-stop lines. Fit: the split's labelled
-    single-cell training lines (every lineage, as the stage-one frame) and the
+    """Stage one's fit lines and early-stop lines. The candidates are the labelled
+    training-side lines with GeneEffect: the split's labelled single-cell training
+    lines (every lineage, as the stage-one frame, SL training lines included) and the
     labelled bulk-only lines (``bulk_labelled``, the linear model's, without its
-    dropped lineages), less every line with an SL label (``sl_lines``) and every
-    line of such a line's patient. Early stop: the SL training lines (``sl_train``)
-    with GeneEffect. Also the counts of lines left out."""
+    dropped lineages). The early-stop lines are the candidates of a seeded draw
+    (``STOP_SEED``) of patients until about ``STOP_SHARE`` of the eligible lines: a
+    patient is eligible when each of its candidates is a single-cell line with cells
+    and no line of the patient has an SL label (``sl_lines``). Every other candidate is
+    a fit line, so no patient has a fit line and an early-stop line. A held-out SL line
+    (``split.val``, ``split.test``) or an ``excluded`` one, or a line of their
+    patients, in either set raises. Also the counts of the draw."""
     from src.data.splits import assert_fit_eligible
 
-    sl_patients = set(patient.reindex(sorted(sl_lines)).dropna())
     candidates = [
         m for m in (*split.supervised_train, *bulk_labelled) if m in with_geneeffect
     ]
-    mates = [m for m in candidates if m not in sl_lines and patient[m] in sl_patients]
-    fit = [m for m in candidates if m not in sl_lines and m not in set(mates)]
-    for model_id in fit:
+    sl_patients = set(patient.reindex(sorted(sl_lines)).dropna())
+    single = set(split.supervised_train) & with_cells
+    groups: dict[str, list[str]] = {}
+    for m in candidates:
+        groups.setdefault(patient[m], []).append(m)
+    eligible = sorted(
+        p for p, members in groups.items()
+        if p not in sl_patients and all(m in single for m in members)
+    )  # fmt: skip
+    goal = max(1, round(STOP_SHARE * sum(len(groups[p]) for p in eligible)))
+    drawn: set[str] = set()
+    for p in np.random.default_rng(STOP_SEED).permutation(eligible):
+        if sum(len(groups[q]) for q in drawn) >= goal:
+            break
+        drawn.add(str(p))
+    stop = [m for m in candidates if patient[m] in drawn]
+    fit = [m for m in candidates if patient[m] not in drawn]
+    if not stop:
+        raise ValueError("no training line without an SL label: nothing to stop on")
+    for model_id in [*fit, *stop]:
         if model_id in split.all_model_ids:
             assert_fit_eligible(model_id, split)
-    leaked = {*split.val, *split.test} & set(fit)
+    held = {*split.val, *split.test, *excluded}
+    held_patients = set(patient.reindex(sorted(held)).dropna())
+    leaked = sorted(
+        m for m in {*fit, *stop} if m in held or patient[m] in held_patients
+    )
     if leaked:
-        raise ValueError(f"SL held-out lines among the fit lines: {sorted(leaked)}")
-    stop = [m for m in split.supervised_train if m in sl_train and m in with_geneeffect]
-    if not stop:
-        raise ValueError("no SL training line has GeneEffect: nothing to stop on")
+        raise ValueError(
+            f"held-out or excluded lines or patients in stage one: {leaked}"
+        )
+    if set(stop) & sl_lines or {patient[m] for m in fit} & drawn:
+        raise ValueError("the early-stop lines hold an SL line or a fit line's patient")
     return (
         fit,
         stop,
         {
-            "sl_lines_left_out": len(set(candidates) & sl_lines),
-            "patient_mates_left_out": len(mates),
+            "sl_training_lines_in_fit": len(set(fit) & sl_lines),
+            "stop_patients": len(drawn),
         },
     )
+
+
+def check_targets(targets: Tensor, lines: Sequence[str], held: set[str]) -> None:
+    """Raise if a ``held`` line (held-out or excluded) has a finite target."""
+    finite = torch.isfinite(targets).any(dim=1).tolist()
+    leaked = sorted(m for m, f in zip(lines, finite) if f and m in held)
+    if leaked:
+        raise ValueError(
+            f"held-out or excluded lines with a GeneEffect target: {leaked}"
+        )
 
 
 def target_scale(labelled: pd.DataFrame) -> tuple[float, float]:
@@ -3322,16 +3365,18 @@ def load_data(
     aligned = config["alignment"] is not None
     # the lines with bulk RNA in the linear model's space
     native = set(base.bridge.bulk.index) if aligned else set()
+    excluded = set(json.loads(split_path.read_text())["excluded"])
     fit, stop, left_out = stage_one_lines(
         split,
+        excluded,
         [m for m in base.labelled if m not in with_cells],
         base.models["patient_id"],
         set(labels["model_id"]),
-        set(rows.loc[rows["split"] == "train", "model_id"]),
         set(base.gene_effect.index),
+        with_cells,
     )
     cell_lines = [m for m in bridged.index
-                  if m in set(fit) | set(rows["model_id"])]  # fmt: skip
+                  if m in {*fit, *stop, *rows["model_id"]}]  # fmt: skip
     bulk_lines = [m for m in fit if m not in with_cells]
     lines = [*cell_lines, *bulk_lines, *bulk_sl]
     position = {m: i for i, m in enumerate(lines)}
@@ -3340,7 +3385,9 @@ def load_data(
     paired = [m for m in fit if m in with_cells and m in native]
     paired_held = paired[HELD_PAIRED - 1 :: HELD_PAIRED]
     paired = [m for m in paired if m not in set(paired_held)]
-    paired_check = [m for m in cell_lines if m in sl_train and m in native]
+    paired_check = [
+        m for m in cell_lines if m in sl_train and m in native and m not in set(paired)
+    ]
     bulk_stop = [
         m for m in bulk_sl
         if aligned and m in sl_train and m in base.gene_effect.index
@@ -3378,6 +3425,7 @@ def load_data(
     targets[[position[m] for m in labelled.index]] = torch.tensor(
         ((labelled - target_centre) / target_sd).to_numpy(np.float32)
     )
+    check_targets(targets, lines, {*split.val, *split.test, *excluded})
     cache = config["cell_embeddings"]
     cell_centre = None
     if config["encoder"] is not None:
@@ -4107,10 +4155,10 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
             "",
         ]),
         f"Stage-one fit lines: {counts['fit_lines']:,} "
-        f"({counts['fit_lines_with_cells']:,} with cells); left out: "
-        f"{counts['sl_lines_left_out']} lines with an SL label and "
-        f"{counts['patient_mates_left_out']} lines of their patients. Early-stop "
-        f"lines: {counts['stop_lines']}. Cells: {counts['cells']:,}. Genes: "
+        f"({counts['fit_lines_with_cells']:,} with cells; "
+        f"{counts['sl_training_lines_in_fit']} SL training lines). Early-stop "
+        f"lines (without an SL label): {counts['stop_lines']} of "
+        f"{counts['stop_patients']} patients. Cells: {counts['cells']:,}. Genes: "
         f"{counts['genes']:,}; with each source: "
         + ", ".join(f"{n} {c:,}" for n, c in counts["gene_source_coverage"].items())
         + f". Stage-two training rows: {counts['training_rows']:,}; bulk-RNA "
