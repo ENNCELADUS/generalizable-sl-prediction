@@ -2707,4 +2707,20 @@ phase. Each study's best trial (the earliest on a tie) is frozen in `selected.js
 arms are then scored on test once from `best.pt` (the restored model must give its validation metrics again), with
 no retraining or ensembling. 96 training runs: 2 × 3 controls and 3 × 10 × 3 search runs.
 
-**Status (2026-12-12).** Implemented and launched on the H20; study `outputs/sl/loss_search/v2_losses/`. No result.
+**Result (2026-12-13).** All 96 training runs and the 15 test scorings finished without a failure (code `15e8cf2a`,
+both H20 containers; record `results/sl_v2_losses/`). Validation chose asymmetric scale 1.838 (trial 8), confidence
+weight scale 1.959 (trial 7) and ordinal weight 0.128 (trial 7). Mean of four metrics, three seeds, validation / 16 /
+5 test lines:
+
+| Objective | Validation (17) | Test, all 16 | Test, 5 without GeneEffect |
+| --- | ---: | ---: | ---: |
+| Hard binary cross-entropy | 0.541 | 0.543 | 0.489 |
+| Full soft target (base) | 0.551 | 0.544 | 0.502 |
+| Asymmetric soft target | 0.547 | 0.544 | 0.492 |
+| Confidence-weighted cross-entropy | 0.547 | 0.547 | 0.491 |
+| Cross-entropy plus ordinal term | 0.555 | 0.544 | 0.496 |
+
+No objective is above the full soft target beyond noise: on validation the ordinal term is +0.004 (95% interval
+−0.001 to +0.009), the other two new objectives −0.004; on the 16 test lines every difference to the base is at most
++0.003 with intervals across zero. Hard cross-entropy is below the base on validation (−0.010, −0.019 to −0.002).
+The default objective is unchanged.

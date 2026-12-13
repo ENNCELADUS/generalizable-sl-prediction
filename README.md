@@ -28,7 +28,7 @@ Running the pipeline needs the raw single-cell data, DepMap labels and model wei
 
 ## Where things are
 
-- [`configs/sl/v2_losses.yaml`](configs/sl/v2_losses.yaml): the loss comparison on benchmark v2 (SL protocol §25; `hpc/run.sh sl-loss-search`). Five objectives on trial 39 of the structure search; Optuna searches the three new ones on the fixed training and validation split, at three seeds per trial. Running since 2026-12-12.
+- [`configs/sl/v2_losses.yaml`](configs/sl/v2_losses.yaml): the loss comparison on benchmark v2 (SL protocol §25; `hpc/run.sh sl-loss-search`). Five objectives on trial 39 of the structure search; Optuna searches the three new ones on the fixed training and validation split, at three seeds per trial. Finished 2026-12-13: no objective above the full soft target beyond noise (§25).
 - [`docs/01-blueprint.md`](docs/01-blueprint.md): the research statement (start here). [`docs/02-literature-review.md`](docs/02-literature-review.md): related work; [`docs/notes/2026-11-26-sl-baseline-literature-review.md`](docs/notes/2026-11-26-sl-baseline-literature-review.md): net-new 2023–2026 SL baseline audit; `docs/notes/2026-12-10-gi-definition-related-work.md` (local only): work that learns SL from the genetic-interaction definition.
 - [`docs/03-geneeffect-protocol.md`](docs/03-geneeffect-protocol.md) (rules §5) and [`docs/04-sl-ranking-protocol.md`](docs/04-sl-ranking-protocol.md) (rules §3): the active executable protocols and their rules. `docs/specs/` (local only, not tracked): live designs/plans (`history/` for completed designs); `docs/notes/` (local only): active literature & encoder reviews.
 - [`docs/data/`](docs/data/): one card per dataset; read it before using the data.
