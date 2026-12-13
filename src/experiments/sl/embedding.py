@@ -2490,9 +2490,13 @@ def fit_pairs(
         if with_line_term:
             loss = line_term_loss(model, data, pairs, config, generator, train_f=True)
         elif batches is not None:
-            batch = next(batches)
+            batch, at = next(batches), next(steps)
             loss = cm_mis_loss(model, data, pairs, config, generator, batch)
             telemetry.append(cm_mis_record(batch))
+            rows = torch.cat([batch.unique_pos_ids, batch.neg_ids]).to(data.device)
+            for line in batch.unique_entity_ids.tolist():
+                mine = rows[pairs.line[rows] == line]
+                visits.append(visit_record(pairs, line, mine, at, loss, {}))
         else:
             loss = pair_loss(
                 model, data, pairs, config, generator, next(steps), telemetry, visits
@@ -2544,8 +2548,9 @@ def fit_pairs(
                 telemetry[at * per_epoch : (at + 1) * per_epoch], pairs.mining.studies
             )
         )
+    every = epoch_steps(pairs, config)
     for at, entry in enumerate(history if visits else []):
-        entry["visits"] = visit_totals(visits[at * per_epoch : (at + 1) * per_epoch])
+        entry["visits"] = visit_totals([v for v in visits if v["step"] // every == at])
     if record is not None:
         names = np.asarray(data.lines)
         record.update(

@@ -3503,6 +3503,9 @@ def test_stage_two_trains_with_cm_mis_and_records_its_steps():
             record=record,
         )  # fmt: skip
         assert np.isfinite(best) and len(history) == 2 and record["steps"] == 6
+        assert record["first_draw"] is not None and record["lines"]
+        visits = sum(v["visits"] for v in record["lines"].values())
+        assert visits == sum(h["visits"]["visits"] for h in history)
         steps = history[0]["cm_mis"]
         assert 1 <= steps["lines"] <= spec["l_max"]
         assert steps["slots"] >= spec["b_mac"] + 1
