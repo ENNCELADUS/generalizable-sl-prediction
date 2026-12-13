@@ -1458,7 +1458,7 @@ def fit_dependency(
              "stop_loss": held} | stage_one_telemetry(model, data, config)
         )  # fmt: skip
         log.info(
-            "stage one, epoch %d: training loss %.4f, loss on the SL training lines "
+            "stage one, epoch %d: training loss %.4f, loss on the early-stop lines "
             "%.4f (epoch 0: %.4f)",
             epoch, history[-1]["train_loss"], held, history[0]["stop_loss"],
         )  # fmt: skip
@@ -4101,9 +4101,9 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
           [f"| line term | — | {epochs(line_term['history'], f'val_{SELECT}', max)}"
            f" | {line_term[f'val_{SELECT}']:.4f} |"]),
         "",
-        "**Table 5.** Stage one: the GeneEffect loss on the SL training lines (out of "
-        "sample; lower is better). Epoch 0 is the untrained model, which predicts one "
-        "value for every gene.",
+        "**Table 5.** Stage one: the GeneEffect loss on the early-stop lines (out of "
+        "sample, without an SL label; lower is better). Epoch 0 is the untrained "
+        "model, which predicts one value for every gene.",
         "",
         "| Epoch | Training loss | Loss on the SL training lines |",
         "| ---: | ---: | ---: |",
