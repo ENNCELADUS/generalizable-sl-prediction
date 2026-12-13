@@ -118,7 +118,9 @@ class CMMISMonitor:
         record = {
             "steps": self.steps, "steps_per_pass": self.steps_per_pass,
             "passes": self.passes,
-            "passes_exactly_once": all(p["exactly_once"] for p in self.passes),
+            # None: the phase ended before its first pass, no pass was checked
+            "passes_exactly_once": all(p["exactly_once"] for p in self.passes)
+            if self.passes else None,
             "replay_draws": int(draws),
             "replay_screen_total_variation": float(np.abs(freq - target).sum() / 2),
             "replay_line_total_variation": float(

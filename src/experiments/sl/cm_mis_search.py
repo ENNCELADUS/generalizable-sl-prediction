@@ -71,6 +71,8 @@ FIXED = {"b_blk", "l_cov", "k_total", "tau", "stratified_negatives",
          "confidence_weighted"}  # fmt: skip
 #: Asks of one free GPU before the search stops on duplicates alone.
 DUPLICATE_ASKS = 50
+#: Trials that failed (not duplicates) before the search asks no more.
+FAILED_TRIALS = 6
 
 
 def load_search(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -220,8 +222,22 @@ def save_sampler(root: Path, tpe: optuna.samplers.TPESampler) -> None:
     write_json(root / "sampler.json", states)
 
 
+def bind_study(root: Path, search: Mapping[str, Any], base: Mapping[str, Any]) -> None:
+    """``study.json`` holds the search config and base config of the study's first
+    start; a later start with another one stops (no study of two experiments)."""
+    path = root / "study.json"
+    record = json.loads(json.dumps({"search": search, "base": base}))
+    if path.is_file():
+        if json.loads(path.read_text()) != record:
+            raise ValueError(f"{root} is a study of another config ({path})")
+    else:
+        write_json(path, record)
+
+
 def open_study(root: Path, search: Mapping[str, Any]) -> optuna.Study:
-    """The study; a new one gets its presets, in the order of the config."""
+    """The study; until a trial that is not a preset is asked, each preset that no
+    live trial holds (a new study, a stop between two enqueues, a preset asked and
+    failed) is enqueued again, in the order of the config."""
     study = optuna.create_study(
         study_name=STUDY,
         storage=JournalStorage(JournalFileBackend(str(root / "journal.log"))),
@@ -229,9 +245,17 @@ def open_study(root: Path, search: Mapping[str, Any]) -> optuna.Study:
         load_if_exists=True,
         sampler=sampler(root, search),
     )
-    if not study.trials:
+    live = [t for t in study.trials if t.state != TrialState.FAIL]
+    if all("fixed_params" in t.system_attrs for t in live):
+        held = Counter(
+            tuple(int(t.system_attrs["fixed_params"][k]) for k in PARAMS) for t in live
+        )
         for params in search["presets"]:
-            study.enqueue_trial({k: int(params[k]) for k in PARAMS})
+            key = tuple(int(params[k]) for k in PARAMS)
+            if held[key]:
+                held[key] -= 1
+            else:
+                study.enqueue_trial({k: int(params[k]) for k in PARAMS})
     return study
 
 
@@ -286,8 +310,14 @@ def trial_record(
         "peak_memory_gib": metrics["resources"]["peak_memory_gib"],
         "stage_one_digest": metrics["stage_one_digest"],
         "best_pt_sha256": metrics["provenance"]["best_pt_sha256"],
-        "passes_exactly_once": all(
-            p["cm_mis"]["passes_exactly_once"] for p in phases if "cm_mis" in p
+        # None: no phase finished a coverage pass, so none was checked
+        "passes_exactly_once": None
+        if not (checked := [p["cm_mis"]["passes_exactly_once"] for p in phases
+                            if "cm_mis" in p
+                            and p["cm_mis"]["passes_exactly_once"] is not None])
+        else all(checked),
+        "coverage_passes": sum(
+            len(p["cm_mis"]["passes"]) for p in phases if "cm_mis" in p
         ),
     }  # fmt: skip
 
@@ -308,6 +338,17 @@ def plan(
         if not set(PARAMS) <= set(trial.params):  # asked, stopped before suggest
             study.tell(trial.number, state=TrialState.FAIL)
             continue
+        earlier = {
+            key_of(t): t.number for t in study.get_trials(deepcopy=False)
+            if t.number < trial.number and t.state != TrialState.FAIL
+            and set(PARAMS) <= set(t.params)
+        }  # fmt: skip
+        if key_of(trial) in earlier:  # a duplicate left by a stop inside ``ask``
+            optuna.Trial(study, trial._trial_id).set_user_attr(
+                "duplicate_of", earlier[key_of(trial)]
+            )
+            study.tell(trial.number, state=TrialState.FAIL)
+            continue
         job = trial_job(root, base, search, trial)
         if job.done:
             metrics = json.loads((job.run_dir / "metrics.json").read_text())
@@ -325,7 +366,12 @@ def plan(
     def count(*states: TrialState) -> int:
         return len(study.get_trials(deepcopy=False, states=states))
 
-    while True:
+    failures = sum(
+        "duplicate_of" not in t.user_attrs
+        for t in study.get_trials(deepcopy=False, states=(TrialState.FAIL,))
+        if set(PARAMS) <= set(t.params)
+    )
+    while failures < FAILED_TRIALS:
         done = count(TrialState.COMPLETE)
         running = count(TrialState.RUNNING)
         if done + running >= goal or running >= int(search["workers"]):
@@ -410,27 +456,34 @@ def work(
 
     threading.Thread(target=beat, daemon=True).start()
     running: dict[Any, tuple[str, Job, Any]] = {}
-    free, failed = list(gpus), Counter()
+    free = list(gpus)
+    attempts = root / "attempts.json"  # failed attempts of each job, of every worker
     try:
         while True:
-            for process in [p for p in running if p.poll() is not None]:
-                gpu, job, handle = running.pop(process)
-                handle.close()
-                free.append(gpu)
-                claim = root / "claims" / f"{job.key}.claim"
-                if claim.is_file() and claim.read_text().strip() == worker:
-                    claim.unlink()
-                if process.returncode != 0 or not job.done:
-                    failed[job.key] += 1
-                    print(f"FAILED {job.key} ({failed[job.key]} of {ATTEMPTS})",
-                          flush=True)  # fmt: skip
-                else:
-                    print(f"done {job.key}", flush=True)
             with study_lock(root):
+                failed = Counter(
+                    json.loads(attempts.read_text()) if attempts.is_file() else {}
+                )
+                for process in [p for p in running if p.poll() is not None]:
+                    gpu, job, handle = running.pop(process)
+                    handle.close()
+                    free.append(gpu)
+                    claim = root / "claims" / f"{job.key}.claim"
+                    if claim.is_file() and claim.read_text().strip() == worker:
+                        claim.unlink()
+                    if process.returncode != 0 or not job.done:
+                        failed[job.key] += 1
+                        print(f"FAILED {job.key} ({failed[job.key]} of {ATTEMPTS})",
+                              flush=True)  # fmt: skip
+                    else:
+                        print(f"done {job.key}", flush=True)
+                write_json(attempts, dict(failed))
                 jobs, finished = plan(root, search, base, failed)
                 claims = live_claims(root, time.time())
                 taken = set(claims) | {job.key for _, job, _ in running.values()}
-                waiting = [j for j in jobs if j.key not in taken]
+                waiting = [
+                    j for j in jobs if j.key not in taken and failed[j.key] < ATTEMPTS
+                ]
                 while free and waiting:
                     job, gpu = waiting.pop(0), free.pop(0)
                     (root / "claims" / f"{job.key}.claim").write_text(worker)
@@ -521,6 +574,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     search, base = load_search(args.config)
     root = Path(base["output_root"]) / "cm_mis_search" / args.config.stem
     root.mkdir(parents=True, exist_ok=True)
+    with study_lock(root):
+        bind_study(root, search, base)
     if args.preflight:
         import logging
 

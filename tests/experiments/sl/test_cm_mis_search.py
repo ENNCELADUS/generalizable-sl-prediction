@@ -31,7 +31,7 @@ def finish(job, value: float) -> None:
         "sl_lines": lines, "sl": {"val": dict.fromkeys(METRICS, value)},
         "chosen_phase": 1, "stage_one_digest": "d",
         "phases": [{"steps": 400, "seconds": 60.0,
-                    "cm_mis": {"passes_exactly_once": True}}],
+                    "cm_mis": {"passes_exactly_once": True, "passes": [{}]}}],
         "resources": {"seconds": 100.0, "peak_memory_gib": 10.0},
         "provenance": {"best_pt_sha256": "x"},
     }  # fmt: skip
@@ -106,3 +106,32 @@ def test_a_preset_outside_the_space_is_refused(tmp_path):
     path.write_text(search_module.yaml.safe_dump(search))
     with pytest.raises(ValueError, match="outside the space"):
         search_module.load_search(path)
+
+
+def test_a_resumed_study_keeps_its_config_and_settles_a_stopped_duplicate(tmp_path):
+    root, search, base = setup(tmp_path)
+    search_module.bind_study(root, search, base)
+    with pytest.raises(ValueError, match="another config"):
+        search_module.bind_study(root, search | {"batch": 128}, base)
+    search_module.plan(root, search, base, {})
+    # a stop inside ``ask``: a running trial with the params of trial 0
+    one = study(root)
+    one.enqueue_trial({"b_mac": 64, "l_mac": 2, "k_blk": 32})
+    trial = one.ask()
+    search_module.suggest(trial, search["space"])
+    search_module.plan(root, search, base, {})
+    settled = study(root).trials[trial.number]
+    assert settled.state == TrialState.FAIL and settled.user_attrs["duplicate_of"] == 0
+
+
+def test_presets_lost_in_a_stopped_start_are_enqueued_again(tmp_path):
+    root, search, base = setup(tmp_path)
+    store = search_module.JournalStorage(
+        search_module.JournalFileBackend(str(root / "journal.log"))
+    )
+    first = optuna.create_study(study_name=search_module.STUDY, storage=store,
+                                direction="maximize")  # fmt: skip
+    first.enqueue_trial(search["presets"][0])  # stopped before the second
+    search_module.plan(root, search, base, {})
+    keys = [search_module.key_of(t) for t in study(root).trials[:2]]
+    assert keys == [(64, 2, 32), (64, 4, 64)]

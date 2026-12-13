@@ -29,6 +29,11 @@ class Tracker:
         group: str | None = None,
     ):
         self.root = Path(run_dir) / "telemetry"
+        if self.root.is_dir() and any(self.root.iterdir()):
+            # a failed attempt of the run: its records move aside, the new start alone
+            # is in ``telemetry/``
+            attempt = 1 + sum(1 for p in Path(run_dir).glob("telemetry_attempt*"))
+            self.root.rename(Path(run_dir) / f"telemetry_attempt{attempt}")
         self.root.mkdir(parents=True, exist_ok=True)
         self.step = 0
         self.wandb = None
@@ -36,8 +41,8 @@ class Tracker:
             import wandb
 
             self.wandb = wandb.init(
-                project=project, name=run_id, id=run_id, group=group,
-                dir=str(run_dir), config=jsonable(dict(config)), resume="allow",
+                project=project, name=run_id, group=group,
+                dir=str(run_dir), config=jsonable(dict(config)),
             )  # fmt: skip
 
     def log(self, stream: str, record: Mapping[str, Any]) -> None:
@@ -59,7 +64,9 @@ class Tracker:
 
             columns = list(rows[0])
             data = [[r[c] for c in columns] for r in rows]
-            self.wandb.log({name: wandb.Table(columns=columns, data=data)})
+            self.wandb.log(
+                {name: wandb.Table(columns=columns, data=data)}, step=self.step
+            )
 
     def summary(self, values: Mapping[str, Any]) -> None:
         (self.root / "summary.json").write_text(json.dumps(jsonable(dict(values))))
