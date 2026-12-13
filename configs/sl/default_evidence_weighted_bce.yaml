@@ -100,6 +100,7 @@ stage_two:
       - 0.11
     - - 0.975
       - 0.21
+  cm_mis: null
   geneeffect_weights:
   - 1.0
 eval:

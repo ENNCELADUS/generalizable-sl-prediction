@@ -42,7 +42,7 @@ CONFIG = {
                   "clip_norm": None, "ema_decay": None, "cross_line": None,
                   "soft_target": None, "mining": None, "line_draw": "line",
                   "row_draw": "replacement",
-                  "focal_gamma": None, "score_loss": None,
+                  "focal_gamma": None, "score_loss": None, "cm_mis": None,
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
@@ -3452,3 +3452,128 @@ def test_a_validation_only_run_scores_no_test_row_until_its_checkpoint_is_scored
     assert scored["model_id"].str.startswith("test").any()
     with pytest.raises(FileExistsError, match="once"):
         embedding.score_test(config, "search_run", "cpu")
+
+
+CM_MIS = {"b_cov": 12, "b_mac": 4, "b_blk": 4, "l_cov": 4, "l_mac": 2,
+          "l_max": 6, "k_blk": 4, "k_total": 64, "tau": 0.0,
+          "confidence_weighted": False}  # fmt: skip
+
+
+def test_the_cm_mis_hierarchy_holds_the_training_rows_by_screen_and_class():
+    data = distinct_world()
+    weight = np.arange(len(data.rows), dtype=float)
+    keep = embedding.training_rows(data.rows)
+    screens = embedding.cm_mis_screens(data.rows, keep, weight)
+    rows = data.rows
+    held = set(np.flatnonzero(~keep))
+    seen = []
+    for (line, _, _), screen in screens.items():
+        for at, label in ((screen.positives, 1), (screen.negatives, 0)):
+            assert not held & set(at)
+            assert (rows["label"].iloc[at] == label).all()
+            assert (rows["line"].iloc[at] == line).all()
+        assert (
+            rows.iloc[[*screen.positives, *screen.negatives]]
+            .groupby(embedding.LIST_KEYS)
+            .ngroups
+            == 1
+        )
+        assert screen.weights == weight[screen.negatives].tolist()
+        seen += [*screen.positives, *screen.negatives]
+    assert sorted(seen) == np.flatnonzero(keep).tolist()
+
+
+def test_stage_two_trains_with_cm_mis_and_records_its_steps():
+    data = distinct_world()
+    for score, spec in (
+        (None, CM_MIS),
+        (weighted(1.0), CM_MIS | {"confidence_weighted": True}),
+    ):
+        config = stage_two(
+            score_loss=score, cm_mis=spec, max_epochs=2, steps_per_epoch=3
+        )
+        torch.manual_seed(0)
+        model = embedding.build_model(config, data)
+        pairs = embedding.pair_rows(data, config)
+        weights = pairs.cm_mis.w_tilde
+        assert (len(set(weights.values())) > 1) == spec["confidence_weighted"]
+        record = {}
+        _, best, history = embedding.fit_pairs(
+            model, data, pairs, config, torch.Generator().manual_seed(0), 1.0,
+            record=record,
+        )  # fmt: skip
+        assert np.isfinite(best) and len(history) == 2 and record["steps"] == 6
+        steps = history[0]["cm_mis"]
+        assert 1 <= steps["lines"] <= spec["l_max"]
+        assert steps["slots"] >= spec["b_mac"] + 1
+        assert steps["largest_weight"] < 1 / (1 - 12 / 16)
+
+
+def test_the_cm_mis_loss_reads_each_row_on_its_own_line():
+    """The scores of one step are those of each row read on its own line."""
+    data = distinct_world()
+    config = stage_two(cm_mis=CM_MIS)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data).eval()
+    config = config | {"cells": config["cells"] | {"dropout": 0.0}}
+    pairs = embedding.pair_rows(data, config)
+    batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
+    seen = []
+    monkey = embedding.cm_mis_pairwise_loss
+
+    def capture(pos, neg, b):
+        seen.append(torch.cat([pos, neg]))
+        return monkey(pos, neg, b)
+
+    embedding.cm_mis_pairwise_loss = capture
+    try:
+        with torch.no_grad():
+            embedding.cm_mis_loss(
+                model, data, pairs, config, torch.Generator().manual_seed(0), batch
+            )
+    finally:
+        embedding.cm_mis_pairwise_loss = monkey
+    at = torch.cat([batch.unique_pos_ids, batch.neg_ids])
+    u = model.gene_vectors()
+    with torch.no_grad():
+        for line in batch.unique_entity_ids.tolist():
+            mine = (pairs.line[at] == line).nonzero().flatten()
+            tokens = embedding.one_line(model, data, line, None, None)
+            want = embedding.row_scores(
+                model, pairs, u, at[mine], tokens,
+                embedding.line_features(model, data, u, tokens, config),
+            )  # fmt: skip
+            got = seen[0][mine]
+            assert torch.allclose(got, want, atol=1e-5)
+
+
+def test_the_cm_mis_keys_are_checked(tmp_path):
+    import yaml
+
+    base = embedding.read_yaml(Path("configs/sl/default_evidence_weighted_bce.yaml"))
+    assert base["stage_two"]["cm_mis"] is None
+    path = tmp_path / "config.yaml"
+
+    def load(**changes):
+        changes = {"score_loss": None} | changes
+        config = copy.deepcopy(base)
+        config["stage_two"] |= changes
+        path.write_text(yaml.safe_dump(config))
+        return embedding.load_config(path)
+
+    assert load(cm_mis=CM_MIS)["stage_two"]["cm_mis"] == CM_MIS
+    weighted_spec = CM_MIS | {"confidence_weighted": True}
+    assert load(cm_mis=weighted_spec, score_loss=weighted(1.0))
+    cases = [
+        ({"cm_mis": {"b_cov": 4}}, "missing"),
+        ({"cm_mis": CM_MIS | {"b_mac": 5}}, "divisible"),
+        ({"cm_mis": CM_MIS | {"l_max": 3}}, "l_max"),
+        ({"cm_mis": CM_MIS, "score_loss": weighted(1.0)}, "confidence_weighted"),
+        ({"cm_mis": weighted_spec}, "confidence_weighted"),
+        ({"cm_mis": CM_MIS, "score_loss": ordinal(0.1)}, "confidence_weighted"),
+        ({"cm_mis": CM_MIS, "soft_target": FULL}, "cm_mis needs"),
+        ({"cm_mis": CM_MIS, "steps_per_epoch": {"passes": 1}}, "cm_mis needs"),
+    ]
+    for changes, message in cases:
+        with pytest.raises(ValueError, match=message):
+            load(**changes)

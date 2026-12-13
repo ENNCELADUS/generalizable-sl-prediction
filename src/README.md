@@ -6,6 +6,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 ### `data/`
 
+- `cm_mis`: the Coverage-Macro Multiple Importance Sampling (CM-MIS) sampler of grouped ranking rows: `HierarchicalRankingDataset` of `RankingScreen` records keyed by `(entity, study, screen)`, `make_cm_mis_loader(dataset, seed=)` (one loader across epochs, no workers); stage two reads it with `stage_two.cm_mis`.
 - `basal`: Raw-count helpers and memory-bounded readers of Perturb-seq sources.
 - `context_pca`: Train-fit, eigen-scaled principal components of one row of features per line ``z_c`` (numpy only).
 - `depmap`: Pinned DepMap matrices as ModelID x gene-symbol frames, Model.csv, and the reviewed identity table of the lines without a ModelID (`configs/benchmarks/sl_line_identities.csv`).
@@ -62,6 +63,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 ### `training/`
 
+- `cm_mis`: `cm_mis_pairwise_loss(pos_scores, neg_scores, batch)`, the importance-weighted within-screen pairwise softplus of a CM-MIS batch.
 - `checkpoint`: Epoch-boundary training state, selective-gene Spearman selection and checkpoints.
 - `schedule`: The learning-rate schedule of the stage-one trainer: linear warmup, then cosine to zero.
 - `stage_one_trainer`: The stage-one training loop (PIE stage-one design §4.1; GeneEffect protocol §8), plain torch on one device for ``.venv-pie``.

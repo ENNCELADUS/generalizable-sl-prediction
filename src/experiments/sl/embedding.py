@@ -211,6 +211,19 @@ not-called row with q at the weight ``1 - 2 scale u(q)`` (``u``: the knots
 ``sum(w b) / sum(w)``. ``{form: ordinal, weight, gap}``: the cross-entropy plus
 ``weight`` times the ordinal term of the visit (``ordinal_term``). It needs
 ``soft_target``, ``mining``, ``focal_gamma`` and ``line_term`` null.
+``stage_two.cm_mis`` (``null`` for none; the keys ``CM_MIS``; the design
+``docs/specs/2026-12-13-coverage-macro-mis-sampler.md``): Coverage-Macro Multiple
+Importance Sampling in both phases of stage two. Entity the line, study the study,
+screen a screen of the training rows; each step has every called row once in a pass
+(``b_cov`` of them a step) and ``b_mac`` replay rows at the hierarchical target, at
+most ``l_max`` lines, and the not-called rows of its screens from cyclic queues; the
+loss is the importance-weighted within-screen pairwise softplus
+(``cm_mis_loss``). ``line_draw``, ``row_draw``, ``lines_per_step`` and
+``rows_per_line`` are not read. ``confidence_weighted: true`` weighs each negative by
+the row weight of ``score_loss: {form: weighted}``; false needs ``score_loss: null``.
+It needs ``soft_target``, ``mining``, ``focal_gamma``, ``cross_line`` and
+``line_term`` null. Each epoch of the history gets the mean counts of its steps
+(``cm_mis_record``).
 
 The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
 line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
@@ -292,6 +305,13 @@ from sklearn.mixture import GaussianMixture
 from torch import Tensor
 from torch.nn import functional as F
 
+from src.data.cm_mis import (
+    CMMISBatch,
+    CMMISConfig,
+    HierarchicalRankingDataset,
+    RankingScreen,
+    make_cm_mis_loader,
+)
 from src.data.io import jsonable, write_json, write_text
 from src.eval.accuracy import wide_accuracy
 from src.experiments.config import read_yaml, require_keys
@@ -304,6 +324,7 @@ from src.experiments.sl.benchmark_baselines import (
     sl_metrics,
 )
 from src.experiments.sl.live_encoder import LiveCells, read_counts
+from src.training.cm_mis import cm_mis_pairwise_loss
 from src.experiments.sl.conditional import (
     KEYS,
     soft_weights,
@@ -353,7 +374,7 @@ SECTIONS = {
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "cross_line",
                   "soft_target", "mining", "line_draw", "row_draw", "focal_gamma",
-                  "score_loss", "geneeffect_weights"},
+                  "score_loss", "cm_mis", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
 #: The name of the pair lookup's term among the model's pair channel terms.
@@ -369,6 +390,10 @@ GAP_TOLERANCE = 1e-9
 #: The keys of each form of ``stage_two.score_loss``.
 SCORE_FORMS = {"weighted": {"form", "scale", "not_called"},
                "ordinal": {"form", "weight", "gap"}}  # fmt: skip
+#: The keys of ``stage_two.cm_mis`` (``src.data.cm_mis.CMMISConfig`` without the
+#: stratified negatives).
+CM_MIS = {"b_cov", "b_mac", "b_blk", "l_cov", "l_mac", "l_max", "k_blk", "k_total",
+          "tau", "confidence_weighted"}  # fmt: skip
 #: The largest difference of a validation metric between a run and the scoring of its
 #: checkpoint again (``score_test``): GPU sums in another order, no other change.
 REPRODUCED = 1e-3
@@ -607,6 +632,25 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(
             "stage_two.score_loss needs soft_target, mining and focal_gamma null"
         )
+    cm_mis = two["cm_mis"]
+    if cm_mis is not None:
+        require_keys(cm_mis, CM_MIS, "stage_two.cm_mis")
+        CMMISConfig(**cm_mis)  # its own checks of the budgets
+        score = two["score_loss"]
+        weighted = score is not None and score["form"] == "weighted"
+        others = (soft, mining, gamma, two["cross_line"], term)
+        if any(v is not None for v in others) or isinstance(steps, Mapping):
+            raise ValueError(
+                "stage_two.cm_mis needs soft_target, mining, focal_gamma, cross_line "
+                "and line_term null, and a number of steps_per_epoch"
+            )
+        if (score is not None and not weighted) or cm_mis["confidence_weighted"] != (
+            weighted
+        ):
+            raise ValueError(
+                "stage_two.cm_mis: confidence_weighted true needs score_loss form "
+                "weighted (its row weights weigh the negatives), false score_loss null"
+            )
     encoder = config["encoder"]
     if encoder is not None:
         require_keys(encoder, ENCODER, "encoder")
@@ -1560,6 +1604,34 @@ class PairRows:
     weight: Tensor | None = None
     percentile: Tensor | None = None
     screen: Tensor | None = None
+    cm_mis: HierarchicalRankingDataset | None = None
+
+
+def cm_mis_screens(
+    rows: pd.DataFrame, keep: np.ndarray, weight: np.ndarray | None
+) -> dict[tuple[int, int, int], RankingScreen]:
+    """The CM-MIS hierarchy of the training rows: entity the line, study the study,
+    screen one screen of the benchmark (``LIST_KEYS``); the positives its called rows
+    and the negatives its not-called rows, by row position; with ``weight``, each
+    negative's weight."""
+    chosen = rows[keep]
+    frame = pd.DataFrame({
+        "line": chosen["line"].to_numpy(),
+        "study": pd.factorize(chosen["study_id"])[0],
+        "screen": chosen.groupby(LIST_KEYS, sort=False).ngroup().to_numpy(),
+        "at": np.flatnonzero(keep),
+        "called": chosen["label"].to_numpy() == 1,
+    })  # fmt: skip
+    screens = {}
+    for (line, study, screen), part in frame.groupby(["line", "study", "screen"]):
+        at, called = part["at"].to_numpy(), part["called"].to_numpy()
+        negatives = at[~called]
+        screens[(int(line), int(study), int(screen))] = RankingScreen(
+            positives=at[called].tolist(),
+            negatives=negatives.tolist(),
+            weights=None if weight is None else weight[negatives].tolist(),
+        )
+    return screens
 
 
 def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
@@ -1594,6 +1666,17 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         weight = torch.tensor(
             confidence_weight(rows, keep, float(score["scale"]), score["not_called"]),
             dtype=torch.float32, device=device,
+        )  # fmt: skip
+    cm_mis = None
+    if two["cm_mis"] is not None:
+        sampler = two["cm_mis"]
+        cm_mis = HierarchicalRankingDataset(
+            cm_mis_screens(
+                rows, keep,
+                weight.cpu().double().numpy() if sampler["confidence_weighted"]
+                else None,
+            ),
+            CMMISConfig(**sampler),
         )  # fmt: skip
     if score is not None and score["form"] == "ordinal":
         percentile = torch.tensor(
@@ -1676,6 +1759,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         weight=weight,
         percentile=percentile,
         screen=screen_code,
+        cm_mis=cm_mis,
     )
 
 
@@ -1904,6 +1988,44 @@ def pair_loss(
         model, data, pairs, config, generator, int(cross["examples_per_step"]),
         lambda at, line, tokens: score(at, tokens),
     )  # fmt: skip
+
+
+def cm_mis_loss(
+    model: GeneLineModel,
+    data: Data,
+    pairs: PairRows,
+    config: Mapping[str, Any],
+    generator: torch.Generator,
+    batch: CMMISBatch,
+) -> Tensor:
+    """The pair loss of one CM-MIS step (``stage_two.cm_mis``; the design
+    ``docs/specs/2026-12-13-coverage-macro-mis-sampler.md``): each line of the batch
+    read once on its cells of the step, its positive and negative rows scored on it,
+    and ``cm_mis_pairwise_loss`` of the scores."""
+    cells = config["cells"]
+    u = model.gene_vectors()
+    at = torch.cat([batch.unique_pos_ids, batch.neg_ids]).to(data.device)
+    line = pairs.line[at]
+    parts, order = [], []
+    for c in batch.unique_entity_ids.tolist():
+        mine = (line == c).nonzero().flatten()
+        tokens = one_line(
+            model, data, c, int(cells["per_step"]), generator, float(cells["dropout"])
+        )
+        features = line_features(model, data, u, tokens, config)
+        parts.append(row_scores(model, pairs, u, at[mine], tokens, features))
+        order.append(mine)
+    scores = torch.cat(parts)[torch.argsort(torch.cat(order))]
+    first = len(batch.unique_pos_ids)
+    return cm_mis_pairwise_loss(scores[:first], scores[first:], batch)
+
+
+def cm_mis_record(batch: CMMISBatch) -> dict[str, Any]:
+    """The counts of one CM-MIS step (``visit_totals`` of the history reads them)."""
+    return {"lines": batch.num_active_entities, "screens": batch.num_active_screens,
+            "slots": len(batch.slot_to_unique_pos),
+            "negatives": len(batch.neg_ids),
+            "largest_weight": float(batch.mis_weights.max())}  # fmt: skip
 
 
 def target_loss(scores: Tensor, target: Tensor, gamma: float | None) -> Tensor:
@@ -2353,10 +2475,24 @@ def fit_pairs(
 
     steps, telemetry, visits = itertools.count(), [], []
     started = time.monotonic()
+    batches = None
+    if pairs.cm_mis is not None:
+        # one loader for the phase, so its negative queues go on between epochs
+        seed = int(torch.randint(2**62, (), generator=generator))
+        loader = make_cm_mis_loader(pairs.cm_mis, seed=seed)
+        batches = (batch for _ in itertools.count() for batch in loader)
+        log.info(
+            "CM-MIS: %d positives of %d screens in %d lines; %d steps a coverage pass",
+            pairs.cm_mis.N, len(pairs.cm_mis.screens), pairs.cm_mis.C, len(loader),
+        )  # fmt: skip
 
     def step() -> Tensor:
         if with_line_term:
             loss = line_term_loss(model, data, pairs, config, generator, train_f=True)
+        elif batches is not None:
+            batch = next(batches)
+            loss = cm_mis_loss(model, data, pairs, config, generator, batch)
+            telemetry.append(cm_mis_record(batch))
         else:
             loss = pair_loss(
                 model, data, pairs, config, generator, next(steps), telemetry, visits
@@ -2393,6 +2529,15 @@ def fit_pairs(
         if live is not None:
             live.active = False
     per_epoch = epoch_steps(pairs, config) * int(train["lines_per_step"])
+    if batches is not None:
+        per_epoch = epoch_steps(pairs, config)
+        for at, entry in enumerate(history):
+            part = telemetry[at * per_epoch : (at + 1) * per_epoch]
+            entry["cm_mis"] = {
+                key: float(np.mean([r[key] for r in part]))
+                for key in ("lines", "screens", "slots", "negatives")
+            } | {"largest_weight": max(r["largest_weight"] for r in part)}
+        telemetry = []
     for at, entry in enumerate(history if telemetry else []):
         entry.update(
             mining_telemetry(

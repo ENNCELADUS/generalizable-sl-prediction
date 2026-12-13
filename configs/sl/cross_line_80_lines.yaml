@@ -67,6 +67,7 @@ stage_two:
   focal_gamma: null
   score_loss: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
+  cm_mis: null
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input stands in for a line's own in the other-line control
 eval: {rows_per_chunk: 1024, genes_per_chunk: 2048, other_lines: 4}

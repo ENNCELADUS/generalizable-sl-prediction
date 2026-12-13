@@ -93,6 +93,7 @@ stage_two:
   row_draw: distinct_root
   focal_gamma: null
   score_loss: null
+  cm_mis: null
   geneeffect_weights:
   - 1.0
 eval:

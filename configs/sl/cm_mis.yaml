@@ -1,0 +1,103 @@
+# The default SL model (configs/sl/default_evidence_weighted_bce.yaml) with stage two
+# drawn and scored by Coverage-Macro Multiple Importance Sampling (CM-MIS; design
+# docs/specs/2026-12-13-coverage-macro-mis-sampler.md, local): every called training
+# row once in a pass, replay at the hierarchical target (each line, study of the line
+# and screen of the study equal), the not-called rows of each screen from cyclic
+# queues, the importance-weighted within-screen pairwise softplus loss. The nominal
+# budgets of the design; no confidence weights (score_loss: null).
+# `hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --run-id cm_mis_seed0 --seed 0`
+kind: sl_embedding
+seed: 0
+output_root: outputs/sl
+task: embedding
+linear_model: configs/linear_model/default_linear_model.yaml
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+space_measured_share: null
+bulk_training_lines: true
+gene_sources:
+  gene_text: data/geneeffect_joint/v2/ladder/gene_sources/gene_text.npz
+  esmc_600m: data/geneeffect_joint/v2/ladder/gene_sources/esmc_600m.npz
+  string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
+cell_embeddings: data/stack_basal_embeddings/v1/real
+bulk_cell_embeddings: data/stack_basal_embeddings/v1/bulk
+encoder:
+  weights: data/models/stack
+  counts: data/stack_basal_counts/v1
+  train: lora
+  rank: 8
+  learning_rate: 0.0001
+alignment: null
+top_k: 20
+model:
+  width: 256
+  hidden: 256
+  head_hidden: 64
+  head: decoupled
+  fusion: adapter
+  mean_token_fusion: null
+  input_norm: false
+  state_norm: false
+  cell_token_zero_start: true
+  pair_features: null
+  pair_lookup: null
+  pair_channels: {}
+  gene_context_inputs: {}
+  context_inputs: {}
+  knowledge_context: null
+cells:
+  per_step: 256
+  dropout: 0.0
+  mean_token_dropout: 1.0
+  subgroups:
+    count: 1
+    hidden: 1024
+    heads: 4
+  components: null
+stage_one:
+  max_epochs: 30
+  patience: 3
+  learning_rate: 0.0008607761856093367
+  weight_decay: 0.01
+  clip_norm: null
+  warmup_steps: 0
+  basal_weight_decay: null
+  basal_part: null
+  lines_per_step: 32
+  genes_per_step: 512
+stage_two:
+  max_epochs: 30
+  patience: 5
+  steps_per_epoch: 200
+  lines_per_step: 4
+  rows_per_line: 1024
+  learning_rate: 0.0006057849511800423
+  backbone_learning_rate: 4.5484432139490804e-05
+  weight_decay: 0.01
+  clip_norm: null
+  ema_decay: null
+  cross_line: null
+  soft_target: null
+  mining: null
+  line_draw: line
+  row_draw: distinct_root
+  focal_gamma: null
+  score_loss: null
+  cm_mis:
+    b_cov: 192
+    b_mac: 64
+    b_blk: 32
+    l_cov: 4
+    l_mac: 2
+    l_max: 6
+    k_blk: 32
+    k_total: 512
+    tau: 0.0
+    confidence_weighted: false
+  geneeffect_weights:
+  - 1.0
+eval:
+  rows_per_chunk: 1024
+  genes_per_chunk: 2048
+  other_lines: 4
+line_term: null
