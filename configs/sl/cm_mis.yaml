@@ -4,9 +4,10 @@
 # row once in a coverage pass, replay at the hierarchical target (each line, study of
 # the line and screen of the study equal), the not-called rows of each screen from
 # cyclic queues, and the importance-weighted within-screen pairwise softplus. The
-# nominal budgets of the design; each negative weighs its terms by the default's
-# evidence weight (score_loss weighted; CM-MIS confidence weights). All else is the
-# default's.
+# sampler budgets are trial 17 of the CM-MIS budget search (configs/sl/cm_mis_search.yaml,
+# record results/sl_cm_mis_hpo/), chosen on 2026-12-14; negatives are drawn by stratum
+# and each weighs its terms by the default's evidence weight (score_loss weighted;
+# CM-MIS confidence weights). All else is the default's.
 # `hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --run-id cm_mis_seed0 --validation-only --wandb sl-cm-mis`
 kind: sl_embedding
 seed: 0
@@ -102,16 +103,16 @@ stage_two:
     - - 0.975
       - 0.21
   cm_mis:
-    b_cov: 192
-    b_mac: 64
+    b_cov: 168
+    b_mac: 88
     b_blk: 32
     l_cov: 4
-    l_mac: 2
-    l_max: 6
-    k_blk: 32
-    k_total: 512
+    l_mac: 4
+    l_max: 8
+    k_blk: 104
+    k_total: 1024
     tau: 0.0
-    stratified_negatives: false
+    stratified_negatives: true
     confidence_weighted: true
   geneeffect_weights:
   - 1.0

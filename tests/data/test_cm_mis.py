@@ -264,7 +264,7 @@ def test_tau_int_zero_normalized_to_float():
 
 
 def test_benchmark_v2_nominal_interleaved_coverage():
-    # Exact 44 training line positive counts from docs/data/sl-preprocessing.md Table S2.
+    # Positive counts for 44 training lines, docs/data/sl-preprocessing.md Table S2.
     train_counts = [
         67835,
         6572,

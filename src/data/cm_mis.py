@@ -284,7 +284,7 @@ class CMMISBatchSampler(Sampler[CMMISBatchPlan]):
             walls.extend((c, w) for w in entity_walls)
         if not walls or not small:
             return [i for _, w in walls for i in w] + [i for s in small for i in s]
-        # Prefer gaps flanked by the same large entity (window touches at most 2 entities).
+        # Prefer gaps within one large entity so the window touches at most two.
         same_gaps = [
             k
             for k in range(len(walls))

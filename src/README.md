@@ -9,3 +9,8 @@
 | Compare runs | [Seed reports](experiments/sl/late_fusion.py), [registry](experiments/registry/) |
 
 Use module docstrings for details and [the runbook](../hpc/README.md) for commands.
+
+## Standalone CM-MIS
+
+- [The sampler](data/cm_mis.py) builds a CM-MIS loader. Pass a mapping from integer `(entity_id, study_id, screen_id)` keys to `RankingScreen` records and a `CMMISConfig` to `HierarchicalRankingDataset`. Use globally unique nonnegative row IDs. Supply fixed strata and confidence weights in negative row order when enabled. Reuse `make_cm_mis_loader(dataset, seed=0)` across epochs with zero workers. The first `b_cov_t` slots give coverage.
+- [The loss](training/cm_mis.py) provides `cm_mis_pairwise_loss(pos_scores, neg_scores, batch)`. Encode each ID in `batch.unique_entity_ids` once and supply flat scores in `batch.unique_pos_ids` and `batch.neg_ids` order. The loss counts each slot, including repeats. Take one optimizer step per batch.
