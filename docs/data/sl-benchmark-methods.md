@@ -2,19 +2,19 @@
 
 ## Overview
 
-We built a benchmark of synthetic-lethal (SL) gene pairs measured by experiment in human cell lines. The task is
-defined for a cell line that the model did not see in training: given the line's basal expression profile, the model
-ranks the gene pairs tested by a screen in that line so that SL pairs come first. The unit of the data is one gene pair
-tested in one screen of one cell line. When a pair is tested in several screens or lines, each measurement is kept
-separately so that context-specific labels are preserved.
+We built a benchmark of synthetic-lethal (SL) gene pairs measured by experiment in human cell lines. The task evaluates
+generalization to cell lines excluded from training: given a line's basal expression profile, a model ranks the gene
+pairs tested by a screen in that line so that SL pairs appear at the top. Each data unit is one gene pair tested in one
+screen of one cell line. When a pair is tested in several screens or lines, we keep each measurement separate to
+preserve context-specific labels.
 
-Candidate studies (2,263 records) were gathered from Europe PMC, SynLethDB, BioGRID ORCS, SLKB, and published surveys
-or citation tracing. After screening and full-text curation, 62 experimental studies contributed 612 screens across 135
-cell lines (8,101,917 tested pairs, after deduplicating overlapping HAP1 pairs). Excluding non-genetic screens,
-unresolved pairs, single-class screens, and six cell lines without a basal expression profile leaves **52 studies, 504
-screens, 113 cell lines, and 7,199,086 pairs (109,832 SL pairs; 7,089,254 non-SL pairs)** in the SL classification
-benchmark: **77 single-cell lines** (466 screens; 7,043,592 all pairs) split into training, validation and test sets,
-plus **36 bulk-only lines** (38 screens; 155,494 all pairs) used in training only (Table 1).
+We gathered 2,263 candidate literature records from Europe PMC, SynLethDB, BioGRID ORCS, SLKB, and published surveys or
+citation tracing. Screening and full-text curation yielded 62 experimental studies covering 612 screens and 135 cell
+lines (8,101,917 tested pairs, after removing overlapping HAP1 pairs). Dropping non-genetic screens, unresolved pairs,
+single-class screens, and six lines without a basal expression profile leaves 52 studies, 504 screens, 113 cell lines,
+and 7,199,086 pairs (109,832 SL pairs; 7,089,254 non-SL pairs) in the SL classification benchmark: 77 single-cell lines
+(466 screens; 7,043,592 all pairs) split into training, validation, and test sets, plus 36 bulk-only lines (38 screens;
+155,494 all pairs) used only in training (Table 1).
 
 <table>
 <thead>
@@ -43,7 +43,7 @@ plus **36 bulk-only lines** (38 screens; 155,494 all pairs) used in training onl
 </table>
 
 <p><sub><b>Table 1.</b> Data selection from literature candidates to the SL classification benchmark, before
-model-specific gene filters. Pair counts are screen–pair measurements. All collected screens include 60,493 unresolved
+model-specific gene filters. Pair counts are screen-pair measurements. All collected screens include 60,493 unresolved
 pairs (5,173 in non-genetic screens and 55,320 in genetic screens), none of which enter the benchmark. Ten studies
 appear in the bulk-only training lines, one of which (Neggers et al., 2020) appears only there (51 + 1 = 52
 studies).</sub></p>
@@ -52,64 +52,52 @@ studies).</sub></p>
 
 ### 1.1 Genetic-interaction screens
 
-We collected published pooled CRISPR screens, and a small number of RNAi screens, that measure the fitness effect of
-the joint loss of two genes in human cell lines. Candidate records (2,263 in total) came from five sources: Europe PMC
-title/abstract searches (1,842), SynLethDB (360), BioGRID ORCS (114), SLKB (15), and published surveys or citation
-tracing including 2026 screens (41; records can appear in multiple sources). Title/abstract screening excluded 2,057
-records (746 flagged non-human, review or computational; 1,311 off-topic), leaving 206 studies for full-text and
-supplement review. We excluded 113 studies at full-text review (31 non-human, 22 duplicate, 22 computational or
-reanalysis, 15 method-only, 14 non-SL, 6 reviews, 3 low-throughput) and 31 eligible studies without public per-line
-pair tables (including Lin et al., 2025; eight screens). All benchmark labels come from experiments; none come from
-computational prediction or text mining.
+We collected published pooled CRISPR screens, along with a small number of RNAi screens, that measure the fitness
+effect of losing two genes together in human cell lines. The 2,263 candidate records came from five sources: Europe PMC
+title and abstract searches (1,842), SynLethDB (360), BioGRID ORCS (114), SLKB (15), and published surveys or citation
+tracing including 2026 screens (41; records can appear in more than one source). Title and abstract screening removed
+2,057 records (746 flagged as non-human, reviews, or computational; 1,311 off-topic), leaving 206 studies for full-text
+and supplement review. Full-text review excluded 113 studies (31 non-human, 22 duplicates, 22 computational or
+reanalysis papers, 15 method-only papers, 14 non-SL assays, 6 reviews, and 3 low-throughput screens) and 31 eligible
+studies that lacked public per-line pair tables (including Lin et al., 2025, which covers eight screens). Every
+benchmark label comes directly from experiment, with no computational predictions or text-mined entries.
 
-The 62 ingested studies (28 combinatorial and 34 anchor studies; Supplementary Table S1) use two designs:
+The 62 ingested studies (28 combinatorial and 34 anchor studies; Supplementary Table S1) fall into two experimental
+designs. Combinatorial screens (175 screens) use double-perturbation libraries such as dual-guide Cas9, hybrid
+Cas9-Cas12a, or multiplexed Cas12a to test designed gene pairs directly, so the two genes in a pair have no fixed
+order. Anchor screens (437 screens) start from an isogenic background where one gene (the anchor) is lost by knockout
+or mutation, or inhibited by a drug, and screen partner genes against the parental line with a genome-wide or focused
+library; the anchor stays first in each pair. Of the anchor screens, 298 come from the HAP1 genome-scale
+genetic-interaction map of Billmann et al. (2026), which spans 222 query gene knockouts.
 
-<dl>
-<dt><b>Combinatorial screens</b> (175 screens)</dt>
-<dd>A double-perturbation library (for example dual-guide Cas9, hybrid Cas9–Cas12a or multiplexed Cas12a) targets
-designed gene pairs directly. The two genes of a pair have no order.</dd>
-<dt><b>Anchor screens</b> (437 screens)</dt>
-<dd>One gene (the anchor) is lost in an isogenic background, by knockout or by a mutation, or is inhibited by a drug.
-A genome-wide or focused library then screens partner genes against the parental line. The anchor is the first gene of
-each pair. Of these screens, 298 are the query screens of the HAP1 genome-scale genetic-interaction map by Billmann et
-al. (2026), covering 222 query gene knockouts.</dd>
-</dl>
-
-We read the data from each publication's supplementary tables, or from BioGRID ORCS when no table was provided, and
-curated each source table with its own labelling rule (149 tables in total).
+We read data from each publication's supplementary tables, or from BioGRID ORCS when no table was provided, and curated
+each of the 149 source tables with its own labelling rule.
 
 ### 1.2 Reference data
 
-- **Cell-line identity.** DepMap release 26Q1 (model identifier, patient identifier, lineage) and Cellosaurus for
-  lines without a DepMap model.
-- **Gene nomenclature.** The HGNC complete set (approved, previous and alias symbols) and the gene names of the
-  DepMap 26Q1 CRISPR gene-effect matrix.
-- **Basal profiles.** Public single-cell RNA-seq profiles of unperturbed parental lines, and DepMap 26Q1 bulk RNA-seq
-  for lines without usable single-cell data.
+Cell-line metadata (model ID, patient ID, and lineage) come from DepMap release 26Q1, supplemented by Cellosaurus for
+lines without a DepMap model. Gene symbols are standardized against the HGNC complete set (approved, previous, and
+alias symbols) and matched to the gene names of the DepMap 26Q1 CRISPR gene-effect matrix. Basal expression inputs come
+from public single-cell RNA-seq profiles of unperturbed parental lines, with DepMap 26Q1 bulk RNA-seq used for lines
+that lack usable single-cell data.
 
 ## 2. Definition of screens and labels
 
 ### 2.1 Screens
 
-We defined a *screen* as the set of gene pairs that one study tested in one cell line under one experimental setup
-(one anchor, library, drug arm or condition). Each label belongs to exactly one screen. When a study reported several
-time points or analyses of one line, we used one result per line (the integrated analysis, where available), so each
-line counts once. For example, for Hayward et al. (2026) we used the single integrated table for each of its two lines
-(MCF 10A and hTERT RPE-1).
+A screen is the set of gene pairs tested by one study in one cell line under one experimental setup (a single anchor,
+library, drug arm, or condition). Each label belongs to exactly one screen. When a study reported multiple time points
+or analyses for the same line, we took a single result per line (the integrated analysis when available) so each line
+counts once; for Hayward et al. (2026), for instance, we used the integrated table for MCF 10A and hTERT RPE-1.
 
 ### 2.2 Labels
 
-For each screen we assigned one of three labels to each tested pair:
-
-- **SL pair (positive, 1):** the pair meets the screen's SL criterion.
-- **Non-SL pair (negative, 0):** the screen tested the pair and the criterion is not met. A negative label does not prove
-  that the pair has no interaction.
-- **Unresolved pair (excluded):** the pair was tested, but its label could not be decided (for example, conflicting
-  constructs, an ambiguous gene symbol, or single-gene lethality in wild-type cells). We kept these pairs only in the
-  curated archive for inspection and excluded all of them from training and evaluation.
-
-Pairs that a screen did not test have no label. For each table, the SL criterion comes from the first source that the
-study supports (Table 2).
+Each tested pair in a screen receives one of three labels. An SL pair (positive, 1) meets the screen's SL criterion. A
+non-SL pair (negative, 0) was tested without meeting that criterion, which does not prove the absence of an
+interaction. An unresolved pair was tested, but its label could not be decided (because of conflicting constructs, an
+ambiguous gene symbol, or single-gene lethality in wild-type cells); these pairs remain only in the curated archive for
+inspection and are excluded from training and evaluation. Untested pairs have no entry. For each table, we took the SL
+criterion from the first rule the study supports (Table 2).
 
 | Source of the SL criterion | Tables | Criterion |
 |:--|--:|:--|
@@ -120,65 +108,57 @@ study supports (Table 2).
 
 <p><sub><b>Table 2.</b> Sources of the SL criterion over the 149 curated tables.</sub></p>
 
-**Preserving study-specific labels and cross-study disagreements.** Following the curation design of SLKB (Gokbag et
-al., 2024; *Nucleic Acids Res.* 52:D1418–D1428), which records each study's original SL and non-SL calls separately per
-study and cell line rather than collapsing studies into a single consensus label, we retained each study's own
-experimental SL criterion at the screen level. Because studies differ in screening platform, library composition,
-scoring pipeline and statistical power, two studies testing the same gene pair can legitimately assign discordant
-labels, even in the same cell line. We intentionally preserve these cross-study label disagreements rather than forcing
-a consensus or discarding discordant pairs; because evaluation ranks pairs strictly within each screen (Section 6.1),
-study-specific thresholds require no cross-study calibration.
+Following SLKB (Gokbag et al., 2024; *Nucleic Acids Res.* 52:D1418-D1428), which stores each study's original SL and
+non-SL calls per study and cell line instead of merging them into one consensus call, we kept each study's own
+experimental SL criterion at the screen level. Studies vary in screening platform, library composition, scoring
+pipeline, and statistical power, so two studies testing the same gene pair can assign different labels, even in the
+same cell line. We keep those discordant labels as reported and do not force a consensus or drop conflicting pairs.
+Because evaluation ranks pairs strictly within each screen (Section 6.1), differing study thresholds need no
+cross-study calibration.
 
-The sign convention of an SL effect was taken from each study's text. When a study flagged a gene as lethal on its own,
-we left non-hit pairs of that gene unresolved rather than labelling them as negatives.
-
-Three cases illustrate the curation:
-
-- **Billmann et al. (2026).** We used the study's negative genetic-interaction criterion (|qGI| > 0.3 and FDR < 0.1).
-- **Schoot Uiterkamp et al. (2026), TRIP13 anchor.** The supplementary workbook lists tested genes and 46 SL hits
-  separately; the main text reverses the SL and synthetic-viable counts, so we followed the workbook.
-- **Maric et al. (2025), EXO1 anchor.** The day-6 table holds only selected genes, so we used the complete day-16 table
-  and called a pair SL at a positive log fold change (depletion in the knockout) and positive-tail FDR < 0.05.
+We took the sign convention of an SL effect from each study's text. When a study flagged a gene as lethal on its own,
+we left non-hit pairs involving that gene unresolved instead of calling them negatives. Three studies show how specific
+edge cases were handled. For Billmann et al. (2026), we applied the authors' negative genetic-interaction cut-off
+(|qGI| > 0.3 and FDR < 0.1). For the TRIP13 anchor screen of Schoot Uiterkamp et al. (2026), the main text reverses the
+SL and synthetic-viable counts, so we followed the supplementary workbook (46 SL hits among the listed tested genes).
+For the EXO1 anchor screen of Maric et al. (2025), the day-6 table includes only selected genes, so we used the complete
+day-16 table and called pairs SL at a positive log fold change (depletion in the knockout) and positive-tail FDR < 0.05.
 
 ## 3. Harmonisation, aggregation and filtering
 
-- **Identifiers.** Each cell line was hand-mapped to a DepMap model ID, or to a Cellosaurus/project ID for the 15 lines
-  without one (joining spelling variants such as RPE-1/hTERT-RPE1 and separating distinct lines such as HEK 293 vs
-  HEK 293T). Gene symbols were mapped to current HGNC symbols (approved, then unique previous/alias) and matched to
-  DepMap 26Q1 gene names; spreadsheet-converted dates were recovered, with ambiguous conflicts (e.g. MARCH1/MARCH2 in
-  Maric et al., 2025) left unresolved.
-- **Pair canonicalization and construct merge.** Self-pairs were removed. Combinatorial pairs were sorted alphabetically
-  (A–B and B–A form one pair), while anchor screens kept the anchor first. Multiple constructs or library symbols of the
-  same pair within one screen were merged into one entry: SL if any construct was SL, non-SL only if all were non-SL,
-  and unresolved otherwise.
-- **HAP1 deduplication.** To avoid duplicating pairs already screened in HAP1 by earlier studies, we removed 180,055
-  overlapping pairs from the Billmann et al. (2026) HAP1 map (keeping 5,120,174). Across all other lines, screens from
-  different studies stay separate even when they disagree.
-- **Benchmark filtering.** From the 612 collected screens across 135 lines (8,101,917 pairs), applying four inclusion
-  criteria (Table 1) — genetic screens only, resolved binary labels only, two-class screens, and an available basal
-  expression profile — retains **52 studies, 504 screens, 113 cell lines, and 7,199,086 pairs** (109,832 SL; 7,089,254
-  non-SL).
+We mapped each cell line by hand to a DepMap model ID, or to a Cellosaurus or project ID for the 15 lines without a
+DepMap entry, joining spelling variants such as RPE-1 and hTERT-RPE1 while keeping distinct lines such as HEK 293 and
+HEK 293T separate. Gene symbols were mapped to current HGNC symbols (approved symbol first, then unique previous or
+alias symbol) and matched to DepMap 26Q1 gene names. We recovered gene symbols that spreadsheet software had converted
+to dates, leaving ambiguous conflicts (such as MARCH1 and MARCH2 in Maric et al., 2025) unresolved.
+
+We removed self-pairs, sorted combinatorial pairs alphabetically so A-B and B-A form one entry, and kept the anchor
+gene first in anchor screens. When a screen tested a pair with multiple constructs or library symbols, we merged them
+into one entry: SL if any construct was SL, non-SL only if every construct was non-SL, and unresolved otherwise. To
+avoid duplicating pairs already screened in HAP1 by earlier studies, we removed 180,055 overlapping pairs from the
+Billmann et al. (2026) HAP1 map, keeping 5,120,174; across all other lines, screens from different studies stay
+separate even when they disagree. Finally, from the 612 collected screens across 135 lines (8,101,917 pairs), applying
+four inclusion criteria (Table 1: genetic screens only, resolved binary labels only, two-class screens, and an
+available basal expression profile) retains 52 studies, 504 screens, 113 cell lines, and 7,199,086 pairs (109,832 SL;
+7,089,254 non-SL).
 
 ## 4. Kept cell lines and benchmark composition
 
-The **113 kept cell lines** divide by basal expression modality into two groups:
+The 113 kept cell lines split into two groups by basal expression data. The core single-cell benchmark comprises 77
+lines across 51 studies and 466 screens (7,043,592 all pairs: 102,667 SL and 6,940,925 non-SL), all with usable
+single-cell RNA-seq basal profiles; 64 have measured DepMap gene effect and 13 do not, while 29 are screened by
+multiple studies and 48 by a single study (Supplementary Table S2). The remaining 36 lines (10 studies, 38 screens;
+155,494 all pairs: 7,165 SL and 148,329 non-SL) have DepMap bulk RNA-seq profiles only, including T84, SW837, and
+PA-TU-8902, whose public single-cell datasets were unusable, and enter training only.
 
-- **Core single-cell benchmark (77 lines, 51 studies, 466 screens; 7,043,592 all pairs: 102,667 SL and 6,940,925
-  non-SL).** Every line has a usable single-cell RNA-seq basal profile; 64 have measured DepMap gene effect and 13 do
-  not. Across these 77 lines, 29 are screened by multiple studies and 48 by a single study (Supplementary Table S2).
-- **Bulk-only training lines (36 lines, 10 studies, 38 screens; 155,494 all pairs: 7,165 SL and 148,329 non-SL).**
-  These lines have DepMap bulk RNA-seq profiles only (including T84, SW837 and PA-TU-8902, whose public single-cell
-  data were unusable) and contribute to model training only.
+Across the 77 single-cell lines, 128 screens are combinatorial (1,421,985 all pairs: 33,395 SL, 1,388,590 non-SL) and
+338 are anchor screens (5,621,607 all pairs: 69,272 SL, 5,552,335 non-SL). HAP1 alone accounts for 310 screens and
+5,281,233 pairs (67,835 SL, mostly from the 288-screen Billmann et al. map), while the other 76 single-cell lines
+contribute 156 screens and 1,762,359 pairs (34,832 SL). Among the 36 bulk-only training lines, 36 screens are
+combinatorial (136,047 pairs, 7,021 SL) and 2 are anchor screens (19,447 pairs, 144 SL).
 
-**Screen design and HAP1 concentration.** Within the 77 single-cell lines, **128 screens are combinatorial** (1,421,985
-all pairs: 33,395 SL, 1,388,590 non-SL) and **338 are anchor screens** (5,621,607 all pairs: 69,272 SL, 5,552,335
-non-SL). Because HAP1 alone contributes 310 screens and 5,281,233 pairs (67,835 SL, driven by the 288-screen Billmann
-et al. map), the remaining 76 single-cell lines contribute 156 screens and 1,762,359 pairs (34,832 SL). Among the 36
-bulk-only training lines, 36 screens are combinatorial (136,047 pairs, 7,021 SL) and 2 are anchor screens (19,447 pairs,
-144 SL).
-
-**Lineage coverage.** The 77 single-cell lines span 18 tissue lineages plus HEK-293 (Table 3), led by Lung (17 lines),
-Pancreas (14), Skin (8), Myeloid (7) and Bowel (7).
+The 77 single-cell lines span 18 tissue lineages plus HEK-293 (Table 3), with the largest counts in Lung (17 lines),
+Pancreas (14), Skin (8), Myeloid (7), and Bowel (7).
 
 | Lineage | Lines | Screens | All pairs | SL pairs | Non-SL pairs |
 |:--|--:|--:|--:|--:|--:|
@@ -199,14 +179,14 @@ Tube (1), Kidney (1), Bladder/Urinary Tract (1), and HEK-293 (1). Per-line detai
 
 ## 5. Cell-line split
 
-We split the **cell lines** — never the gene pairs — into training, validation and test sets, so every evaluation is on
-unseen cell lines. We placed 17 validation and 20 test single-cell lines by hand across lineages, leaving 40
-single-cell SL lines in training (Table 4). Every cell line with genetic Perturb-seq data (23 of the 77 lines) and its
-patient siblings (3 further lines: eHAP, DLD-1, HEK-293) are placed in training. All lines from one patient stay on the
-same side, and unscreened lines sharing a patient with a held-out line are excluded from training.
+We split the benchmark by cell line, not by gene pair, so every evaluation tests unseen cell lines. We assigned 17
+validation and 20 test single-cell lines by hand across lineages, leaving 40 single-cell SL lines in training (Table
+4). Every cell line with genetic Perturb-seq data (23 of the 77 lines) and its patient siblings (eHAP, DLD-1, and
+HEK-293) stay in training. All lines from the same patient remain on the same side, and unscreened lines sharing a
+patient with a held-out line are excluded from training.
 
-We report test performance on two sets: **all 20 test lines**, and the **3 test lines without measured DepMap gene
-effect** (MeWo, MP41, SK-MEL-5). Training also includes the 36 bulk-only SL lines (76 SL training lines total).
+We report test performance on all 20 test lines and separately on the 3 test lines without measured DepMap gene effect
+(MeWo, MP41, and SK-MEL-5). Training also includes the 36 bulk-only SL lines, for 76 SL training lines in total.
 
 | Set | Lines | No GeneEffect | Screens | All pairs | SL pairs | Share of SL | Non-SL pairs |
 |:--|--:|--:|--:|--:|--:|--:|--:|
@@ -223,44 +203,45 @@ effect** (MeWo, MP41, SK-MEL-5). Training also includes the 36 bulk-only SL line
 
 ### 6.1 Unit of evaluation
 
-A model assigns a score to each labelled pair of a held-out cell line. We evaluate rankings **within each screen**,
-never comparing scores across screens or lines. Because screens differ in library size and positive rate, within-screen
-ranking requires no cross-screen calibration and does not reward predicting screen-level hit rates.
+A model assigns a score to each labelled pair in a held-out cell line. We evaluate rankings strictly within each
+screen, never comparing scores across screens or lines. Because screens differ in library size and positive rate,
+within-screen ranking requires no cross-screen calibration and gives no reward for predicting screen-level hit rates.
 
 A screen enters evaluation if it is a genetic screen of a validation or test line and holds at least one SL pair and
 one non-SL pair after gene-vocabulary filters (requiring both genes of a combinatorial pair and the partner gene of an
 anchor pair). Unresolved pairs are never scored. Every method is evaluated on the same pair universe; pairs uncovered
-by a published baseline receive the median score of its covered held-out pairs so no pair is dropped post hoc.
+by a published baseline receive the median score of its covered held-out pairs so no pair is dropped after scoring.
 
 ### 6.2 Metrics of one screen
 
-Let a screen hold $n$ scored pairs, $P$ SL pairs and $N = n - P$ non-SL pairs, with SL fraction $\pi = P/n$. We compute
-four metrics, each handling ties explicitly so a constant score equals a random ranking:
+Let a screen hold $n$ scored pairs, $P$ SL pairs, and $N = n - P$ non-SL pairs, with SL fraction $\pi = P/n$. We
+compute four metrics, each handling ties explicitly so a constant score equals a random ranking.
 
-**Normalized AUPRC.** Average precision (AP, step-wise area under the precision–recall curve) rescaled so random = 0
-and perfect = 1:
+Normalized AUPRC rescales average precision (AP, the step-wise area under the precision-recall curve) so that random
+equals 0 and a perfect ranking equals 1:
 
 $$
 \mathrm{AUPRC}_{\mathrm{norm}} = \frac{\mathrm{AP} - \pi}{1 - \pi}.
 $$
 
-**AUROC.** Probability that a random SL pair ranks above a random non-SL pair of the same screen (ties count as half;
-random = 0.5):
+AUROC measures the probability that a random SL pair ranks above a random non-SL pair in the same screen, with ties
+counted as half (random equals 0.5):
 
 $$
 \mathrm{AUROC} = \frac{1}{P\,N}\sum_{i \in \mathrm{SL}}\sum_{j \in \mathrm{non\text{-}SL}}\Big(\mathbb{1}[s_i > s_j] + \tfrac12\,\mathbb{1}[s_i = s_j]\Big).
 $$
 
-**Recall in the top 10%.** Fraction of SL pairs ranked in the top $k = 0.1\,n$ places, normalized by $\min(P, k)$ so
-perfect = 1 in every screen:
+Recall in the top 10% measures the fraction of SL pairs ranked in the top $k = 0.1\,n$ places, normalized by
+$\min(P, k)$ so a perfect ranking equals 1 in every screen:
 
 $$
 \mathrm{Recall@10\%} = \frac{\sum_{i \in \mathrm{SL}} c_i}{\min(P,\,k)},
 $$
 
-where $c_i$ is the expected fraction of pair $i$'s tied block falling in the top $k$ places.
+where $c_i$ is the expected fraction of pair $i$'s tied block falling inside the top $k$ places.
 
-**NDCG in the top 10%.** Discounted cumulative gain of SL pairs over the top $k$ places, divided by the ideal ranking:
+NDCG in the top 10% computes the discounted cumulative gain of SL pairs over the top $k$ places divided by the ideal
+ranking:
 
 $$
 \mathrm{NDCG@10\%} = \frac{\sum_{i \in \mathrm{SL}} \bar d(r_i)}{\sum_{r=1}^{P} d(r)}, \qquad d(r) = \frac{w_r}{\log_2(r+1)},
@@ -269,29 +250,29 @@ $$
 where $w_r$ is the weight of place $r$ inside the top $k$ and $\bar d(r_i)$ is the mean of $d$ over pair $i$'s tied
 block.
 
-The headline summary is the **mean of the four metrics**, combining whole-ranking discrimination (AUROC),
-precision–recall balance (normalized AUPRC), and top-of-list prioritization (Recall@10% and NDCG@10%).
+We summarize each screen with the unweighted mean of the four metrics, weighing overall ranking (AUROC and normalized
+AUPRC) alongside top-10% prioritization (Recall@10% and NDCG@10%).
 
 ### 6.3 Hierarchical aggregation over screens, studies and lines
 
-We average each metric in three hierarchical steps so that no large screen or multi-screen study dominates a line, and
-no cell line dominates a split:
+We average each metric in three hierarchical steps so that neither a large screen nor a multi-screen study dominates a
+cell line, and no single line dominates a split:
 
-1. **Study level:** mean of each metric across the screens of that study in a given line.
-2. **Line level:** mean across all studies that screened that line.
-3. **Set level:** mean across the cell lines of the validation set (17 lines), all 20 test lines, or the 3 test lines
-   without measured gene effect.
+1. Average each metric across a study's screens in a given line.
+2. Average across all studies that screened that line.
+3. Average across the cell lines in the validation set (17 lines), all 20 test lines, or the 3 test lines without
+   measured gene effect.
 
-A line's four-metric mean is the mean of its four line-level metrics, and the set score is the mean over cell lines,
-matching the benchmark's claim of generalization to unseen cell lines.
+A line's four-metric mean is the mean of its four line-level metrics. Because the final set score averages equally
+across cell lines, it directly measures generalization to unseen lines.
 
 ### 6.4 Model selection, seeds and uncertainty
 
-Model selection uses validation lines only: validation normalized AUPRC selects the checkpoint, and the validation
-four-metric mean compares model variants. Reported models are trained with three random seeds; line metrics are averaged
-over seeds before aggregating across lines. Test lines are scored once and never used for selection, and the 3 test
-lines without measured gene effect are reported for context without deciding model choice. Pairwise model comparisons
-use per-line differences with a 95% confidence interval from 1,000 paired bootstrap resamples of cell lines.
+We select models using validation lines only: validation normalized AUPRC selects the checkpoint, and the validation
+four-metric mean compares model variants. We train each reported model with three random seeds and average each line's
+metrics across the three runs before aggregating over lines. Test lines are scored once and never used for selection;
+the 3 test lines without measured gene effect are reported for context without deciding model choice. Pairwise model
+comparisons use per-line differences with a 95% confidence interval from 1,000 paired bootstrap resamples of cell lines.
 
 ## Supplementary tables
 
