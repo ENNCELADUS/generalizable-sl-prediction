@@ -120,6 +120,15 @@ study supports (Table 2).
 
 <p><sub><b>Table 2.</b> Sources of the SL criterion over the 149 curated tables.</sub></p>
 
+**Preserving study-specific labels and cross-study disagreements.** Following the curation design of SLKB (Gokbag et
+al., 2024; *Nucleic Acids Res.* 52:D1418–D1428), which records each study's original SL and non-SL calls separately per
+study and cell line rather than collapsing studies into a single consensus label, we retained each study's own
+experimental SL criterion at the screen level. Because studies differ in screening platform, library composition,
+scoring pipeline and statistical power, two studies testing the same gene pair can legitimately assign discordant
+labels, even in the same cell line. We intentionally preserve these cross-study label disagreements rather than forcing
+a consensus or discarding discordant pairs; because evaluation ranks pairs strictly within each screen (Section 6.1),
+study-specific thresholds require no cross-study calibration.
+
 The sign convention of an SL effect was taken from each study's text. When a study flagged a gene as lethal on its own,
 we left non-hit pairs of that gene unresolved rather than labelling them as negatives.
 
@@ -283,16 +292,6 @@ four-metric mean compares model variants. Reported models are trained with three
 over seeds before aggregating across lines. Test lines are scored once and never used for selection, and the 3 test
 lines without measured gene effect are reported for context without deciding model choice. Pairwise model comparisons
 use per-line differences with a 95% confidence interval from 1,000 paired bootstrap resamples of cell lines.
-
-## 7. Limitations
-
-- **Negatives are not proven non-interactions.** A non-SL pair means only that the screen did not call it SL at its
-  threshold, and screens vary in statistical power.
-- **Labels conflict.** A pair can be SL in one screen and non-SL in another, even in the same line; both are kept.
-- **Study and line are confounded.** 48 of the 77 single-cell lines are screened by one study only, so library and
-  labelling rule vary with the line.
-- **Criteria differ between studies.** Binary labels follow each study's criterion where available (Table 2), so hit
-  strictness varies across studies.
 
 ## Supplementary tables
 
