@@ -50,10 +50,14 @@ studies).</sub></p>
 
 ## 1. Data sources
 
-### 1.1 Genetic-interaction screens
+### 1.1 Synthetic-lethality and genetic-interaction screens
 
 We collected published pooled CRISPR screens, along with a small number of RNAi screens, that measure the fitness
-effect of losing two genes together in human cell lines. The 2,263 candidate records came from five sources: Europe PMC
+effect of losing two genes together in human cell lines. This covers both targeted synthetic-lethality (SL) screens
+(such as isogenic anchor or paralog screens designed to find lethal partners) and broader genetic-interaction (GI)
+screens that quantify both negative and positive epistasis. From GI screens, we take only the negative-fitness side
+(reduced viability under joint loss) as SL hits, while neutral and positive (buffering or synthetic-viable) pairs are
+treated as non-SL. The 2,263 candidate records came from five sources: Europe PMC
 title and abstract searches (1,842), SynLethDB (360), BioGRID ORCS (114), SLKB (15), and published surveys or citation
 tracing including 2026 screens (41; records can appear in more than one source). Title and abstract screening removed
 2,057 records (746 flagged as non-human, reviews, or computational; 1,311 off-topic), leaving 206 studies for full-text
