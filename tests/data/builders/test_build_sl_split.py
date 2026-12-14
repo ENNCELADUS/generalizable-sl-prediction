@@ -105,8 +105,15 @@ def test_no_perturbseq_line_or_patient_sibling_is_held_out():
     patients["P9"] = patients["T3"]  # a Perturb-seq line outside the split
     for perturbseq in ({"T3"}, {"P9"}):
         with pytest.raises(ValueError, match="Perturb-seq lines or their patients"):
-            build_sl_split(FINAL, SPLIT, TABLE, lists(["T3"]), patients,
-                           placed={"T3": ("val", "r")}, perturbseq=perturbseq)  # fmt: skip
+            build_sl_split(
+                FINAL,
+                SPLIT,
+                TABLE,
+                lists(["T3"]),
+                patients,
+                placed={"T3": ("val", "r")},
+                perturbseq=perturbseq,
+            )
 
 
 def test_a_patient_on_two_sides_fails():

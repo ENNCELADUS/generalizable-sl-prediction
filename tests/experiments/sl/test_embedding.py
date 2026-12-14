@@ -438,7 +438,11 @@ def test_the_line_term_trains_alone_and_train_reports_it():
 
 def test_the_phase_has_the_highest_validation_normalized_auprc():
     def phase(score):
-        return {"val_auprc_corrected": score}
+        return {
+            "val_auprc_corrected": score,
+            "test_auprc_corrected": 1 - score,
+            "val_four_metric_mean": 1 - score,
+        }
 
     assert embedding.choose_phase([phase(0.50), phase(0.49)]) == 0
     assert embedding.choose_phase([phase(0.45), phase(0.49)]) == 1
@@ -896,6 +900,18 @@ def test_the_config_loads_and_a_missing_key_is_refused(tmp_path: Path):
     (tmp_path / "bad.yaml").write_text(text)
     with pytest.raises(ValueError, match="top_k"):
         embedding.load_config(tmp_path / "bad.yaml")
+
+
+def test_default_sl_config_requires_its_split(tmp_path: Path):
+    path = Path("configs/sl/default_evidence_weighted_bce.yaml")
+    config = embedding.load_config(path)
+    assert config["split"] == "configs/benchmarks/cell_line_sl_split.json"
+    raw = embedding.read_yaml(path)
+    del raw["split"]
+    bad = tmp_path / "missing_split.yaml"
+    bad.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="split"):
+        embedding.load_config(bad)
 
 
 def test_a_line_term_without_the_new_keys_is_refused(tmp_path: Path):
@@ -1423,7 +1439,7 @@ def test_each_knowledge_arm_is_the_default_with_one_knowledge_context(
 def test_each_input_arm_is_the_base_with_one_more_input():
     """SL protocol §23: an arm of the context input study differs from the base
     (the linear head) only in one context input or one gene-level context input."""
-    from src.model.sl_embedding import GENE_MERGES, CONTEXT_MERGES
+    from src.model.sl_embedding import CONTEXT_MERGES, GENE_MERGES
 
     base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
     tables = "data/sl_gene_in_line/v2/line_inputs"

@@ -1,0 +1,19 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Fix Python lint and import order
+        language: system
+        entry: .venv/bin/ruff check --extend-select I --fix
+        files: ^(src|tests|hpc)/.*\.py$
+      - id: ruff-format
+        name: Format Python
+        language: system
+        entry: .venv/bin/ruff format
+        files: ^(src|tests|hpc)/.*\.py$
+      - id: repository-rules
+        name: Check architecture and documentation
+        language: system
+        entry: .venv/bin/python -m pytest -q tests/test_architecture.py tests/test_repository_rules.py
+        pass_filenames: false
+        always_run: true
