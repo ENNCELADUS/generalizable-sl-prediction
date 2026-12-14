@@ -37,11 +37,13 @@ Running the pipeline needs the raw single-cell data, DepMap labels and model wei
 
 ## Where things are
 
+- [CM-MIS sampler](src/data/cm_mis.py) and [pairwise loss](src/training/cm_mis.py) are available for grouped ranking data. The default SL training run still uses evidence-weighted binary cross-entropy.
+- The [research roadmap](docs/05-research-roadmap.md) groups completed and open tasks by research question and technical approach.
 - [`configs/sl/default_evidence_weighted_bce.yaml`](configs/sl/default_evidence_weighted_bce.yaml): the default SL model since 2026-12-13 (SL protocol §26): trial 39 of the structure search with the evidence-weighted binary cross-entropy; results and figure on the [model status page](model-status.html).
 - [`docs/01-blueprint.md`](docs/01-blueprint.md): the research statement (start here). [`docs/02-literature-review.md`](docs/02-literature-review.md): related work; [`docs/notes/2026-11-26-sl-baseline-literature-review.md`](docs/notes/2026-11-26-sl-baseline-literature-review.md): net-new 2023–2026 SL baseline audit; `docs/notes/2026-12-10-gi-definition-related-work.md` (local only): work that learns SL from the genetic-interaction definition.
 - [`docs/03-geneeffect-protocol.md`](docs/03-geneeffect-protocol.md) (rules §5) and [`docs/04-sl-ranking-protocol.md`](docs/04-sl-ranking-protocol.md) (rules §3): the active executable protocols: methods, rules and the default; the history of the SL studies is in the registry. `docs/specs/` (local only, not tracked): live designs/plans (`history/` for completed designs); `docs/notes/` (local only): active literature & encoder reviews.
 - [`docs/data/`](docs/data/): one card per dataset; read it before using the data.
-- [`src/README.md`](src/README.md): source guide. [`hpc/README.md`](hpc/README.md): every command, run on the H20 host.
+- [`src/README.md`](src/README.md): source guide and CM-MIS usage. [`hpc/README.md`](hpc/README.md): every command, run on the H20 host.
 - [`results/`](results/) (local only, not tracked): one record per finished run, and the experiment registry `results/registry.sqlite` over all of them: every study, arm, run, metric, comparison and decision, with full-text search. `uv run python -m src.experiments.registry search "soft target"` (also `show §25`, `compare §25`, `update`, `verify`; `--json` for agents).
 - [`CLAUDE.md`](CLAUDE.md): project instructions for coding agents.
 - `docs/repo-scan/` (local only, not tracked): repository audits, one folder per date.
