@@ -74,8 +74,14 @@ def check_sides(payload: dict, patients: pd.Series, perturbseq: set[str]) -> Non
         if bad:
             raise ValueError(f"Perturb-seq lines or their patients in {side}: {bad}")
     train = [*payload["train"], *payload["bulk_labelled"], *payload["bulk_unlabelled"]]
-    of = {s: set(patients[m] for m in lines) for s, lines in
-          {"train": train, "val": payload["val"], "test": payload["test"]}.items()}  # fmt: skip
+    of = {
+        s: set(patients[m] for m in lines)
+        for s, lines in {
+            "train": train,
+            "val": payload["val"],
+            "test": payload["test"],
+        }.items()
+    }
     for left, right in (("train", "val"), ("train", "test"), ("val", "test")):
         if of[left] & of[right]:
             raise ValueError(
@@ -122,7 +128,7 @@ def build_sl_split(
     """The SL split's payload (without ``inputs``) and table. ``final`` is the final
     split's payload, ``table`` its table, ``patients`` maps every line it lists
     (single-cell and bulk) to its PatientID, and ``placed`` the held-out lines to
-    their side and reason; ``perturbseq`` are the Perturb-seq lines (``check_sides``)."""
+    their side and reason. See ``check_sides`` for the Perturb-seq lines."""
     lines = [*split.train, *split.val, *split.test]
     unknown = sorted(set(placed) - set(lines))
     if unknown:

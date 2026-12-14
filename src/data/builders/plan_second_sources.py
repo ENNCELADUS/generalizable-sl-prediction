@@ -1,6 +1,6 @@
 """Plan one second deposit per labelled single-cell training line for the noise
-diagnosis's deposit swap (archived GeneEffect protocol a2bdeca §14), from tracked files only; the plan is what
-``build_extra_single_cell_sources --second-source`` builds."""
+diagnosis's deposit swap (archived GeneEffect protocol a2bdeca §14).
+``build_extra_single_cell_sources --second-source`` uses only tracked files here."""
 
 from __future__ import annotations
 

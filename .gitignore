@@ -115,6 +115,10 @@ csc286_eval.py
 
 # Large data files
 /data/
+# A local "data" exclusion must not hide source, tests or data cards.
+!/src/data/
+!/tests/data/
+!/docs/data/
 *.npz
 
 # Released third-party code and its environment, placed on the H20 only (hpc/cilantro/setup.sh);

@@ -7,23 +7,8 @@ prints every command's arguments.
 
 ## Commands
 
-| `hpc/run.sh` | Runs | Where | Section |
-| --- | --- | --- | --- |
-| `linear-model` | the linear model (`linear_model.linear_model`) | CPU | [`linear-model`](#the-linear-model-command) |
-| `pie-reproduce` | PIE's released checkpoints re-scored (`stage_one.pie_reproduction`) | one GPU, `.venv-pie` | [PIE harness](#the-pie-harness) |
-| `ladder-inputs`, `gene-sources`, `pie-precompute` | the stage-one inputs and the frozen PIE's deltas | CPU; Tx1, ESM and PIE on GPUs | [Stage-one inputs](#the-stage-one-inputs) |
-| `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
-| `sl-paris` | PARIS, ported to Python, scores for `sl-baselines` (`sl.paris`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-baselines` | baselines on the multi-study SL benchmark (`sl.benchmark_baselines`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-conditional` | the modular SL backbone: round zero, the buffer-aware reader (`sl.conditional`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-embedding` | the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head on gene-in-line embeddings, then the line term (`sl.embedding`) | one GPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-search` | one worker of an Optuna search of the SL model's hyperparameters (`sl.search`): each trial is one `sl-embedding` run for each fold of a cross-validation over the training and validation lines, the folds at the same time, one GPU for a run; the study is `outputs/sl/search/<config stem>/` (`results.md`, `best.yaml`) | the GPUs of `--gpus`, one for each run | [Hyperparameter search](#hyperparameter-search-sl-protocol-22) |
-| `sl-loss-search` | one worker of the SL loss comparison on benchmark v2 (`sl.loss_search`): two fixed controls and three Optuna studies of one loss coefficient each on the fixed SL split, seeds 0, 1 and 2 for each setting, every run `sl-embedding --validation-only`; then the test scoring of the 15 chosen checkpoints (`sl-embedding --score-test`) and the report; the study is `outputs/sl/loss_search/<config stem>/` | the GPUs of `--gpus`, one for each run | [Loss comparison](#loss-comparison-on-benchmark-v2-sl-protocol-25) |
-| `sl-second-order` | the second-order pair-channel caches of the SL model (`model.pair_channels`): GeneEffect residuals of the fit lines from three sources, the FDR-controlled reporter, contrastive natural-loss and gated DNA partner-loss channels (`sl.second_order`) | CPU | [Second-order pair channels](#second-order-pair-channels) |
-| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
+See [stage one](#the-stage-one-model), [SL](#sl-benchmark-baselines) or
+[the linear model](#the-linear-model-command) for examples.
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
 
