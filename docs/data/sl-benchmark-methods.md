@@ -54,9 +54,7 @@ benchmark is constructed and evaluated in five steps (Table 1):
 
 <p><sub><b>Table 1.</b> Data selection from literature candidates to the SL classification benchmark, before
 model-specific gene filters. Pair counts are screen-pair measurements. All collected screens include 60,493 unresolved
-pairs (5,173 in non-genetic screens and 55,320 in genetic screens), none of which enter the benchmark. Ten studies
-appear in the bulk-only training lines, one of which (Neggers et al., 2020) appears only there (51 + 1 = 52
-studies).</sub></p>
+pairs, none of which enter the benchmark.</sub></p>
 
 ## 1. Data sources
 
@@ -67,14 +65,13 @@ effect of losing two genes together in human cell lines. This covers both target
 (such as isogenic anchor or paralog screens designed to find lethal partners) and broader genetic-interaction (GI)
 screens that quantify both negative and positive epistasis. From GI screens, we take only the negative-fitness side
 (reduced viability under joint loss) as SL hits, while neutral and positive (buffering or synthetic-viable) pairs are
-treated as non-SL. The 2,263 candidate records came from five sources: Europe PMC
-title and abstract searches (1,842), SynLethDB (360), BioGRID ORCS (114), SLKB (15), and published surveys or citation
-tracing including 2026 screens (41; records can appear in more than one source). Title and abstract screening removed
-2,057 records (746 flagged as non-human, reviews, or computational; 1,311 off-topic), leaving 206 studies for full-text
-and supplement review. Full-text review excluded 113 studies (31 non-human, 22 duplicates, 22 computational or
-reanalysis papers, 15 method-only papers, 14 non-SL assays, 6 reviews, and 3 low-throughput screens) and 31 eligible
-studies that lacked public per-line pair tables (including Lin et al., 2025, which covers eight screens). Every
-benchmark label comes directly from experiment, with no computational predictions or text-mined entries.
+treated as non-SL. The 2,263 candidate records came from Europe PMC title and abstract searches (1,842), SynLethDB (360), BioGRID ORCS
+(114), SLKB (15), and published surveys or citation tracing (41; records can appear in more than one source). Title and
+abstract screening removed 2,057 off-topic, non-human, review, or computational records, leaving 206 studies for
+full-text review. We excluded 113 studies that did not report new high-throughput human SL screens (such as non-human
+studies, duplicates, computational reanalyses, and method-only papers) and 31 eligible studies without public per-line
+pair tables. Every benchmark label comes directly from experiment, with no computational predictions or text-mined
+entries.
 
 The 62 ingested studies (28 combinatorial and 34 anchor studies; Supplementary Table S1) fall into two experimental
 designs. Combinatorial screens (175 screens) use double-perturbation libraries such as dual-guide Cas9, hybrid
@@ -100,9 +97,8 @@ that lack usable single-cell data.
 ### 2.1 Screens
 
 A screen is the set of gene pairs tested by one study in one cell line under one experimental setup (a single anchor,
-library, drug arm, or condition). Each label belongs to exactly one screen. When a study reported multiple time points
-or analyses for the same line, we took a single result per line (the integrated analysis when available) so each line
-counts once; for Hayward et al. (2026), for instance, we used the integrated table for MCF 10A and hTERT RPE-1.
+library, drug arm, or condition). Each label belongs to exactly one screen. When a study reported multiple time points or analyses for the same line, we took a single result per line (the
+integrated analysis when available) so each line counts once.
 
 ### 2.2 Labels
 
@@ -131,20 +127,14 @@ Because evaluation ranks pairs strictly within each screen (Section 6.1), differ
 cross-study calibration.
 
 We took the sign convention of an SL effect from each study's text. When a study flagged a gene as lethal on its own,
-we left non-hit pairs involving that gene unresolved instead of calling them negatives. Three studies show how specific
-edge cases were handled. For Billmann et al. (2026), we applied the authors' negative genetic-interaction cut-off
-(|qGI| > 0.3 and FDR < 0.1). For the TRIP13 anchor screen of Schoot Uiterkamp et al. (2026), the main text reverses the
-SL and synthetic-viable counts, so we followed the supplementary workbook (46 SL hits among the listed tested genes).
-For the EXO1 anchor screen of Maric et al. (2025), the day-6 table includes only selected genes, so we used the complete
-day-16 table and called pairs SL at a positive log fold change (depletion in the knockout) and positive-tail FDR < 0.05.
+we left non-hit pairs involving that gene unresolved instead of calling them negatives.
 
 ## 3. Harmonisation, aggregation and filtering
 
 We mapped each cell line by hand to a DepMap model ID, or to a Cellosaurus or project ID for the 15 lines without a
-DepMap entry, joining spelling variants such as RPE-1 and hTERT-RPE1 while keeping distinct lines such as HEK 293 and
-HEK 293T separate. Gene symbols were mapped to current HGNC symbols (approved symbol first, then unique previous or
-alias symbol) and matched to DepMap 26Q1 gene names. We recovered gene symbols that spreadsheet software had converted
-to dates, leaving ambiguous conflicts (such as MARCH1 and MARCH2 in Maric et al., 2025) unresolved.
+DepMap entry, joining spelling variants while keeping distinct lines separate. Gene symbols were mapped to current HGNC
+symbols (approved symbol first, then unique previous or alias symbol) and matched to DepMap 26Q1 gene names. We
+recovered spreadsheet-corrupted gene dates and left ambiguous conflicts unresolved.
 
 We removed self-pairs, sorted combinatorial pairs alphabetically so A-B and B-A form one entry, and kept the anchor
 gene first in anchor screens. When a screen tested a pair with multiple constructs or library symbols, we merged them
@@ -161,15 +151,13 @@ available basal expression profile) retains 52 studies, 504 screens, 113 cell li
 The 113 kept cell lines split into two groups by basal expression data. The core single-cell benchmark comprises 77
 lines across 51 studies and 466 screens (7,043,592 all pairs: 102,667 SL and 6,940,925 non-SL), all with usable
 single-cell RNA-seq basal profiles; 64 have measured DepMap gene effect and 13 do not, while 29 are screened by
-multiple studies and 48 by a single study (Supplementary Table S2). The remaining 36 lines (10 studies, 38 screens;
-155,494 all pairs: 7,165 SL and 148,329 non-SL) have DepMap bulk RNA-seq profiles only, including T84, SW837, and
-PA-TU-8902, whose public single-cell datasets were unusable, and enter training only.
+multiple studies and 48 by a single study (Supplementary Table S2). The remaining 36 lines (10 studies, 38 screens; 155,494 all pairs: 7,165 SL and 148,329 non-SL) have DepMap bulk
+RNA-seq profiles only and enter training only.
 
 Across the 77 single-cell lines, 128 screens are combinatorial (1,421,985 all pairs: 33,395 SL, 1,388,590 non-SL) and
 338 are anchor screens (5,621,607 all pairs: 69,272 SL, 5,552,335 non-SL). HAP1 alone accounts for 310 screens and
 5,281,233 pairs (67,835 SL, mostly from the 288-screen Billmann et al. map), while the other 76 single-cell lines
-contribute 156 screens and 1,762,359 pairs (34,832 SL). Among the 36 bulk-only training lines, 36 screens are
-combinatorial (136,047 pairs, 7,021 SL) and 2 are anchor screens (19,447 pairs, 144 SL).
+contribute 156 screens and 1,762,359 pairs (34,832 SL).
 
 The 77 single-cell lines span 18 tissue lineages plus HEK-293 (Table 3), with the largest counts in Lung (17 lines),
 Pancreas (14), Skin (8), Myeloid (7), and Bowel (7).
@@ -187,20 +175,19 @@ Pancreas (14), Skin (8), Myeloid (7), and Bowel (7).
 | Other (10 lineages + HEK-293) | 15 | 32 | 602,199 | 7,820 | 594,379 |
 | **Total (core single-cell)** | **77** | **466** | **7,043,592** | **102,667** | **6,940,925** |
 
-<p><sub><b>Table 3.</b> Tissue-lineage distribution of the 77 kept single-cell benchmark lines. "Other" comprises Eye
-(2), Head and Neck (2), Cervix (2), Liver (2), Prostate (1), CNS/Brain (1), Esophagus/Stomach (1), Ovary/Fallopian
-Tube (1), Kidney (1), Bladder/Urinary Tract (1), and HEK-293 (1). Per-line details are in Supplementary Table S2.</sub></p>
+<p><sub><b>Table 3.</b> Tissue-lineage distribution of the 77 kept single-cell benchmark lines. "Other" groups the
+remaining 10 lineages with 1 to 2 lines each plus HEK-293. Per-line details are in Supplementary Table S2.</sub></p>
 
 ## 5. Cell-line split
 
 We split the benchmark by cell line, not by gene pair, so every evaluation tests unseen cell lines. We assigned 17
 validation and 20 test single-cell lines by hand across lineages, leaving 40 single-cell SL lines in training (Table
-4). Every cell line with genetic Perturb-seq data (23 of the 77 lines) and its patient siblings (eHAP, DLD-1, and
-HEK-293) stay in training. All lines from the same patient remain on the same side, and unscreened lines sharing a
-patient with a held-out line are excluded from training.
+4). Every cell line with genetic Perturb-seq data (23 of the 77 lines) and its patient siblings stay in training. All lines
+from the same patient remain on the same side, and unscreened lines sharing a patient with a held-out line are excluded
+from training.
 
-We report test performance on all 20 test lines and separately on the 3 test lines without measured DepMap gene effect
-(MeWo, MP41, and SK-MEL-5). Training also includes the 36 bulk-only SL lines, for 76 SL training lines in total.
+We report test performance on all 20 test lines and separately on the 3 test lines without measured DepMap gene effect.
+Training also includes the 36 bulk-only SL lines, for 76 SL training lines in total.
 
 | Set | Lines | No GeneEffect | Screens | All pairs | SL pairs | Share of SL | Non-SL pairs |
 |:--|--:|--:|--:|--:|--:|--:|--:|
