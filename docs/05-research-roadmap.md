@@ -50,7 +50,7 @@
 
 - [x] Compare SL training objectives on the expanded benchmark.
 - [x] Search the budgets of the CM-MIS sampler (24 trials, seed 0, validation only). Trial 17 (`b_mac` 88, `l_mac` 4, `k_blk` 104) sets the sampler budgets of `configs/sl/cm_mis.yaml`.
-- [ ] Compare the CM-MIS sampler with the default's draw at three seeds, at matched steps and time.
+- [x] Train the chosen CM-MIS configuration (trial 17) at three seeds, with test scored. No matched comparison with the default's draw runs (the user's decision, 2026-12-14).
 
 ### 3.2 Published baselines
 
