@@ -131,47 +131,26 @@ Three cases illustrate the curation:
 - **Maric et al. (2025), EXO1 anchor.** The day-6 table holds only selected genes, so we used the complete day-16 table
   and called a pair SL at a positive log fold change (depletion in the knockout) and positive-tail FDR < 0.05.
 
-## 3. Harmonisation of identifiers
+## 3. Harmonisation, aggregation and filtering
 
-### 3.1 Cell lines
+- **Identifiers.** Each cell line was hand-mapped to a DepMap model ID, or to a Cellosaurus/project ID for the 15 lines
+  without one (joining spelling variants such as RPE-1/hTERT-RPE1 and separating distinct lines such as HEK 293 vs
+  HEK 293T). Gene symbols were mapped to current HGNC symbols (approved, then unique previous/alias) and matched to
+  DepMap 26Q1 gene names; spreadsheet-converted dates were recovered, with ambiguous conflicts (e.g. MARCH1/MARCH2 in
+  Maric et al., 2025) left unresolved.
+- **Pair canonicalization and construct merge.** Self-pairs were removed. Combinatorial pairs were sorted alphabetically
+  (A–B and B–A form one pair), while anchor screens kept the anchor first. Multiple constructs or library symbols of the
+  same pair within one screen were merged into one entry: SL if any construct was SL, non-SL only if all were non-SL,
+  and unresolved otherwise.
+- **HAP1 deduplication.** To avoid duplicating pairs already screened in HAP1 by earlier studies, we removed 180,055
+  overlapping pairs from the Billmann et al. (2026) HAP1 map (keeping 5,120,174). Across all other lines, screens from
+  different studies stay separate even when they disagree.
+- **Benchmark filtering.** From the 612 collected screens across 135 lines (8,101,917 pairs), applying four inclusion
+  criteria (Table 1) — genetic screens only, resolved binary labels only, two-class screens, and an available basal
+  expression profile — retains **52 studies, 504 screens, 113 cell lines, and 7,199,086 pairs** (109,832 SL; 7,089,254
+  non-SL).
 
-We mapped each line name to a reviewed DepMap model identifier, or to a Cellosaurus identifier (or project identifier
-where Cellosaurus has no entry) for the 15 lines without a DepMap model (e.g. hTERT RPE-1, HEK 293T, HeLa S3). Every
-mapping was reviewed by hand, joining spelling variants (RPE-1, RPE1, hTERT-RPE1) and separating distinct lines with
-similar names (HEK 293 vs HEK 293T).
-
-### 3.2 Genes
-
-We kept original symbols and mapped each symbol to the current HGNC symbol (approved symbol, then unique previous
-symbol, then unique alias) and then to the corresponding DepMap 26Q1 gene-effect name where unique. Unresolved symbols
-cannot enter models that require a known gene. We recovered symbols converted to dates by spreadsheet software; where
-recovery produced two conflicting entries for one pair (MARCH1 and MARCH2 in Maric et al., 2025), both pairs were left
-unresolved. Drug anchors kept the drug name.
-
-## 4. Pair aggregation and benchmark filtering
-
-**Self-pairs.** We removed pairs whose two genes mapped to the same gene.
-
-**Pair order.** Combinatorial pairs were sorted alphabetically so A–B and B–A form one pair; in anchor screens the
-anchor stayed first.
-
-**Constructs of one pair.** Multiple constructs or library symbols of the same pair within one screen were merged into
-one pair entry: SL if any construct is SL, non-SL only if every construct is non-SL, and unresolved otherwise. In the
-HAP1 map, this merged duplicate library symbols for 17 genes.
-
-**Overlap between studies in HAP1.** Because the HAP1 map of Billmann et al. (2026) re-tests pairs already screened in
-HAP1 by other studies, we removed any Billmann pair whose unordered gene pair appeared in another HAP1 study (removing
-180,055 pairs and keeping 5,120,174). In all other lines, screens from different studies remain separate even when they
-disagree.
-
-**Benchmark inclusion criteria.** From the 612 collected screens across 135 cell lines (8,101,917 pairs), we applied
-four sequential inclusion criteria (Table 1): (i) **genetic screens only** (loss of function in the unperturbed
-parental line, without drug/irradiation treatment, activating anchors, or multi-line group calls), (ii) **resolved
-binary labels only**, (iii) **two-class screens** containing at least one SL pair and one non-SL pair so within-screen
-ranking is defined, and (iv) **a basal expression profile** (single-cell RNA-seq or DepMap bulk RNA-seq). These filters
-retain **52 studies, 504 screens, 113 cell lines, and 7,199,086 pairs** (109,832 SL pairs; 7,089,254 non-SL pairs).
-
-## 5. Kept cell lines and benchmark composition
+## 4. Kept cell lines and benchmark composition
 
 The **113 kept cell lines** divide by basal expression modality into two groups:
 
@@ -209,7 +188,7 @@ Pancreas (14), Skin (8), Myeloid (7) and Bowel (7).
 (2), Head and Neck (2), Cervix (2), Liver (2), Prostate (1), CNS/Brain (1), Esophagus/Stomach (1), Ovary/Fallopian
 Tube (1), Kidney (1), Bladder/Urinary Tract (1), and HEK-293 (1). Per-line details are in Supplementary Table S2.</sub></p>
 
-## 6. Cell-line split
+## 5. Cell-line split
 
 We split the **cell lines** — never the gene pairs — into training, validation and test sets, so every evaluation is on
 unseen cell lines. We placed 17 validation and 20 test single-cell lines by hand across lineages, leaving 40
@@ -231,9 +210,9 @@ effect** (MeWo, MP41, SK-MEL-5). Training also includes the 36 bulk-only SL line
 
 <p><sub><b>Table 4.</b> The cell-line split. Validation and test always evaluate against the original binary SL labels.</sub></p>
 
-## 7. Evaluation metrics
+## 6. Evaluation metrics
 
-### 7.1 Unit of evaluation
+### 6.1 Unit of evaluation
 
 A model assigns a score to each labelled pair of a held-out cell line. We evaluate rankings **within each screen**,
 never comparing scores across screens or lines. Because screens differ in library size and positive rate, within-screen
@@ -244,7 +223,7 @@ one non-SL pair after gene-vocabulary filters (requiring both genes of a combina
 anchor pair). Unresolved pairs are never scored. Every method is evaluated on the same pair universe; pairs uncovered
 by a published baseline receive the median score of its covered held-out pairs so no pair is dropped post hoc.
 
-### 7.2 Metrics of one screen
+### 6.2 Metrics of one screen
 
 Let a screen hold $n$ scored pairs, $P$ SL pairs and $N = n - P$ non-SL pairs, with SL fraction $\pi = P/n$. We compute
 four metrics, each handling ties explicitly so a constant score equals a random ranking:
@@ -284,7 +263,7 @@ block.
 The headline summary is the **mean of the four metrics**, combining whole-ranking discrimination (AUROC),
 precision–recall balance (normalized AUPRC), and top-of-list prioritization (Recall@10% and NDCG@10%).
 
-### 7.3 Hierarchical aggregation over screens, studies and lines
+### 6.3 Hierarchical aggregation over screens, studies and lines
 
 We average each metric in three hierarchical steps so that no large screen or multi-screen study dominates a line, and
 no cell line dominates a split:
@@ -297,7 +276,7 @@ no cell line dominates a split:
 A line's four-metric mean is the mean of its four line-level metrics, and the set score is the mean over cell lines,
 matching the benchmark's claim of generalization to unseen cell lines.
 
-### 7.4 Model selection, seeds and uncertainty
+### 6.4 Model selection, seeds and uncertainty
 
 Model selection uses validation lines only: validation normalized AUPRC selects the checkpoint, and the validation
 four-metric mean compares model variants. Reported models are trained with three random seeds; line metrics are averaged
@@ -305,7 +284,7 @@ over seeds before aggregating across lines. Test lines are scored once and never
 lines without measured gene effect are reported for context without deciding model choice. Pairwise model comparisons
 use per-line differences with a 95% confidence interval from 1,000 paired bootstrap resamples of cell lines.
 
-## 8. Limitations
+## 7. Limitations
 
 - **Negatives are not proven non-interactions.** A non-SL pair means only that the screen did not call it SL at its
   threshold, and screens vary in statistical power.

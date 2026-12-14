@@ -389,7 +389,7 @@ score lies near the SL side of its class in its screen (SL protocol §26), and a
 weight 1 ([`row_values.py`](../../src/experiments/sl/row_values.py); objectives and row weights in
 SL protocol §20, §25 and §26). Validation selects the model, and test is scored once (SL protocol §3; metrics and results on the
 [model status page](../../model-status.html)). The metric rules (per screen, then study, line and set) are in
-[the methods text, Section 7](sl-benchmark-methods.md#7-evaluation-metrics).
+[the methods text, Section 6](sl-benchmark-methods.md#6-evaluation-metrics).
 
 *Worked example.* Hayward's MCF10A screen adds 26,611 validation pairs. A negative integrated interaction z-score and
 a negative-tail FDR below 0.10 give 974 SL pairs; the other 25,637 pairs are non-SL pairs.
