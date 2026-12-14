@@ -148,7 +148,7 @@ cannot enter models that require a known gene. We recovered symbols converted to
 recovery produced two conflicting entries for one pair (MARCH1 and MARCH2 in Maric et al., 2025), both pairs were left
 unresolved. Drug anchors kept the drug name.
 
-## 4. Pair aggregation and removal of redundant measurements
+## 4. Pair aggregation and benchmark filtering
 
 **Self-pairs.** We removed pairs whose two genes mapped to the same gene.
 
@@ -164,38 +164,50 @@ HAP1 by other studies, we removed any Billmann pair whose unordered gene pair ap
 180,055 pairs and keeping 5,120,174). In all other lines, screens from different studies remain separate even when they
 disagree.
 
-After these steps, the collected archive held 8,101,917 pairs (123,124 SL, 7,918,300 non-SL, 60,493 unresolved) in 612
-screens of 135 cell lines.
+**Benchmark inclusion criteria.** From the 612 collected screens across 135 cell lines (8,101,917 pairs), we applied
+four sequential inclusion criteria (Table 1): (i) **genetic screens only** (loss of function in the unperturbed
+parental line, without drug/irradiation treatment, activating anchors, or multi-line group calls), (ii) **resolved
+binary labels only**, (iii) **two-class screens** containing at least one SL pair and one non-SL pair so within-screen
+ranking is defined, and (iv) **a basal expression profile** (single-cell RNA-seq or DepMap bulk RNA-seq). These filters
+retain **52 studies, 504 screens, 113 cell lines, and 7,199,086 pairs** (109,832 SL pairs; 7,089,254 non-SL pairs).
 
-## 5. Selection of screens and cell lines
+## 5. Kept cell lines and benchmark composition
 
-**Experimental condition.** Because the model reads the basal state of the unperturbed parental line, we kept only
-*genetic* screens (loss of function without external treatment) and excluded drug/irradiation screens, activating
-anchors, and multi-line group calls (Table 3).
+The **113 kept cell lines** divide by basal expression modality into two groups:
 
-| Condition | Screens | Two-class | All pairs | SL pairs | Non-SL pairs |
+- **Core single-cell benchmark (77 lines, 51 studies, 466 screens; 7,043,592 all pairs: 102,667 SL and 6,940,925
+  non-SL).** Every line has a usable single-cell RNA-seq basal profile; 64 have measured DepMap gene effect and 13 do
+  not. Across these 77 lines, 29 are screened by multiple studies and 48 by a single study (Supplementary Table S2).
+- **Bulk-only training lines (36 lines, 10 studies, 38 screens; 155,494 all pairs: 7,165 SL and 148,329 non-SL).**
+  These lines have DepMap bulk RNA-seq profiles only (including T84, SW837 and PA-TU-8902, whose public single-cell
+  data were unusable) and contribute to model training only.
+
+**Screen design and HAP1 concentration.** Within the 77 single-cell lines, **128 screens are combinatorial** (1,421,985
+all pairs: 33,395 SL, 1,388,590 non-SL) and **338 are anchor screens** (5,621,607 all pairs: 69,272 SL, 5,552,335
+non-SL). Because HAP1 alone contributes 310 screens and 5,281,233 pairs (67,835 SL, driven by the 288-screen Billmann
+et al. map), the remaining 76 single-cell lines contribute 156 screens and 1,762,359 pairs (34,832 SL). Among the 36
+bulk-only training lines, 36 screens are combinatorial (136,047 pairs, 7,021 SL) and 2 are anchor screens (19,447 pairs,
+144 SL).
+
+**Lineage coverage.** The 77 single-cell lines span 18 tissue lineages plus HEK-293 (Table 3), led by Lung (17 lines),
+Pancreas (14), Skin (8), Myeloid (7) and Bowel (7).
+
+| Lineage | Lines | Screens | All pairs | SL pairs | Non-SL pairs |
 |:--|--:|--:|--:|--:|--:|
-| **Genetic (kept)** | **570** | **522** | **7,543,843** | **110,457** | **7,378,066** |
-| Drug or irradiation | 25 | 24 | 350,447 | 11,429 | 338,992 |
-| Activating anchor | 11 | 11 | 95,949 | 1,208 | 89,594 |
-| Hits reported for a group of lines | 6 | 6 | 111,678 | 30 | 111,648 |
+| Lung | 17 | 31 | 217,917 | 2,866 | 215,051 |
+| Pancreas | 14 | 21 | 114,426 | 5,431 | 108,995 |
+| Skin | 8 | 18 | 38,416 | 2,493 | 35,923 |
+| Myeloid (incl. HAP1) | 7 | 326 | 5,638,231 | 77,243 | 5,560,988 |
+| Bowel | 7 | 18 | 43,258 | 3,982 | 39,276 |
+| Breast | 3 | 10 | 227,332 | 1,700 | 225,632 |
+| Lymphoid | 3 | 7 | 156,595 | 863 | 155,732 |
+| Soft Tissue | 3 | 3 | 5,218 | 269 | 4,949 |
+| Other (10 lineages + HEK-293) | 15 | 32 | 602,199 | 7,820 | 594,379 |
+| **Total (core single-cell)** | **77** | **466** | **7,043,592** | **102,667** | **6,940,925** |
 
-<p><sub><b>Table 3.</b> All 612 collected screens across 135 lines by condition. "Two-class" counts screens with at
-least one SL pair and one non-SL pair. All pairs include unresolved pairs (55,320 genetic; 5,173 non-genetic).</sub></p>
-
-**Unresolved pairs and classes.** Within the 570 genetic screens, we dropped 55,320 unresolved pairs and 48 single-class
-screens (78,001 pairs: 1 SL, 78,000 non-SL; 5 lines had only single-class screens), leaving 522 rankable genetic
-screens across 119 cell lines (7,410,522 pairs: 110,456 SL, 7,300,066 non-SL).
-
-**Basal profile.** Across those 119 cell lines:
-
-- **77 lines** have usable single-cell basal profiles and form the **core single-cell SL benchmark** (466 screens;
-  7,043,592 all pairs).
-- **36 lines** have DepMap bulk RNA-seq only (38 screens; 155,494 all pairs) and enter **training only**. This includes
-  three lines whose public single-cell data were unusable: **T84** (removed by authors for low quality), **SW837** (only
-  raw Cas9 cutting-control reads), and **PA-TU-8902** (mixed with HUVEC cells).
-- **6 lines** have neither a single-cell nor a bulk profile in the split (HEK293-A [13 screens, Feng et al., 2022],
-  CHL-1, KP-1N, MP38, OMM23, C092) and are excluded completely (18 screens; 211,436 pairs).
+<p><sub><b>Table 3.</b> Tissue-lineage distribution of the 77 kept single-cell benchmark lines. "Other" comprises Eye
+(2), Head and Neck (2), Cervix (2), Liver (2), Prostate (1), CNS/Brain (1), Esophagus/Stomach (1), Ovary/Fallopian
+Tube (1), Kidney (1), Bladder/Urinary Tract (1), and HEK-293 (1). Per-line details are in Supplementary Table S2.</sub></p>
 
 ## 6. Cell-line split
 
