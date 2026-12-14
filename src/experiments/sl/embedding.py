@@ -323,16 +323,14 @@ from src.experiments.sl.benchmark_baselines import (
     list_records,
     sl_metrics,
 )
-from src.experiments.sl.live_encoder import LiveCells, read_counts
 from src.experiments.sl.cm_mis_monitor import CMMISMonitor, gradient_cosine
-from src.experiments.sl.tracking import Tracker
-from src.training.cm_mis import cm_mis_slot_losses
 from src.experiments.sl.conditional import (
     KEYS,
     soft_weights,
     training_rows,
     write_scores,
 )
+from src.experiments.sl.live_encoder import LiveCells, read_counts
 from src.experiments.sl.row_values import (
     KEEP_CALLS,
     class_percentile,
@@ -342,13 +340,14 @@ from src.experiments.sl.row_values import (
     pair_lookup,
     soft_target,
 )
+from src.experiments.sl.tracking import Tracker
 from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
     CENTERED,
+    CONTEXT_MERGES,
     FUSIONS,
     GENE_MERGES,
     HEADS,
-    CONTEXT_MERGES,
     KNOWLEDGE_FORMS,
     PAIR_WIDTH,
     GeneLineModel,
@@ -356,6 +355,7 @@ from src.model.sl_embedding import (
     pair_in_line,
 )
 from src.model.stack_encoder import TRAIN, load_stack
+from src.training.cm_mis import cm_mis_slot_losses
 from src.training.stage_one_trainer import masked_mse
 
 #: The validation metric that selects the epoch and the phase (SL protocol §3).
