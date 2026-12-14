@@ -2,19 +2,29 @@
 
 ## Overview
 
-We built a benchmark of synthetic-lethal (SL) gene pairs measured by experiment in human cell lines. The task evaluates
-generalization to cell lines excluded from training: given a line's basal expression profile, a model ranks the gene
-pairs tested by a screen in that line so that SL pairs appear at the top. Each data unit is one gene pair tested in one
-screen of one cell line. When a pair is tested in several screens or lines, we keep each measurement separate to
-preserve context-specific labels.
+We built a benchmark of experimentally measured synthetic-lethal (SL) gene pairs in human cell lines to test whether a
+model can rank SL pairs in cell lines excluded from training using only each line's basal expression profile. The
+benchmark is constructed and evaluated in five steps (Table 1):
 
-We gathered 2,263 candidate literature records from Europe PMC, SynLethDB, BioGRID ORCS, SLKB, and published surveys or
-citation tracing. Screening and full-text curation yielded 62 experimental studies covering 612 screens and 135 cell
-lines (8,101,917 tested pairs, after removing overlapping HAP1 pairs). Dropping non-genetic screens, unresolved pairs,
-single-class screens, and six lines without a basal expression profile leaves 52 studies, 504 screens, 113 cell lines,
-and 7,199,086 pairs (109,832 SL pairs; 7,089,254 non-SL pairs) in the SL classification benchmark: 77 single-cell lines
-(466 screens; 7,043,592 all pairs) split into training, validation, and test sets, plus 36 bulk-only lines (38 screens;
-155,494 all pairs) used only in training (Table 1).
+1. Literature collection and curation. We gathered 2,263 candidate records from Europe PMC, SynLethDB, BioGRID ORCS,
+   SLKB, and published surveys or citation tracing. Title/abstract screening and full-text review yielded 62
+   experimental studies covering 612 screens, 135 cell lines, and 8,101,917 tested pairs (after removing overlapping
+   HAP1 pairs).
+2. Filtering to usable SL pairs. We dropped non-genetic screens (drug/irradiation, gain-of-function anchors, and
+   line-group calls), unresolved pairs, single-class screens, and six cell lines lacking any basal expression profile.
+   This leaves 113 usable cell lines across 52 studies and 504 screens, totaling 7,199,086 pairs (109,832 SL pairs and
+   7,089,254 non-SL pairs): 77 core single-cell lines (466 screens; 7,043,592 pairs) and 36 bulk-only lines used only
+   in training (38 screens; 155,494 pairs).
+3. Screen-level label preservation. Each benchmark entry is one gene pair tested in one screen of one cell line under
+   that study's own SL criterion. When the same gene pair (A, B) appears across multiple screens or cell lines, we keep
+   every screen's measurement separately, even when two screens assign opposite labels to (A, B).
+4. Cell-line split. We split strictly by cell line, not by gene pair, partitioning the 77 single-cell lines into 40
+   training, 17 validation, and 20 test lines (plus the 36 bulk-only training lines). Lines from the same patient stay
+   on one side, and all Perturb-seq lines stay in training, so validation and test evaluate unseen cell lines.
+5. Within-screen evaluation and hierarchical averaging. On held-out lines, models are scored strictly within each
+   screen using four ranking metrics (normalized AUPRC, AUROC, Recall@10%, and NDCG@10%) and their unweighted mean.
+   Scores are then averaged hierarchically from screens to studies, from studies to cell lines, and equally across
+   held-out cell lines.
 
 <table>
 <thead>
