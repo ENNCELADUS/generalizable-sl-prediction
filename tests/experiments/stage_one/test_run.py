@@ -451,6 +451,8 @@ def test_linear_model_reference_components_reader_and_report(world):
 def _check_linear_model_out_of_fold(setup, linear_model_dir: Path, root: Path) -> None:
     """The linear model's fold-0 lines are predicted with the components fitted without
     fold 0, the components the reader's fold-0 run reads."""
+    from src.experiments.linear_model.base import stages
+    from src.experiments.linear_model.config import load_linear_model_config
     from src.linear_model.linear_model import (
         LinearModelInputs,
         LinearModelSpec,
@@ -459,8 +461,6 @@ def _check_linear_model_out_of_fold(setup, linear_model_dir: Path, root: Path) -
     )
     from src.linear_model.reference import load_reference
     from src.linear_model.views import fit_expression_components
-    from src.experiments.linear_model.config import load_linear_model_config
-    from src.experiments.linear_model.base import stages
 
     ladder = setup.ladder
     linear_model = load_linear_model_config(Path(setup.config["linear_model_config"]))

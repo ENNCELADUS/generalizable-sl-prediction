@@ -10,13 +10,13 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from src.data.splits import FixedSplit
+from src.experiments.linear_model import base as linear_model_base
+from src.experiments.linear_model.config import validate_linear_model_config
 from src.linear_model.bridge import BridgeBase
 from src.linear_model.reference import Reference
 from src.linear_model.space import quantile_reference
 from src.linear_model.targets import Definitions
-from src.data.splits import FixedSplit
-from src.experiments.linear_model import base as linear_model_base
-from src.experiments.linear_model.config import validate_linear_model_config
 
 GENES = [f"G{i}" for i in range(12)]
 

@@ -10,7 +10,6 @@ import pytest
 pytest.importorskip("pie")
 
 import torch  # noqa: E402
-
 from pie.model.geneeffect import (  # noqa: E402
     ChannelAttention,
     GeneEffectTrunk,
@@ -18,6 +17,7 @@ from pie.model.geneeffect import (  # noqa: E402
     trunk_name_map,
     warm_start,
 )
+
 from src.model.stage_one import (  # noqa: E402
     DirectReadout,
     GeneEncoder,

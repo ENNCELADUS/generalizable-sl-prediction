@@ -133,6 +133,7 @@ def mean_batch_auroc(labels: np.ndarray, scores: np.ndarray, batch_size: int) ->
 def main() -> None:
     import tensorflow.compat.v1 as tf
     from data_loader import construct_adj, construct_kg2dict
+
     from model import KG4SL
 
     tf.disable_v2_behavior()

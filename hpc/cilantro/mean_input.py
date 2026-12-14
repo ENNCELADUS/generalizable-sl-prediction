@@ -52,8 +52,8 @@ def main() -> None:
     import pickle
 
     import numpy as np
-    import pandas as pd
     import pair_classifier as pc_module
+    import pandas as pd
     import torch
     from fast_classifier import fast_pair_classifier, fast_via_film
     from net_layers import FiLMNet, SLNet

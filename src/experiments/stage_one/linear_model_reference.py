@@ -19,6 +19,10 @@ from src.experiments.run_dir import bind
 
 
 def run(config: Mapping[str, Any], run_id: str) -> Path:
+    from src.data.ladder_reader import mean_channel
+    from src.eval.accuracy import fold_accuracy, wide_accuracy
+    from src.experiments.linear_model.base import stages
+    from src.experiments.stage_one.setup import load_setup
     from src.linear_model.linear_model import (
         LinearModelInputs,
         LinearModelSpec,
@@ -27,10 +31,6 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     )
     from src.linear_model.reference import load_reference
     from src.linear_model.views import expression_components, fit_expression_components
-    from src.data.ladder_reader import mean_channel
-    from src.eval.accuracy import fold_accuracy, wide_accuracy
-    from src.experiments.linear_model.base import stages
-    from src.experiments.stage_one.setup import load_setup
 
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     (run_dir / "components").mkdir(parents=True, exist_ok=True)

@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 
 from src.data.noise_inputs import program_scores
-from src.linear_model.bridge import fit_bridge
 from src.experiments.stage_one import ladder_inputs as ladder
+from src.linear_model.bridge import fit_bridge
 from tests.fixtures.ladder import (
     BULK_LABELLED,
     CELLS,

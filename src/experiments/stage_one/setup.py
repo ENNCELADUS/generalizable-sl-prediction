@@ -11,10 +11,10 @@ from typing import Any
 
 import pandas as pd
 
-from src.linear_model.targets import Definitions
 from src.data import ladder_reader as reader
 from src.data.extra_lines import ExtraLines
 from src.data.splits import FixedSplit
+from src.linear_model.targets import Definitions
 
 
 @dataclass(frozen=True)
@@ -103,8 +103,8 @@ def load_setup(config: Mapping[str, Any] | str | Path) -> Setup:
     """A ladder config (a path, or one already loaded) with the configs it names."""
     from src.experiments.joint_config import load_config
     from src.experiments.linear_model.config import (
-        load_noise_config,
         load_linear_model_config,
+        load_noise_config,
     )
     from src.experiments.stage_one.config import (
         load_ladder_config,

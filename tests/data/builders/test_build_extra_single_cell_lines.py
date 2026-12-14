@@ -5,7 +5,6 @@ import json
 import pandas as pd
 import pytest
 
-from src.data.extra_lines import load_extra_single_cell_lines
 from src.data.builders.build_extra_single_cell_lines import (
     MAP_COLUMNS,
     admit,
@@ -14,6 +13,7 @@ from src.data.builders.build_extra_single_cell_lines import (
     propose,
     read_map,
 )
+from src.data.extra_lines import load_extra_single_cell_lines
 from src.data.splits import FixedSplit
 
 

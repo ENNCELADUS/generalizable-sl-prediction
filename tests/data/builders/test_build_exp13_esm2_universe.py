@@ -1,8 +1,9 @@
 from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
-from src.data.splits import FixedSplit
+
 from src.data.builders.build_exp13_esm2_universe import (
     build_coverage_universe,
     build_embedding_union,
@@ -10,6 +11,7 @@ from src.data.builders.build_exp13_esm2_universe import (
     restrict_coverage_universe_to_copy_baseline,
     write_embedding_union,
 )
+from src.data.splits import FixedSplit
 
 
 def _split() -> FixedSplit:

@@ -36,8 +36,9 @@ sys.path.insert(0, str(ROOT / "third_party" / "mvgcn_isl" / "code"))
 import main as official  # noqa: E402  (code/main.py: train_model, test_model)
 import prepare  # noqa: E402
 import sl_common  # noqa: E402
-from model import GCN_pool, EarlyStopping  # noqa: E402
 from utils import generate_torch_edges  # noqa: E402
+
+from model import EarlyStopping, GCN_pool  # noqa: E402
 
 # the official functions read the module global ``args`` of main.py (its defaults)
 official.args = SimpleNamespace(

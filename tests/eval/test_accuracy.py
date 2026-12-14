@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.linear_model.targets import Definitions
 from src.eval.accuracy import (
     defined_genes,
     fold_accuracy,
@@ -16,6 +15,7 @@ from src.eval.accuracy import (
     line_spearmans,
     wide_accuracy,
 )
+from src.linear_model.targets import Definitions
 
 GENES = tuple(f"G{i}" for i in range(40))
 

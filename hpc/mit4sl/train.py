@@ -32,15 +32,15 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 import torch.optim as optim
-from sklearn.metrics import roc_auc_score
-from torch.utils.checkpoint import checkpoint
-
-import model as official_model
 import torch_geometric.typing
 from config_loader import load_cfg_from_paths
-from model import MiT4SL
+from sklearn.metrics import roc_auc_score
+from torch.utils.checkpoint import checkpoint
 from train_MiT4SL import resolve_effective_hyperparameters, train
 from util import Construct_loader, init_graph_data, set_seed
+
+import model as official_model
+from model import MiT4SL
 
 # torch-scatter is built for the CPU only (no nvcc on the H20); PyG then uses torch's
 # own scatter on the GPU. torch-sparse (HGTLoader's sampler) still runs on the CPU.

@@ -12,6 +12,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.data.depmap import read_depmap_matrix, read_models
+from src.data.extra_lines import ExtraLines, load_bulk_lines
+from src.data.splits import FixedSplit, load_geneeffect_split
+from src.eval.accuracy import score
+from src.experiments.joint_config import load_config
 from src.linear_model.bridge import BridgeBase, BridgeInputs, affine_inputs
 from src.linear_model.folds import patient_folds
 from src.linear_model.linear_model import (
@@ -30,11 +35,6 @@ from src.linear_model.space import (
 )
 from src.linear_model.targets import Definitions, fit_definitions, residual_frame
 from src.linear_model.views import fit_expression_components
-from src.data.depmap import read_depmap_matrix, read_models
-from src.data.extra_lines import ExtraLines, load_bulk_lines
-from src.data.splits import FixedSplit, load_geneeffect_split
-from src.eval.accuracy import score
-from src.experiments.joint_config import load_config
 
 SCORED = ("val", "test")
 

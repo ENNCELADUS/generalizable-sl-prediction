@@ -1,10 +1,10 @@
 """Epoch-boundary training state, selective-gene Spearman selection and checkpoints."""
 
+import math
+import random
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-import math
 from pathlib import Path
-import random
 from typing import Any
 
 import numpy as np

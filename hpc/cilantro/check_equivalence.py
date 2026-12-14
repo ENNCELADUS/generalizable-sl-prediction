@@ -197,8 +197,8 @@ def check_deletion(
 
 
 def check_classifier(reference: Path, out: Path, epochs: int) -> dict:
-    import pandas as pd
     import pair_classifier as pc_module
+    import pandas as pd
     import via_film  # noqa: F401  # initialises pandarallel, as the harness imports it
     from fast_classifier import as_matrix, fast_pair_classifier
 
@@ -380,8 +380,8 @@ def check_stage_one(reference: Path, out: Path, epochs: int) -> dict:
 def benchmark(rows: int, out: Path) -> dict:
     """One training epoch of both classifiers on a synthetic table (timing only)."""
     import numpy as np
-    import pandas as pd
     import pair_classifier as pc_module
+    import pandas as pd
     from fast_classifier import fast_pair_classifier
 
     rng = np.random.default_rng(0)

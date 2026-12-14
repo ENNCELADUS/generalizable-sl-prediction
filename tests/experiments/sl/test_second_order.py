@@ -254,6 +254,7 @@ def test_fit_context_and_manifest_wire_base_data_and_refuse_drift(
     tmp_path, monkeypatch
 ):
     from types import SimpleNamespace
+
     import torch
 
     split_path = _write_split(
@@ -351,6 +352,7 @@ def _residual_world(
     """Build a synthetic FitContext on ``tests/fixtures/linear_model.py``."""
     from dataclasses import replace
     from types import SimpleNamespace
+
     import torch
 
     from src.linear_model.targets import fit_definitions_on
@@ -789,6 +791,7 @@ def _make_reporter_context(
 ) -> second_order.FitContext:
     """Build a lightweight synthetic FitContext for reporter and coverage tests."""
     from types import SimpleNamespace
+
     import torch
 
     from src.linear_model.reference import Reference
@@ -1173,8 +1176,9 @@ def test_the_holdout_is_patient_grouped_and_outside_the_fit(tmp_path):
 def test_the_natural_loss_model_reads_the_sources_of_the_genes_it_names():
     """A gene that leaves the definitions (fewer than three fit-line labels) must not
     shift the source rows that the pair positions of the natural-loss model read."""
-    import torch
     from types import SimpleNamespace
+
+    import torch
 
     vectors = torch.arange(6, dtype=torch.float32).reshape(3, 2)
     present = torch.tensor([True, False, True])

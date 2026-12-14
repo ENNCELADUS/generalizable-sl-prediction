@@ -29,8 +29,8 @@ uv sync --locked                                          # Python 3.11–3.12
 The [commit hook](.pre-commit-config.yaml) fixes lint, sorts imports and formats staged
 Python files. Review and stage any fixes before you retry the commit. It also checks
 [imports and checkpoints](tests/test_architecture.py), [instruction length and local
-links](tests/test_repository_rules.py). [CI](.github/workflows/ci.yml) checks the full
-suite and applies import sorting checks to changed files. Pytest adds the vendored
+links](tests/test_repository_rules.py). [CI](.github/workflows/ci.yml) runs the same lint,
+with import order, and format checks on every file, and the full suite. Pytest adds the vendored
 PIE source to its import path.
 
 Running the pipeline needs the raw single-cell data, DepMap labels and model weights, which live only on the GPU host and are not in git.

@@ -42,17 +42,16 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from dataloader import dataset, dataset_classifier, dataset_unlabeled
+from fast_core import consume_loader_seed, predict_rows, sliced_loader
 from net_layers import FiLMNet, SLNet
+from pair_classifier import ModelType, pair_classifier
 from sklearn.metrics import (
     average_precision_score,
     precision_recall_fscore_support,
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
-
-from dataloader import dataset, dataset_classifier, dataset_unlabeled
-from fast_core import consume_loader_seed, predict_rows, sliced_loader
-from pair_classifier import ModelType, pair_classifier
 from via_film import via_film
 
 

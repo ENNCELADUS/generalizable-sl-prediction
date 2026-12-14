@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.linear_model.targets import fit_definitions, fit_definitions_on, residual_frame
 from src.data.splits import FixedSplit
+from src.linear_model.targets import fit_definitions, fit_definitions_on, residual_frame
 
 SETTINGS = {
     "variable_gene_min_observations": 3,

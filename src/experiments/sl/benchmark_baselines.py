@@ -46,8 +46,8 @@ import pandas as pd
 from src.data.depmap import depmap_symbol, read_line_identities
 from src.data.io import write_json, write_parquet, write_text
 from src.data.splits import FixedSplit, assert_fit_eligible, load_geneeffect_split
-from src.experiments.config import read_yaml, require_keys
 from src.eval.metrics import line_mean_interval
+from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
 
 SIDES = ("train", "val", "test")

@@ -77,8 +77,7 @@ from sl_common import (  # noqa: E402
     write_line_scores,
 )
 
-from src.data.depmap import read_depmap_matrix  # noqa: E402
-from src.data.depmap import read_copy_number  # noqa: E402
+from src.data.depmap import read_copy_number, read_depmap_matrix  # noqa: E402
 
 DEPMAP = ROOT / "data/sl_dependency_v0/raw/depmap"
 BASELINES = ROOT / "data/sl_baselines"

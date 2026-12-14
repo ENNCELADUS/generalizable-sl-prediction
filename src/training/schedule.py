@@ -1,8 +1,8 @@
 """The learning-rate schedule of the stage-one trainer: linear warmup, then cosine to
 zero."""
 
-from collections.abc import Mapping
 import math
+from collections.abc import Mapping
 from typing import Any
 
 import torch

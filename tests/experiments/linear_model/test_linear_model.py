@@ -13,15 +13,15 @@ import pandas as pd
 import pytest
 import yaml
 
-from src.linear_model.space import quantile_reference
-from src.linear_model.targets import Definitions
+from src.data.io import jsonable, read_json
 from src.data.splits import FixedSplit
 from src.eval.accuracy import METRICS, long_frame
 from src.experiments.linear_model import base as linear_model_base
 from src.experiments.linear_model import linear_model as run
-from src.data.io import jsonable, read_json
-from src.experiments.run_dir import bind, locked
 from src.experiments.linear_model.config import validate_linear_model_config
+from src.experiments.run_dir import bind, locked
+from src.linear_model.space import quantile_reference
+from src.linear_model.targets import Definitions
 from tests.fixtures.linear_model import CONFIG, GENES, synthetic_base, tiny_config
 
 

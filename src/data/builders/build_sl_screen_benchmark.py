@@ -14,12 +14,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src.data.depmap import depmap_symbol
 from src.data.extra_lines import (
     ExtraSingleCellLines,
     load_extra_lines,
     load_extra_single_cell_lines,
 )
-from src.data.depmap import depmap_symbol
 from src.data.splits import FixedSplit, load_geneeffect_split
 
 #: Published tables under ``--raw``, as fetched (docs/data/sl-preprocessing.md).

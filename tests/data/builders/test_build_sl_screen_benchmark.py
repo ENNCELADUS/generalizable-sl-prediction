@@ -3,7 +3,6 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.data.extra_lines import ExtraSingleCellLines
 from src.data.builders.build_sl_screen_benchmark import (
     finish_rows,
     geneeffect_namer,
@@ -11,6 +10,7 @@ from src.data.builders.build_sl_screen_benchmark import (
     line_sides,
     symbol_mapper,
 )
+from src.data.extra_lines import ExtraSingleCellLines
 from src.data.splits import FixedSplit
 
 

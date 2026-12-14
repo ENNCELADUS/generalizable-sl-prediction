@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 import yaml
 
-from src.linear_model import noise
 from src.experiments.linear_model.config import validate_noise_config
+from src.linear_model import noise
 
 CONFIG = yaml.safe_load(Path("configs/linear_model/noise_diagnosis.yaml").read_text())
 

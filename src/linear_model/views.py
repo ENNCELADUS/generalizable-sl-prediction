@@ -11,8 +11,8 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression, Ridge
 
-from src.linear_model.reference import Reference
 from src.data.context_pca import ContextPCA, fit_context_pca
+from src.linear_model.reference import Reference
 
 #: A lineage with fewer training-side lines is pooled into "other".
 MIN_LINEAGE_LINES = 20

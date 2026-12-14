@@ -20,8 +20,8 @@ import anndata as ad
 import h5py
 import numpy as np
 import pandas as pd
-import rdata
 import pyarrow.parquet as pq
+import rdata
 from scipy import io as sio
 from scipy import sparse
 

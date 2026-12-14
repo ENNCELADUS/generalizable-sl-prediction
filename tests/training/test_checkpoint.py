@@ -1,7 +1,7 @@
 """Strict single-metric checkpoint selection on the named selector."""
 
-from dataclasses import asdict
 import math
+from dataclasses import asdict
 
 import pytest
 

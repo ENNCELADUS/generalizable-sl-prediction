@@ -12,7 +12,6 @@ from typing import Any
 
 import pandas as pd
 
-from src.linear_model.bridge import affine_inputs, bridge_diagnostics
 from src.data.io import read_json, write_json, write_text
 from src.eval.accuracy import gain
 from src.experiments.linear_model.base import (
@@ -25,6 +24,7 @@ from src.experiments.linear_model.base import (
 )
 from src.experiments.linear_model.config import load_linear_model_config
 from src.experiments.run_dir import bind, interval, locked, number
+from src.linear_model.bridge import affine_inputs, bridge_diagnostics
 
 
 def run_setting(

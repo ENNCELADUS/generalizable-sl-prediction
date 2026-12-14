@@ -4,7 +4,7 @@ repos:
       - id: ruff-check
         name: Fix Python lint and import order
         language: system
-        entry: .venv/bin/ruff check --extend-select I --fix
+        entry: .venv/bin/ruff check --fix
         files: ^(src|tests|hpc)/.*\.py$
       - id: ruff-format
         name: Format Python

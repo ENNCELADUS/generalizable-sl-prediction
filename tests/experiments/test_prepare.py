@@ -18,14 +18,14 @@ from src.experiments.prepare import (
     prepare_pseudobulk,
 )
 from tests.fixtures.prepare import (
-    HCT116,
-    HEPG2,
-    JURKAT,
-    K562,
     ANCHORS,
     CACHED_CELLS,
     CELLS_PER_CONTEXT,
+    HCT116,
+    HEPG2,
     HVG,
+    JURKAT,
+    K562,
     SOURCE_GENES,
     TEST,
     TRAIN,

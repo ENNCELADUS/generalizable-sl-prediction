@@ -75,8 +75,8 @@ def main() -> None:
     import pickle
 
     import numpy as np
-    import pandas as pd
     import pair_classifier as pc_module
+    import pandas as pd
     import torch
     import via_film  # noqa: F401  # initialises pandarallel, as the notebooks do
     from fast_classifier import fast_pair_classifier, fast_via_film

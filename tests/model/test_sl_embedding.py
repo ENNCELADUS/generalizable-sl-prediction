@@ -10,11 +10,11 @@ import torch
 
 from src.model.sl_embedding import (
     CENTERED,
+    CONTEXT_MERGES,
     FUSIONS,
     GENE_MERGES,
-    KNOWLEDGE_FORMS,
     HEADS,
-    CONTEXT_MERGES,
+    KNOWLEDGE_FORMS,
     PAIR_WIDTH,
     WIDTH,
     ContextRead,

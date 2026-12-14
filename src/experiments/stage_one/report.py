@@ -118,7 +118,6 @@ def _contrast(
     both sides, the selective Spearman difference the selective genes defined on
     both sides (a row predicting the base for a gene is undefined there), and
     within-gene R² every gene."""
-    from src.linear_model.noise import line_sums, r2_gain
     from src.eval.accuracy import (
         BOOTSTRAP_SEED,
         defined_genes,
@@ -126,6 +125,7 @@ def _contrast(
         line_spearman_gain,
         line_spearmans,
     )
+    from src.linear_model.noise import line_sums, r2_gain
 
     definitions = setup.definitions
     selective = list(definitions.selective)

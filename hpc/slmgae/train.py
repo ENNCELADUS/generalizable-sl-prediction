@@ -38,7 +38,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(ROOT / "third_party" / "slmgae" / "code"))
 
 import go_similarity as go  # noqa: E402
-from sl_common import SCORED_SIDES, benchmark_rows, pair_labels, write_pair_scores  # noqa: E402
+from sl_common import (  # noqa: E402
+    SCORED_SIDES,
+    benchmark_rows,
+    pair_labels,
+    write_pair_scores,
+)
 
 #: The defaults of the official train.py.
 FLAGS = {

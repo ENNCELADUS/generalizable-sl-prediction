@@ -125,10 +125,10 @@ def load_frame(setup: Setup) -> Frame:
     then bulk-only labelled lines with bulk RNA outside the dropped lineages
     (``load_bulk_lines`` refuses any overlap with the split); the training side
     the linear model quantile-normalises against, and its paired lines."""
-    from src.linear_model.folds import patient_folds
     from src.data.depmap import read_model_ids, read_models
     from src.data.extra_lines import load_bulk_lines
     from src.data.splits import assert_fit_eligible, load_geneeffect_split
+    from src.linear_model.folds import patient_folds
 
     split_path = Path(setup.joint["paths"]["split"])
     split = load_geneeffect_split(split_path)
@@ -178,10 +178,10 @@ def gene_text_keys(setup: Setup) -> list[str]:
 
 def build_lines(setup: Setup, frame: Frame) -> dict[str, Any]:
     """``lines.parquet`` and ``genes.parquet``."""
-    from src.linear_model.targets import fit_definitions
     from src.data.depmap import read_depmap_matrix
     from src.data.ladder_cells import symbol_key
     from src.data.prepared import read_manifest
+    from src.linear_model.targets import fit_definitions
 
     gene_effect = read_depmap_matrix(Path(setup.joint["paths"]["gene_effect"]))
     panel = list(read_manifest(setup.prepared)["common_gene_panel"])
@@ -425,6 +425,8 @@ def read_cells(root: Path, model_id: str) -> dict[str, np.ndarray]:
 def build_mean(setup: Setup, frame: Frame) -> dict[str, Any]:
     """``mean/``: the mean channel, the quantile-normalised pseudo-bulk of every
     split line, the paired lines' bulk, and PIE's input with its listed mask."""
+    from src.data.depmap import read_depmap_matrix
+    from src.data.ladder_cells import bulk_to_pie_input
     from src.linear_model.bridge import bridge_quality, fit_bridge, oof_bridged
     from src.linear_model.space import (
         fill_unmeasured,
@@ -432,8 +434,6 @@ def build_mean(setup: Setup, frame: Frame) -> dict[str, Any]:
         quantile_normalize,
         quantile_reference,
     )
-    from src.data.depmap import read_depmap_matrix
-    from src.data.ladder_cells import bulk_to_pie_input
 
     genes = read_genes(setup.root)
     panel = list(genes.index[genes["in_panel"]])
@@ -535,9 +535,9 @@ def build_programs(setup: Setup, frame: Frame) -> dict[str, Any]:
 def build_summaries(setup: Setup, frame: Frame) -> dict[str, Any]:
     """``summaries.parquet``: per split line, program fractions and means and
     cluster shares, from all cells."""
-    from src.linear_model.noise import cluster_proportions, program_features
     from src.data.prepared import read_manifest, read_prepared_line
     from src.experiments.prepare import NOISE_DIR
+    from src.linear_model.noise import cluster_proportions, program_features
 
     states = setup.noise["cell_states"]
     programs = list(states["programs"])

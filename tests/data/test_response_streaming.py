@@ -8,9 +8,9 @@ import time
 import numpy as np
 import pytest
 
-from tests.fixtures import prepare as base
 from src.data import response as response_streaming
 from src.data.response import prefetched, read_xatlas_response_cells
+from tests.fixtures import prepare as base
 from tests.fixtures.xatlas import CAPPED, naive_xatlas_cells, write_xatlas
 
 

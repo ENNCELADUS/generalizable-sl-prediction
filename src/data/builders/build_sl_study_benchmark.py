@@ -19,9 +19,13 @@ import pandas as pd
 
 from src.data.builders.build_sl_screen_benchmark import geneeffect_namer, symbol_mapper
 from src.data.builders.sl_study_readers import COLUMNS, READERS
-from src.data.depmap import LINE_IDENTITIES, identity_spellings, read_line_identities
+from src.data.depmap import (
+    LINE_IDENTITIES,
+    depmap_symbol,
+    identity_spellings,
+    read_line_identities,
+)
 from src.data.io import write_json, write_parquet
-from src.data.depmap import depmap_symbol
 
 LINE = re.compile(r"^(?P<line>.*?)\s*\[(?P<model_id>ACH-\d{6})\]$")
 #: Genome-scale maps that add pairs to a line and never a second label of a pair that

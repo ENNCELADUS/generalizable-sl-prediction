@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.data.context_pca import ContextPCA
 from src.linear_model.folds import patient_folds
 from src.linear_model.gene_features import (
     KNOWLEDGE_FEATURES,
@@ -29,7 +30,6 @@ from src.linear_model.ridge import (
     shared_ridge,
 )
 from src.linear_model.views import expression_components, fit_genotype, pathway_scores
-from src.data.context_pca import ContextPCA
 
 BLOCKS = (
     "expression_components",

@@ -14,9 +14,9 @@ from src.experiments.sl.benchmark_baselines import label_agreement
 from src.experiments.sl.conditional import (
     FULL,
     partner_rows,
+    soft_weights,
     terms,
     two_screens,
-    soft_weights,
 )
 from src.linear_model.linear_model import (
     LinearModelInputs,

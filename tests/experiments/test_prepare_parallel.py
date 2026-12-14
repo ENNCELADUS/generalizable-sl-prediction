@@ -12,9 +12,9 @@ import pytest
 from scipy import sparse
 from scipy.sparse import csr_matrix
 
-from tests.fixtures import prepare as base
 from src.experiments import prepare
 from src.experiments.prepare import prepare_inputs
+from tests.fixtures import prepare as base
 from tests.fixtures.xatlas import (
     CAPPED,
     RESPONSE_GENES,

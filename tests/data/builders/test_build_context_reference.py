@@ -5,7 +5,6 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.linear_model.reference import load_reference
 from src.data.builders.build_context_reference import (
     closest_paralogs,
     driver_status,
@@ -15,6 +14,7 @@ from src.data.builders.build_context_reference import (
     parse_paralogs,
     parse_progeny,
 )
+from src.linear_model.reference import load_reference
 
 BIOMART = (
     "Gene name\tHuman paralogue associated gene name\t"
