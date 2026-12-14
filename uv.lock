@@ -3187,6 +3187,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pysam" },
     { name = "pytest" },
+    { name = "rdata" },
     { name = "ruff" },
 ]
 
@@ -3228,6 +3229,7 @@ dev = [
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pysam", specifier = ">=0.23" },
     { name = "pytest", specifier = ">=8.3.5" },
+    { name = "rdata", specifier = ">=0.11" },
     { name = "ruff", specifier = ">=0.11.8" },
 ]
 
