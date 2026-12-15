@@ -130,3 +130,20 @@ def test_an_unknown_setting_is_refused(tmp_path):
     (group,) = load_groups(tmp_path)
     with pytest.raises(ValueError, match="unknown response setting"):
         representation("other_16", group, np.ones(12, dtype=bool))
+
+
+def test_the_stack_setting_is_the_mean_embedding_less_that_of_the_control(tmp_path):
+    build(tmp_path)
+    (group,) = load_groups(tmp_path)
+    fit = np.ones(12, dtype=bool)
+    values, record = representation("stack_delta", group, fit)
+    assert values is None and "Stack" in record["reason"]  # not built: no zero fill
+    table = pd.read_parquet(tmp_path / "populations.parquet")
+    means = np.random.default_rng(0).normal(size=(len(table), 4)).astype(np.float32)
+    write_npy(tmp_path / "stack_mean.npy", means)
+    (group,) = load_groups(tmp_path)
+    values, record = representation("stack_delta", group, fit)
+    control = means[(table["perturbation_class"] == "control").to_numpy()]
+    at = table["targets"].tolist().index("T03")
+    np.testing.assert_allclose(values[3], means[at] - control[0])
+    assert record == {"width": 4}

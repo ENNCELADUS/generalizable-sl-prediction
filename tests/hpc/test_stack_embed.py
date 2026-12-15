@@ -17,6 +17,7 @@ from scipy import sparse
 from tests.hpc import load
 
 stack = load("stack_embed_lines", "stack/embed_lines.py")
+perturbseq = load("stack_embed_perturbseq", "stack/embed_perturbseq.py")
 
 
 @pytest.mark.parametrize("cells", [11, 256, 600])
@@ -87,6 +88,28 @@ def test_embed_line_gives_one_row_for_each_real_cell():
         stack.embed_line(
             SetModel(), ["C", "D", "E", "F"], "ACH-1", adata, torch.device("cpu"), 2
         )
+
+
+def test_a_population_mean_reads_sets_of_its_own_cells_alone():
+    """Three populations in mixed cell order and cells of none: a cell's embedding
+    holds the mean of its set, so a set with cells of two populations moves a mean."""
+    rng = np.random.default_rng(0)
+    of_cell = rng.permutation(np.repeat([0, 1, 2, -1], [256, 11, 300, 40]))
+    counts = np.zeros((len(of_cell), 2), dtype=np.float32)
+    counts[of_cell == 0, 0] = rng.integers(0, 9, size=256)
+    counts[of_cell == 1, 0] = 3  # the same cell 11 times: the fill changes nothing
+    counts[of_cell == 2, 0] = 5
+    counts[of_cell == -1, 0] = 100
+    means = perturbseq.population_means(
+        SetModel(), sparse.csr_matrix(counts), of_cell, 3, np.array([0, 1]),
+        torch.device("cpu"), 2, "d",
+    )  # fmt: skip
+    own = np.log1p(counts[:, 0])
+    assert means.shape == (3, 1600) and means.dtype == np.float32
+    np.testing.assert_allclose(
+        means[:, 0], [2 * own[of_cell == 0].mean(), 2 * np.log1p(3), 2 * np.log1p(5)],
+        rtol=1e-5,
+    )  # fmt: skip
 
 
 def test_the_counts_of_a_line_are_what_the_model_reads_of_it(tmp_path):

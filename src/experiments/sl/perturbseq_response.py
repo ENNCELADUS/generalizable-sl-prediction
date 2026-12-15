@@ -48,6 +48,7 @@ SETTINGS = (
     "denoised_pca_128",
     "reproducible_2000",
     "reproducible_4096",
+    "stack_delta",
 )
 KEY = ["dataset", "cell_line", "condition", "target_modality"]
 
@@ -73,6 +74,9 @@ class Group:
     norm_n: np.ndarray  # profiles + 1
     control_gap: np.ndarray  # splits x genes: the two halves of the control, A - B
     batches_with_control: np.ndarray  # per profile, 0: confounded with the batch
+    #: profiles x 1,600: the mean frozen Stack-Large embedding of a profile's cells
+    #: less that of the control (None: ``hpc/stack/embed_perturbseq.py`` not run)
+    stack: np.ndarray | None = None
 
     @property
     def own(self) -> np.ndarray:
@@ -100,6 +104,9 @@ def load_groups(folder: Path, halves: bool = True) -> list[Group]:
         for name in ("sum_log", "sumsq_log", "sum_norm", "sumsq_norm", "half_log")
     }
     half_columns = sorted(c for c in table.columns if c.startswith("half_cells_"))
+    stack = None
+    if (folder / "stack_mean.npy").exists():
+        stack = np.load(folder / "stack_mean.npy", mmap_mode="r")
     control = table["perturbation_class"] == "control"
     groups = []
     for (cell_line, condition), rows in table.groupby(["cell_line", "condition"]):
@@ -161,6 +168,7 @@ def load_groups(folder: Path, halves: bool = True) -> list[Group]:
                     norm_n=n,
                     control_gap=gap,
                     batches_with_control=profiles["batches_with_control"].to_numpy(),
+                    stack=None if stack is None else stack[at] - stack[c],
                 )
             )
     return groups
@@ -284,6 +292,10 @@ def representation(
     kind, _, size = name.rpartition("_")
     if name == "raw":
         return group.response, {"width": int(group.response.shape[1])}
+    if name == "stack_delta":
+        if group.stack is None:
+            return None, {"reason": "no frozen Stack-Large embedding of the dataset"}
+        return group.stack, {"width": int(group.stack.shape[1])}
     size = int(size)
     if kind == "pca":
         values = principal_components(group.response, fit, size)

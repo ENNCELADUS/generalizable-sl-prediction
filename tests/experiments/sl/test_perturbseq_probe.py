@@ -6,6 +6,7 @@ import torch
 from sklearn.linear_model import LogisticRegression
 
 from src.data.io import write_npz
+from src.experiments.sl import perturbseq_gi_check as gi_check
 from src.experiments.sl import perturbseq_lines as lines
 from src.experiments.sl import perturbseq_probe as probe
 from src.experiments.sl.benchmark_baselines import MEAN_OF_FOUR
@@ -268,3 +269,32 @@ def test_the_line_contrasts_read_the_matched_line_and_not_another(
             abs(transfer.loc[(line, "V+pooled_other_lines"), f"{MEAN_OF_FOUR}_gain"])
             < 0.1
         )
+
+
+def test_the_gi_check_reads_the_oriented_tail_from_the_response(tmp_path, monkeypatch):
+    """The GI score of a pair falls with the responses of its two genes: the response
+    block ranks the tail, the block of another gene does not."""
+    config = world(tmp_path, monkeypatch)
+    (group,) = load_groups(tmp_path / "responses" / "d")
+    effect = dict(zip(group.targets, group.response[:, 0]))
+    labels = pd.read_parquet(tmp_path / "labels.parquet")
+    known = labels["gene_b"].isin(effect)
+    labels["score"] = np.nan
+    labels.loc[known, "score"] = -(
+        labels.loc[known, "gene_a"].map(effect)
+        + labels.loc[known, "gene_b"].map(effect)
+    )
+    labels.to_parquet(tmp_path / "labels.parquet")
+    monkeypatch.setattr(gi_check, "DATASETS", ("d",))
+    monkeypatch.setattr(gi_check, "STUDY", "S")
+    monkeypatch.setattr(probe, "STATIC_RANK", 3)  # the world has six readout genes
+    gi_check.run(config, probe.load_cohort(config), tmp_path)
+    record = json.loads((tmp_path / "gi_check" / "record.json").read_text())
+    (stratum,) = record["strata"]
+    assert stratum["genes_without_own_readout"] == stratum["genes"] == 55
+    table = pd.read_csv(tmp_path / "gi_check" / "summary.csv")
+    table = table.set_index(["protocol", "arm"])
+    for protocol in probe.PROTOCOLS:
+        assert table.loc[(protocol, "static+response"), "spearman_gain"] > 0.3
+        assert table.loc[(protocol, "static+response"), "tail_auprc_gain"] > 0.2
+        assert table.loc[(protocol, "static+shuffled response"), "spearman_gain"] < 0.1

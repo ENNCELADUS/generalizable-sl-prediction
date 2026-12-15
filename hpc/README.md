@@ -1199,15 +1199,21 @@ done
 `sl-stage-one-vectors` runs stage one alone of an `sl-embedding` config (the same seed and draws as a full run) and
 writes the model before any SL update and its gene vectors V(g, c) of the SL training lines to
 `outputs/sl/stage_one_vectors/<id>/` (`stage_one.pt`, `vectors.npz`, `record.json`; one GPU, about 15 minutes).
+`hpc/stack/embed_perturbseq.py` writes the mean frozen Stack-Large embedding of each population beside the response
+sums (`stack_mean.npy`, `stack.json`; one GPU, about 4,000 cells a second after the dataset is read into memory); a
+dataset without it has no `stack_delta` setting in the probe.
 `sl-perturbseq-probe` (`src.experiments.sl.perturbseq_probe`, `configs/sl/perturbseq_probe.yaml`) then fits the readers
 of measured responses against V on one GPU. It writes each source stratum under
 `outputs/sl/perturbseq_probe/<id>/strata/` as it ends and skips a finished stratum. With `--datasets`, several calls
 share one run id; the call without `--datasets` runs what remains, then the cross-line contrasts
-(`src.experiments.sl.perturbseq_lines`, into `lines/`), and writes the tables.
+(`src.experiments.sl.perturbseq_lines`, into `lines/`) and the historical K-562 check
+(`src.experiments.sl.perturbseq_gi_check`, into `gi_check/`), and writes the tables.
 
 ```bash
 PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-stage-one-vectors configs/sl/cm_mis.yaml \
   --run-id stack_lora_seed0 --device cuda
+CUDA_VISIBLE_DEVICES=0 PYTHONPATH=data/models/stack/site:. .venv-tx1/bin/python hpc/stack/embed_perturbseq.py \
+  --spec configs/data/perturbseq_sources.json --dataset replogle2022_k562_gwps
 CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=8 hpc/run.sh sl-perturbseq-probe configs/sl/perturbseq_probe.yaml \
   --run-id perturbseq_probe --device cuda --datasets replogle2022_k562_gwps
 CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=8 hpc/run.sh sl-perturbseq-probe configs/sl/perturbseq_probe.yaml \
