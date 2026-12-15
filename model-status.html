@@ -106,7 +106,7 @@ td b { color: var(--accent); }
 
 <section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 20 test lines of the rebuilt benchmark. The first row shows the mean of seeds 0, 1 and 2 for <a href="configs/sl/cm_mis.yaml">trial 17</a>. Higher scores are better. The remaining rows use the earlier 16-line split and cannot be compared directly with the first row. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 20 test lines of the rebuilt benchmark. The first row shows the mean of seeds 0, 1 and 2 for <a href="configs/sl/cm_mis.yaml">trial 17</a>. Bold marks the largest displayed value in each column. The remaining rows use the earlier 16-line split and cannot be compared directly with the first row. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table>
 <colgroup><col style="width:24%"><col style="width:32%"><col span="4" style="width:11%"></colgroup>
@@ -114,12 +114,12 @@ td b { color: var(--accent); }
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="6" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA, two-part head</td><td class="what">Gene knowledge; Stack-Large mean cells with a rank-8 LoRA; width 256; adapter; two-part head</td><td class="n"><b>0.314</b></td><td class="n"><b>0.822</b></td><td class="n"><b>0.555</b></td><td class="n"><b>0.508</b></td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA, two-part head</td><td class="what">Gene knowledge; Stack-Large mean cells with a rank-8 LoRA; width 256; adapter; two-part head</td><td class="n">0.314</td><td class="n"><b>0.822</b></td><td class="n"><b>0.555</b></td><td class="n"><b>0.508</b></td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="6" scope="rowgroup"><span>Other project models · earlier 16-line split</span></th></tr>
 <tr class="ours"><td class="name">Frozen Stack-Large, two-part head, full soft target (default until 2026-12-13)</td><td class="what">Gene knowledge; frozen Stack-Large mean cells; width 32; adapter; two-part head; full soft target</td><td class="n">0.323</td><td class="n">0.799</td><td class="n">0.527</td><td class="n">0.481</td></tr>
-<tr class="ours"><td class="name">Tx1-3B alone</td><td class="what">As the earlier default, with Tx1-3B mean cells in place of Stack-Large; 0/1 target</td><td class="n">0.325</td><td class="n">0.797</td><td class="n">0.525</td><td class="n">0.487</td></tr>
+<tr class="ours"><td class="name">Tx1-3B alone</td><td class="what">As the earlier default, with Tx1-3B mean cells in place of Stack-Large; 0/1 target</td><td class="n"><b>0.325</b></td><td class="n">0.797</td><td class="n">0.525</td><td class="n">0.487</td></tr>
 <tr class="ours"><td class="name">Basal mean token alone</td><td class="what">Gene knowledge; pseudo-bulk expression of the line, no pretrained cell encoder; linear head; 0/1 target</td><td class="n">0.306</td><td class="n">0.795</td><td class="n">0.509</td><td class="n">0.466</td></tr>
 <tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n">0.156</td><td class="n">0.716</td><td class="n">0.361</td><td class="n">0.311</td></tr>
 </tbody>
