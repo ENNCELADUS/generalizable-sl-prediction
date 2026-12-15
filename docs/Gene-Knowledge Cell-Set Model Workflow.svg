@@ -295,7 +295,7 @@
 <g id="panel-c">
   <text x="1190" y="622" font-size="38" font-weight="700">c</text>
   <text x="1240" y="622" font-size="31">Evaluation on held-out lines</text>
-  <text x="1240" y="655" font-size="20" fill="#555">17 validation lines · 16 test lines</text>
+  <text x="1240" y="655" font-size="20" fill="#555">17 validation lines · 16 test lines, 5 of them without measured GeneEffect</text>
   <use href="#cells" transform="translate(1264,750) scale(0.62)"/>
   <text x="1266" y="818" font-size="21" text-anchor="middle">held-out line c</text>
   <path d="M1322,750 H1398" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
