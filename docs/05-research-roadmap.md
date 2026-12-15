@@ -25,6 +25,8 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 - [ ] Train separate GeneEffect and response heads on V(g,c). Retain all GeneEffect fit lines.
 - [ ] Train the SL head on the frozen encoder, then fine-tune with all three tasks.
 - [ ] Compare the sum and MLP with and without response supervision on held-out lines and unseen pairs.
+- [ ] Compare fixed loss weights, GradNorm and ForkMerge. Report SL ranking and training cost for each.
+- [ ] Choose ForkMerge weights on an internal split of the training lines. Keep patients together.
 - [ ] Test shared response embeddings as gene inputs in a separate comparison.
 
 ### 1.4 Prediction and distillation
