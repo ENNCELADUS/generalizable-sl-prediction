@@ -139,6 +139,7 @@ def world(tmp_path, monkeypatch):
         "depmap_model": "Model.csv", "vectors": "vectors.npz",
         "gene_sources": sources, "output_root": "out",
         "bootstrap": {"repeats": 50, "seed": 0},
+        "assay_groups": {"pair": ["d", "e"]}, "designed_pairs": ["e"],
     }  # fmt: skip
 
 
@@ -169,6 +170,14 @@ def test_a_run_finds_the_response_signal_and_not_its_shuffle(tmp_path, monkeypat
     assert set(screens["list_id"]) == {"S:1", "S:2"}
     assert screens["arm"].nunique() == 2 + 2 * (3 + probe.SHUFFLES) + 1
     assert stratum["driver_rows"] == 0  # no target of the world is a readout gene
+    coverage = pd.read_csv(out / "coverage.csv").fillna("").set_index("list_id")
+    assert (
+        coverage.loc["S:1", "reason"] == "" and coverage["rows_1_covered"].sum() == 40
+    )
+    with np.load(next((out / "strata" / "d").glob("*/predictions.npz"))) as saved:
+        assert set(saved["pair_fold"]) == set(range(probe.FOLDS))
+        assert len(saved["gene_fold_a"]) == len(saved["label"]) == stratum["probe_rows"]
+    assert any((out / "strata" / "d").glob("*/reliability.parquet"))
     assert "Table 2. four-metric mean, held pairs" in (out / "probe.md").read_text()
 
 
@@ -259,6 +268,11 @@ def test_the_line_contrasts_read_the_matched_line_and_not_another(
         assert gain[(protocol, "V+matched")] > 0.2
         assert over.loc[(protocol, "V+matched"), f"{MEAN_OF_FOUR}_gap"] > 0.2
         assert abs(gain[(protocol, "V+single_other_line")]) < 0.1
+    pairs = pd.read_csv(tmp_path / "lines" / "line_contrast_paired.csv")
+    pairs = pairs[pairs["value"] == MEAN_OF_FOUR].set_index(["protocol", "contrast"])
+    for protocol in probe.PROTOCOLS:
+        row = pairs.loc[(protocol, "V+matched minus V+pooled_other_lines")]
+        assert row["lines"] == 2 and row["mean"] > 0.2 and row["low"] > 0
     transfer = pd.read_csv(tmp_path / "lines" / "transfer.csv").set_index(
         ["model_id", "arm"]
     )

@@ -19,3 +19,11 @@ output_root: outputs/sl
 bootstrap:
   repeats: 2000
   seed: 0
+# Datasets of one assay and target library: their responses are compared across lines in the cross-line
+# contrasts. A dataset in no group is compared with itself alone (its own lines).
+assay_groups:
+  essential_wide_crispri: [replogle2022_k562_essential, replogle2022_rpe1_essential, nadig2025_jurkat, nadig2025_hepg2]
+  xatlas_orion: [xatlas_orion_hct116, xatlas_orion_hek293t]
+# Datasets whose double perturbations are designed pairs (docs/data/perturbseq.md); the doubles of another
+# dataset are cells with two vectors.
+designed_pairs: [norman2019_k562, replogle2020_k562_gene_pairs, pacalin2024_k562_crisprai, wessels2023_thp1_pairs]

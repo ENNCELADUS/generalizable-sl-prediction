@@ -26,7 +26,9 @@ with both classes, on the pooled out-of-fold scores, then screens, studies, line
 ``python -m src.experiments.sl.perturbseq_probe CONFIG --run-id ID [--device cuda]
 [--datasets NAME ...]`` writes ``<output_root>/perturbseq_probe/<ID>/``: each stratum
 under ``strata/<dataset>/<stratum>/`` as it ends (a second call skips it; with
-``--datasets``, several calls can share a run), then ``inventory.csv`` (every dataset
+``--datasets``, several calls can share a run; with the reliability of each profile
+in ``reliability.parquet`` and the fold of each row in ``predictions.npz``), then
+``inventory.csv`` (every dataset
 of the manifest), ``strata.csv`` (every source stratum, its role and its noise
 summary), ``coverage.csv`` (stratum x SL screen), ``representations.csv``,
 ``missing_fits.csv``, ``screens.parquet``, ``folds.parquet``, ``summary.csv``,
@@ -68,6 +70,7 @@ from src.experiments.sl.perturbseq_response import (
     principal_components,
     reliability,
     representation,
+    shrunk_half_correlation,
     signal,
 )
 
@@ -83,7 +86,10 @@ SCREEN = ["stratum", "model_id", "protocol", "study_id", "list_id"]
 CONFIG_KEYS = {
     "manifest", "responses", "perturbations", "labels", "split", "line_identities",
     "depmap_model", "vectors", "gene_sources", "output_root", "bootstrap",
+    "assay_groups", "designed_pairs",
 }  # fmt: skip
+#: the roles whose responses a fit or a measurement analysis may read
+ELIGIBLE = ("probe", "reference")
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -261,19 +267,26 @@ def name_of(group: Group) -> str:
 
 
 def common_cosine(group: Group) -> np.ndarray:
-    """The cosine of each profile with the mean response of the stratum (the measure
-    of the common effect of Systema)."""
+    """The cosine of each profile with the mean response of the other profiles of
+    the stratum (the measure of the common effect of Systema)."""
     response = group.response.astype(np.float64)
-    mean = response.mean(axis=0)
-    norms = np.linalg.norm(response, axis=1) * np.linalg.norm(mean)
+    if len(response) < 2:
+        return np.full(len(response), np.nan)
+    mean = (response.sum(axis=0) - response) / (len(response) - 1)
+    norms = np.linalg.norm(response, axis=1) * np.linalg.norm(mean, axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        return response @ mean / norms
+        return (response * mean).sum(axis=1) / norms
 
 
-def noise_summary(group: Group) -> dict[str, Any]:
+def noise_summary(group: Group) -> tuple[dict[str, Any], pd.DataFrame]:
     """The reliability of a stratum's profiles, on all its profiles (a description:
-    no reader reads it)."""
-    table = reliability(group)
+    no reader reads it): the summary and the table of the profiles (the negative
+    cross-products stay as they are)."""
+    table = reliability(group).assign(
+        half_correlation_shrunk=shrunk_half_correlation(group),
+        cosine_to_mean_response=common_cosine(group),
+        batches_with_control=group.batches_with_control,
+    )
     covariance, support = signal(group, np.ones(len(group.targets), dtype=bool))
     gap = (group.control_gap.astype(np.float64) ** 2).sum(axis=1)
     measured = table["splits"] > 0
@@ -286,6 +299,9 @@ def noise_summary(group: Group) -> dict[str, Any]:
     return {
         "profiles_with_halves": int(measured.sum()),
         "median_half_correlation": float(table["half_correlation"].median()),
+        "median_half_correlation_shrunk": float(
+            table["half_correlation_shrunk"].median()
+        ),
         "half_correlation_by_cells_spearman": by_cells,
         "negative_cross_products": int((table["cross_product"] < 0).sum()),
         "median_squared_difference": float(table["squared_difference"].median()),
@@ -294,13 +310,15 @@ def noise_summary(group: Group) -> dict[str, Any]:
         "median_target_change": float(table["target_change"].median()),
         "targets_measured_as_output": int(table["target_change"].notna().sum()),
         "constant_profiles": int((group.response.std(axis=1) == 0).sum()),
-        "median_cosine_to_mean_response": float(np.nanmedian(common_cosine(group))),
+        "median_cosine_to_mean_response": float(
+            table["cosine_to_mean_response"].median()
+        ),
         "signal_support": support,
         "genes_with_positive_signal": int((np.nan_to_num(covariance) > 0).sum()),
         "profiles_without_control_in_batch": int(
             (group.batches_with_control == 0).sum()
         ),
-    }
+    }, table
 
 
 # -------------------------------------------------------------- one stratum
@@ -449,7 +467,8 @@ def probe_rows(
     profiles (of ``count``) of each row's genes, in stored order. Returns ``pooled``
     (protocol -> arm -> the out-of-fold probability of each row, NaN where none),
     ``folds`` (protocol -> fold -> arm -> the same of that fold alone), the block
-    records, the fits that could not be made and how often each row was held."""
+    records, the fits that could not be made, how often each row was held, and the
+    fold of each row's pair and of each profile's gene."""
     endpoint = np.zeros(count, dtype=bool)
     endpoint[a] = endpoint[b] = True
     screens = {
@@ -458,7 +477,8 @@ def probe_rows(
     gene_a, gene_b = a.astype(str), b.astype(str)
     row_fold, gene_fold = pair_folds(gene_a, gene_b), gene_folds(count)
     out: dict[str, Any] = {
-        "pooled": {}, "folds": {}, "blocks": [], "missing": [], "times_held": {}
+        "pooled": {}, "folds": {}, "blocks": [], "missing": [], "times_held": {},
+        "row_fold": row_fold, "gene_fold": gene_fold,
     }  # fmt: skip
     for protocol in PROTOCOLS:
         total: dict[str, np.ndarray] = {}
@@ -519,6 +539,11 @@ def probe_rows(
                 ) -> None:
                     use = fit & usable
                     if len(np.unique(label[index][use])) < 2:
+                        out["missing"].append(
+                            {"protocol": protocol, "fold": fold, "list_id": name,
+                             "arm": arm, "reason": "one class in the usable fit rows",
+                             "rows": int((~fit & usable).sum())}
+                        )  # fmt: skip
                         return
                     probability = reader_scores(
                         torch.cat(list(parts), dim=1), label[index], use
@@ -692,7 +717,9 @@ def summarize(
 
 def inventory(config: Mapping[str, Any], built: Mapping[str, int]) -> pd.DataFrame:
     """One row for every dataset of the manifest: its profiles by class, with the
-    doubles and multiples counted here alone, and whether its responses are built."""
+    doubles and multiples counted here alone (``doubles``: whether the dataset's
+    double perturbations are designed pairs or cells with two vectors), and whether
+    its responses are built."""
     table = pd.read_parquet(config["perturbations"])
     rows = []
     for name in read_json(Path(config["manifest"]))["datasets"]:
@@ -706,7 +733,10 @@ def inventory(config: Mapping[str, Any], built: Mapping[str, int]) -> pd.DataFra
              **{f"profiles_{c}": int(n) for c, n in classes.items()},
              "single_targets": single["targets"].nunique(),
              "strata": built.get(name, 0),
-             "reason": "" if name in built else "responses not built"}
+             "doubles": "designed pairs" if name in config["designed_pairs"]
+             else "two vectors in a cell",
+             "reason": "responses not built" if name not in built
+             else "" if built[name] else "no population with a matched control"}
         )  # fmt: skip
     return pd.DataFrame(rows).fillna(0)
 
@@ -715,23 +745,37 @@ def stratum_rows(
     group: Group, line: str, cohort: Cohort
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, int]]:
     """The rows a probed stratum is fit on (the labelled genetic rows of its line
-    with both genes covered, in the two-class screens, in stored order), the row
-    counts of every genetic screen with a covered row, and the line's labelled rows
-    with zero, one and two covered genes."""
+    with both genes covered, in the two-class screens, in stored order), every
+    genetic screen of the line with its rows by covered genes and why it is not
+    probed, and the line's labelled genetic rows with zero, one and two covered
+    genes."""
     covered = {g for g in group.targets if g in cohort.genes}
-    of_line = cohort.labels[cohort.labels["model_id"] == line]
+    of_line = cohort.labels[
+        (cohort.labels["model_id"] == line) & (cohort.labels["condition"] == HEADLINE)
+    ]
     ends = of_line["gene_a"].isin(covered).to_numpy().astype(int)
     ends += of_line["gene_b"].isin(covered).to_numpy()
     counts = {f"sl_rows_{k}_covered": int((ends == k).sum()) for k in range(3)}
-    rows = of_line[(ends == 2) & (of_line["condition"] == HEADLINE).to_numpy()]
     keys = [k for k in LIST_KEYS if k != "split"]
-    screens = rows.groupby(keys)["label"].agg(rows="size", positives="sum")
-    screens = screens.reset_index()
-    two_class = screens[
-        (screens["positives"] > 0) & (screens["positives"] < screens["rows"])
-    ]
-    rows = rows[rows["list_id"].isin(two_class["list_id"])].reset_index(drop=True)
-    return rows, screens, counts
+    screens = (
+        of_line.assign(one=ends == 1, two=ends == 2,
+                       positive=(ends == 2) & (of_line["label"] == 1).to_numpy())
+        .groupby(keys)
+        .agg(rows=("label", "size"), rows_1_covered=("one", "sum"),
+             rows_2_covered=("two", "sum"), positives_2_covered=("positive", "sum"))
+        .reset_index()
+    )  # fmt: skip
+    one_class = screens["positives_2_covered"].isin([0]) | (
+        screens["positives_2_covered"] == screens["rows_2_covered"]
+    )
+    screens["reason"] = np.select(
+        [screens["rows_2_covered"] == 0, one_class],
+        ["no row with both genes covered", "one class in the covered rows"],
+        "",
+    )
+    probed = screens.loc[screens["reason"] == "", "list_id"]
+    rows = of_line[(ends == 2) & of_line["list_id"].isin(probed).to_numpy()]
+    return rows.reset_index(drop=True), screens, counts
 
 
 def write_scores(
@@ -741,8 +785,12 @@ def write_scores(
     result: Mapping[str, Any],
     tags: Mapping[str, str],
 ) -> None:
-    """``<prefix>screens.parquet`` (the pooled out-of-fold scores) and
-    ``<prefix>folds.parquet`` (each fold alone) of the fits of ``result``."""
+    """``<prefix>screens.parquet`` (the pooled out-of-fold scores),
+    ``<prefix>folds.parquet`` (each fold alone) and ``<prefix>missing_fits.csv`` of
+    the fits of ``result``."""
+    pd.DataFrame(result["missing"]).assign(stratum=tags["stratum"]).to_csv(
+        out / f"{prefix}missing_fits.csv", index=False
+    )
     write_parquet(
         out / f"{prefix}screens.parquet",
         pd.concat(
@@ -769,8 +817,9 @@ def run_stratum(
     device: torch.device,
     out: Path,
 ) -> None:
-    """The record of one stratum and, for a probed one, its fits, into ``out``. The
-    record is written last: its presence marks the stratum as done."""
+    """The record of one stratum, the reliability of its profiles (not of an
+    excluded patient) and, for a probed one, its fits, into ``out``. The record is
+    written last: its presence marks the stratum as done."""
     name, line = name_of(group), cohort.line_of(group)
     role = cohort.role(line)
     record = {
@@ -779,10 +828,17 @@ def run_stratum(
         "target_modality": group.target_modality, "role": role,
         "profiles": len(group.targets),
         "targets_with_vector": sum(g in cohort.genes for g in group.targets),
+        "targets_without_vector": sum(g not in cohort.genes for g in group.targets),
         "control_cells": group.n_control, "cells": int(group.n.sum()),
         "median_cells": float(np.median(group.n)),
-        "readout_genes": len(group.genes), **noise_summary(group),
+        "readout_genes": len(group.genes),
+        "readout_genes_with_ambiguous_symbol": group.dropped_genes,
+        "lines_in_the_signal": 1 + len(group.siblings),
     }  # fmt: skip
+    if role in ELIGIBLE:  # no measurement analysis of an excluded patient
+        summary, table = noise_summary(group)
+        record |= summary
+        write_parquet(out / "reliability.parquet", table.assign(stratum=name))
     if role == "probe":
         rows, screens, counts = stratum_rows(group, line, cohort)
         screens.assign(stratum=name).to_csv(out / "coverage.csv", index=False)
@@ -813,14 +869,12 @@ def run_stratum(
             pd.DataFrame(result["blocks"]).assign(stratum=name).to_csv(
                 out / "representations.csv", index=False
             )
-            pd.DataFrame(result["missing"]).assign(stratum=name).to_csv(
-                out / "missing_fits.csv", index=False
-            )
             write_scores(out, "", rows, result, tags)
             write_npz(
                 out / "predictions.npz",
                 **{c: rows[c].to_numpy(str) for c in ("list_id", "gene_a", "gene_b")},
-                label=label,
+                label=label, pair_fold=result["row_fold"],
+                gene_fold_a=result["gene_fold"][a], gene_fold_b=result["gene_fold"][b],
                 **{f"{p}/{arm}": values.astype(np.float32)
                    for p in PROTOCOLS for arm, values in result["pooled"][p].items()},
             )  # fmt: skip
@@ -865,7 +919,17 @@ def run(
         if done.exists():
             continue
         strata = []
-        for group in load_groups(folder):
+        groups = load_groups(folder)
+        for group in groups:
+            # the other eligible lines of the source: their profiles enter the signal
+            group.siblings = [
+                other for other in groups
+                if other is not group
+                and (other.condition, other.target_modality)
+                == (group.condition, group.target_modality)
+                and cohort.role(cohort.line_of(other)) in ELIGIBLE
+            ]  # fmt: skip
+        for group in groups:
             strata.append(name_of(group).replace(":", "__").replace("/", "_"))
             target = done.parent / strata[-1]
             if not (target / "record.json").exists():

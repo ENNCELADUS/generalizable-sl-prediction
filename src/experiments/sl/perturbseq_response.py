@@ -24,7 +24,7 @@ profile, with each transform fit on the fit profiles only.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -77,6 +77,12 @@ class Group:
     #: profiles x 1,600: the mean frozen Stack-Large embedding of a profile's cells
     #: less that of the control (None: ``hpc/stack/embed_perturbseq.py`` not run)
     stack: np.ndarray | None = None
+    control_variance: np.ndarray | None = None  # genes: of ``x`` over the control
+    half_n: np.ndarray | None = None  # splits x profiles + 1: cells of the first half
+    dropped_genes: int = 0  # readout genes with an empty or a repeated symbol
+    #: the strata of the other lines of the dataset with the same condition and
+    #: target modality that the signal is pooled with (set by the caller)
+    siblings: list[Group] = field(default_factory=list)
 
     @property
     def own(self) -> np.ndarray:
@@ -107,6 +113,8 @@ def load_groups(folder: Path, halves: bool = True) -> list[Group]:
     stack = None
     if (folder / "stack_mean.npy").exists():
         stack = np.load(folder / "stack_mean.npy", mmap_mode="r")
+        if len(stack) != len(table):
+            raise ValueError(f"{folder}: stack_mean.npy is of other populations")
     control = table["perturbation_class"] == "control"
     groups = []
     for (cell_line, condition), rows in table.groupby(["cell_line", "condition"]):
@@ -169,6 +177,9 @@ def load_groups(folder: Path, halves: bool = True) -> list[Group]:
                     control_gap=gap,
                     batches_with_control=profiles["batches_with_control"].to_numpy(),
                     stack=None if stack is None else stack[at] - stack[c],
+                    control_variance=variance[-1].astype(np.float32),
+                    half_n=half_n[: shape[0]],
+                    dropped_genes=len(symbols) - len(keep),
                 )
             )
     return groups
@@ -207,10 +218,7 @@ def reliability(group: Group) -> pd.DataFrame:
     return table
 
 
-def signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray, int]:
-    """Per gene, the split covariance of the half responses over the fit profiles
-    with both halves (not clipped: negative values stay for the reports), and the
-    number of those profiles (the support; fewer than 2: all NaN)."""
+def _line_signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray | None, int]:
     covariances = []
     for a, b in zip(group.half_a, group.half_b):
         rows = fit & ~np.isnan(a[:, 0])
@@ -221,9 +229,66 @@ def signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray, int]:
             ((a - a.mean(axis=0)) * (b - b.mean(axis=0))).sum(axis=0) / (len(a) - 1)
         )
     if not covariances:
-        return np.full(len(group.genes), np.nan), 0
+        return None, 0
     support = int((fit & ~np.isnan(group.half_a[:, :, 0]).all(axis=0)).sum())
     return np.mean(covariances, axis=0), support
+
+
+def signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray, int]:
+    """Per gene, the split covariance of the half responses over the fit profiles
+    with both halves (not clipped: negative values stay for the reports), and the
+    number of those profiles (the support; fewer than 2 in every line: all NaN). The
+    covariance is that of each line of the source (``group`` and its ``siblings``,
+    centred inside the line), the lines with equal weights; a sibling's profile of a
+    target that ``fit`` leaves out is left out."""
+    held = set(group.targets[~fit])
+    lines = [_line_signal(group, fit)] + [
+        _line_signal(other, ~np.isin(other.targets, list(held)))
+        for other in group.siblings
+    ]
+    found = [covariance for covariance, _ in lines if covariance is not None]
+    if not found:
+        return np.full(len(group.genes), np.nan), 0
+    return np.mean(found, axis=0), sum(support for _, support in lines)
+
+
+def shrunk_half_correlation(group: Group) -> np.ndarray:
+    """Per profile, the across-gene correlation of the two shrunk half responses (the
+    mean over the splits where both halves have 2 cells; NaN: none). Each half is
+    shrunk as ``shrunk`` shrinks the response, with the signal of all profiles and the
+    error variance at the cell counts of the half and of its control half (the
+    variance of a cell: that of the whole population)."""
+    covariance, support = signal(group, np.ones(len(group.targets), dtype=bool))
+    out = np.full(len(group.targets), np.nan)
+    if support < 2 or group.half_n is None:
+        return out
+    wanted = np.maximum(covariance, 0.0)
+    control = group.control_variance.astype(np.float64)
+    n = group.n[:, None].astype(np.float64)
+    of_cell = (group.error.astype(np.float64) - control / group.n_control) * n
+    total, splits = np.zeros(len(out)), np.zeros(len(out))
+    for a, b, first in zip(group.half_a, group.half_b, group.half_n):
+        rows = np.flatnonzero(~np.isnan(a[:, 0]))
+        halves = []
+        for values, cells, cells_control in (
+            (a, first[:-1], first[-1]),
+            (b, group.n - first[:-1], group.n_control - first[-1]),
+        ):
+            values = values[rows].astype(np.float64)
+            error = of_cell[rows] / cells[rows, None] + control / cells_control
+            with np.errstate(invalid="ignore", divide="ignore"):
+                q = np.where(wanted + error > 0, wanted / (wanted + error), 0.0)
+            mean = values.mean(axis=0)
+            part = q * (values - mean)  # the mean of the half is the same for a gene
+            halves.append(part + mean - (part + mean).mean(axis=1, keepdims=True))
+        ca, cb = halves
+        with np.errstate(invalid="ignore", divide="ignore"):
+            total[rows] += (ca * cb).sum(axis=1) / np.sqrt(
+                (ca**2).sum(axis=1) * (cb**2).sum(axis=1)
+            )
+        splits[rows] += 1
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(splits > 0, total / splits, np.nan)
 
 
 def shrunk(group: Group, fit: np.ndarray) -> np.ndarray | None:
@@ -244,7 +309,7 @@ def hvg_order(group: Group, fit: np.ndarray) -> np.ndarray:
     fit profiles and the control: the dispersion (variance over mean of the
     normalized counts, in log), standardized inside ``HVG_BINS`` equal-width bins of
     log1p of the mean. A gene with no dispersion or in a bin without spread is left
-    out. Ties: the gene's place on the axis."""
+    out. Ties: by gene symbol."""
     rows = np.r_[fit, True]
     n = group.norm_n[rows].sum()
     total, squares = (
@@ -267,7 +332,7 @@ def hvg_order(group: Group, fit: np.ndarray) -> np.ndarray:
                 dispersion[inside] - dispersion[inside].mean()
             ) / dispersion[inside].std()
     kept = np.flatnonzero(np.isfinite(score))
-    return kept[np.argsort(-score[kept], kind="stable")]
+    return kept[np.lexsort((group.genes[kept], -score[kept]))]
 
 
 def principal_components(
@@ -323,7 +388,7 @@ def representation(
                 "available": int(len(positive)),
                 "support": support,
             }
-        order = positive[np.argsort(-covariance[positive], kind="stable")]
+        order = positive[np.lexsort((group.genes[positive], -covariance[positive]))]
         values = group.response[:, np.sort(order[:size])]
     else:
         raise ValueError(f"unknown response setting {name!r}")

@@ -8,15 +8,17 @@ the branch ``feat/gi-definition``): the target ``y`` is the robust z-score (medi
 ``y >= TAIL``; a boosted-tree regression on ``y`` gives the Spearman on the held rows
 and a boosted-tree classifier of the tail gives its AUPRC (not normalized). Arms: the
 static block (each gene source as ``STATIC_RANK`` principal components), static plus
-the response block (the L2 norm of a profile, the change of its own target, 0 where
-the target is no readout gene, and ``STATIC_RANK`` response components), and static
-plus the response block of another gene (one derangement, as in the probe).
+the response block (the L2 norm of a profile, the change of its own target, missing
+where the target is no readout gene, and ``STATIC_RANK`` response components), and
+static plus the response block of another gene (one derangement, as in the probe).
 
 Changes against that probe: every principal component is fit on the fit genes of the
 fold alone; the folds are those of ``perturbseq_probe`` (held pairs, held genes); the
-profiles are the matched-control responses of the collection, not z-scores; the 13
-pair relations of the static pair encoder are not an input (they are not in this
-code). The threshold is of this K-562 map alone: no other study is read.
+profiles are the matched-control responses of the collection, not z-scores; the
+change of a target that is no readout gene is missing (the trees read a missing
+value as such), not 0; the 13 pair relations of the static pair encoder are not an
+input (they are not in this code). The threshold is of this K-562 map alone: no
+other study is read.
 
 Called by the probe's run without ``--datasets``; writes ``<run>/gi_check/``
 (``folds.csv``, ``summary.csv``, ``record.json``).
@@ -101,7 +103,7 @@ def check(
     ]
     scalars = np.column_stack(
         [np.linalg.norm(group.response, axis=1),
-         np.where(own >= 0, group.response[index, np.maximum(own, 0)], 0.0)]
+         np.where(own >= 0, group.response[index, np.maximum(own, 0)], np.nan)]
     )  # fmt: skip
     row_fold = probe.pair_folds(a.astype(str), b.astype(str))
     gene_fold = probe.gene_folds(len(targets))

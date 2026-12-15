@@ -147,3 +147,18 @@ def test_the_stack_setting_is_the_mean_embedding_less_that_of_the_control(tmp_pa
     at = table["targets"].tolist().index("T03")
     np.testing.assert_allclose(values[3], means[at] - control[0])
     assert record == {"width": 4}
+
+
+def test_the_signal_is_the_mean_over_the_lines_without_the_held_targets(tmp_path):
+    (one, two) = tmp_path / "one", tmp_path / "two"
+    for folder, seed in ((one, 0), (two, 3)):
+        folder.mkdir()
+        build(folder, seed=seed)
+    (group,), (other,) = load_groups(one), load_groups(two)
+    fit = np.arange(12) != 4
+    alone, support = signal(group, fit)
+    second, _ = signal(other, fit)
+    group.siblings = [other]
+    pooled, both = signal(group, fit)
+    np.testing.assert_allclose(pooled, (alone + second) / 2)
+    assert both == 2 * support == 22  # the held target is in no line's estimate

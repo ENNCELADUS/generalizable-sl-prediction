@@ -106,7 +106,14 @@ def main() -> int:
                 raise ValueError(f"{name}: the populations are not those of the sums")
             target, source = gene_columns(data.var["symbol"].astype(str), genes)
             if len(target) < len(genes) / 20:  # a near-zero mapping: wrong symbols
-                raise ValueError(f"{name}: {len(target)} of {len(genes)} genes mapped")
+                # this dataset alone has no embedding; the next ones are read
+                write_json(
+                    out / "stack.json",
+                    {"dataset": name, "mapped_genes": len(target),
+                     "gene_list": len(genes), "reason": "too few genes mapped"},
+                )  # fmt: skip
+                print(f"{name}: {len(target)} of {len(genes)} genes mapped", flush=True)
+                continue
             x = sparse.vstack(
                 [sparse.csr_matrix(data.X[start : start + CHUNK])[:, source]
                  for start in range(0, data.n_obs, CHUNK)],

@@ -214,6 +214,9 @@ def build_dataset(name: str, cells: Path, out: Path, config: dict) -> dict:
     finally:
         data.file.close()
     out.mkdir(parents=True, exist_ok=True)
+    # the Stack-Large means of the populations before this build are of other rows
+    for stale in ("stack.json", "stack_mean.npy"):
+        (out / stale).unlink(missing_ok=True)
     for key, array in sums.items():
         write_npy(out / f"{key}.npy", array)
     write_parquet(out / "populations.parquet", table)

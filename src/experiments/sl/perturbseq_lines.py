@@ -1,7 +1,9 @@
 """The cross-line contrasts of the Perturb-seq probe (``perturbseq_probe``).
 
 Design: ``docs/specs/2026-12-15-perturbseq-probing-design.md`` §4 (local). Strata
-are **compatible** when they have the same condition and target modality. The
+are **compatible** when they are of one assay (one dataset, or the datasets of one
+group of ``assay_groups`` of the config) and have the same condition and target
+modality: a line effect is not read from two unmatched assays. The
 response of a line for a gene is the mean over the line's compatible strata, on the
 readout genes that every stratum of the contrast measures (the shared axis); its
 input block is ``RANK`` principal components in one basis for all lines.
@@ -15,13 +17,18 @@ has. The folds and the readers are those of the probe; the basis is fit on the f
 profiles of the stratum and of the donors.
 
 **Transfer of a frozen reader** (can the result transfer across lines?), per SL study
-with two or more probed lines of compatible strata: each line is held in turn; one
-reader is fit on the study's rows of the other lines and scores the held line's rows.
+with compatible strata of probed lines of two or more patients: each line is held
+in turn; one reader is fit on the study's rows of the lines of the other patients
+(with the screen's design as one more input) and scores the held line's rows.
 Arms: ``V``; ``V`` plus the matched response (the held line's own measured response
 at evaluation); ``V`` plus the mean response of the other lines at evaluation (the
-same reader). The basis is fit without the held line's profiles. ``V`` is of the one
-stage-one model, which has read the GeneEffect of the held line: the contrast holds
-out the reader's SL rows, not stage one.
+same reader). The basis is fit without the profiles of the held patient. ``V`` is of
+the one stage-one model, which has read the GeneEffect of the held line: the contrast
+holds out the reader's SL rows, not stage one.
+
+``paired`` gives the differences between two arms on the same screens (matched minus
+pooled, matched minus ``V``, ...): per screen, then the screens of a study, the
+studies of a line, the lines, with a 95% interval from resampling lines.
 """
 
 from __future__ import annotations
@@ -37,6 +44,7 @@ import torch
 from sklearn.decomposition import PCA
 
 from src.data.io import read_json, write_json, write_parquet
+from src.eval.metrics import line_mean_interval
 from src.experiments.sl import perturbseq_probe as probe
 from src.experiments.sl.benchmark_baselines import HEADLINE
 from src.experiments.sl.perturbseq_response import Group, load_groups
@@ -53,8 +61,50 @@ LINE_ARMS: list[probe.Arm] = [
 ]
 
 
-def key_of(group: Group) -> tuple[str, str]:
-    return group.condition, group.target_modality
+LINE_PAIRS = [
+    ("V+matched", "V"), ("V+matched", "V+pooled_other_lines"),
+    ("V+matched", "V+single_other_line"), ("V+matched", "V+shuffled:matched"),
+    ("V+pooled_other_lines", "V"), ("V+single_other_line", "V"),
+]  # fmt: skip
+TRANSFER_PAIRS = [
+    ("V+matched", "V"), ("V+matched", "V+pooled_other_lines"),
+    ("V+pooled_other_lines", "V"),
+]  # fmt: skip
+
+
+def paired(
+    screens: pd.DataFrame,
+    pairs: Sequence[tuple[str, str]],
+    bootstrap: Mapping[str, Any],
+) -> pd.DataFrame:
+    """The mean over the lines of an arm minus another on the same screens (the
+    strata of a line averaged inside a screen first), for the two lead values."""
+    rows = []
+    for value in probe.LEAD:
+        wide = screens.pivot_table(
+            index=["protocol", "model_id", "study_id", "list_id"],
+            columns="arm", values=value,
+        )  # fmt: skip
+        for arm, reference in pairs:
+            if arm not in wide or reference not in wide:
+                continue
+            difference = (wide[arm] - wide[reference]).dropna()
+            line = (
+                difference.groupby(["protocol", "model_id", "study_id"]).mean()
+                .groupby(["protocol", "model_id"]).mean()
+            )  # fmt: skip
+            for protocol, part in line.groupby("protocol"):
+                row = {
+                    "protocol": protocol, "contrast": f"{arm} minus {reference}",
+                    "value": value, "lines": len(part), "mean": part.mean(),
+                }  # fmt: skip
+                if len(part) > 1:
+                    row["low"], row["high"] = line_mean_interval(
+                        part.to_numpy(), repeats=int(bootstrap["repeats"]),
+                        seed=int(bootstrap["seed"]),
+                    )  # fmt: skip
+                rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def shared_axis(groups: Sequence[Group]) -> list[str]:
@@ -127,13 +177,10 @@ def line_contrast(
     device: torch.device,
 ) -> tuple[dict[str, Any], pd.DataFrame | None, dict[str, Any] | None]:
     """The record of a stratum's line contrast, and its rows and fits (None: the
-    reason is in the record). ``others``: the allowed strata of other lines."""
+    reason is in the record). ``others``: the eligible compatible strata."""
     name = probe.name_of(group)
     patient = cohort.patient.get(line, line)
-    donors = [
-        (g, m) for g, m in others
-        if key_of(g) == key_of(group) and cohort.patient.get(m, m) != patient
-    ]  # fmt: skip
+    donors = [(g, m) for g, m in others if cohort.patient.get(m, m) != patient]
     record: dict[str, Any] = {"stratum": name, "model_id": line}
     if not donors:
         return record | {"reason": "no compatible stratum of another line"}, None, None
@@ -186,18 +233,21 @@ def transfer(
     labels = labels[(labels["study_id"] == study) & (labels["condition"] == HEADLINE)]
     records, screens = [], []
     for held in sorted(members):
-        rest = [m for m in sorted(members) if m != held]
+        patient = cohort.patient.get(held, held)
+        rest = [m for m in sorted(members) if cohort.patient.get(m, m) != patient]
         record: dict[str, Any] = {
             "study_id": study, "model_id": held, "fit_lines": len(rest),
             "shared_readout_genes": len(axis),
         }  # fmt: skip
         basis = (
             None
-            if len(axis) <= RANK
+            if len(axis) <= RANK or not rest
             else fit_basis([tables[m].to_numpy() for m in rest])
         )
         if basis is None:
-            records.append(record | {"reason": "the shared axis is under the rank"})
+            records.append(
+                record | {"reason": "no line of another patient, or under the rank"}
+            )
             continue
         own = {m: pd.DataFrame(basis.transform(t.to_numpy()), index=t.index)
                for m, t in tables.items()}  # fmt: skip
@@ -238,7 +288,10 @@ def transfer(
             order = np.argsort(np.concatenate([index for index, _ in out]))
             return torch.cat([values for _, values in out])[torch.from_numpy(order)]
 
-        learned, matched = features(None), features(own)
+        # the screen's design, the indicator of the benchmark's models
+        design = (rows["design"] != "anchor").to_numpy(np.float32)[:, None]
+        learned = torch.cat([features(None), torch.from_numpy(design).to(device)], 1)
+        matched = features(own)
         pooled = features({**own, held: other})
         scores = {"V": probe.reader_scores(learned.clone(), label, fit)}
         x = torch.cat([learned, matched], dim=1)
@@ -268,33 +321,59 @@ def run(
     target = out / "lines"
     if (target / "record.json").exists():
         return
-    strata: list[tuple[Group, str]] = []
+    family = {d: name for name, sets in config["assay_groups"].items() for d in sets}
+    strata: dict[tuple[str, str, str], list[tuple[Group, str]]] = {}
     for dataset in read_json(Path(config["manifest"]))["datasets"]:
         folder = Path(config["responses"]) / dataset
         if (folder / "manifest.json").exists():
             for group in load_groups(folder, halves=False):
                 line = cohort.line_of(group)
-                if cohort.role(line) in ("probe", "reference"):
-                    strata.append((group, line))
-    probed = [(g, m) for g, m in strata if cohort.role(m) == "probe"]
+                if cohort.role(line) in probe.ELIGIBLE:
+                    key = (
+                        family.get(dataset, dataset),
+                        group.condition,
+                        group.target_modality,
+                    )
+                    strata.setdefault(key, []).append((group, line))
     records, screens, folds = [], [], []
-    for group, line in probed:
-        record, rows, result = line_contrast(
-            group, line, strata, cohort, torch.device(device)
-        )
-        records.append(record)
-        log.info("line contrast %s", record)
-        if result is None:
-            continue
-        tags = {"stratum": record["stratum"], "model_id": line}
-        for p in probe.PROTOCOLS:
-            screens.append(
-                probe.screen_table(rows, result["pooled"][p]).assign(**tags, protocol=p)
+    transfers, tables = [], []
+    labels = cohort.labels[cohort.labels["condition"] == HEADLINE]
+    studies = labels.groupby("study_id")["model_id"].unique()
+    for key, compatible in sorted(strata.items()):
+        tags = dict(zip(("assay", "condition", "target_modality"), key))
+        probed = [(g, m) for g, m in compatible if cohort.role(m) == "probe"]
+        for group, line in probed:
+            record, rows, result = line_contrast(
+                group, line, compatible, cohort, torch.device(device)
             )
-            folds += [
-                probe.screen_table(rows, scores).assign(**tags, protocol=p, fold=fold)
-                for fold, scores in enumerate(result["folds"][p])
-            ]
+            records.append(tags | record)
+            log.info("line contrast %s", record)
+            if result is None:
+                continue
+            of = {"stratum": record["stratum"], "model_id": line}
+            for p in probe.PROTOCOLS:
+                screens.append(
+                    probe.screen_table(rows, result["pooled"][p]).assign(
+                        **of, protocol=p
+                    )
+                )
+                folds += [
+                    probe.screen_table(rows, scores).assign(**of, protocol=p, fold=fold)
+                    for fold, scores in enumerate(result["folds"][p])
+                ]
+        # the SL studies with probed lines of two or more patients in this assay
+        of_line: dict[str, list[Group]] = {}
+        for g, m in probed:
+            of_line.setdefault(m, []).append(g)
+        for study, lines in studies.items():
+            members = {m: of_line[m] for m in sorted(lines) if m in of_line}
+            if len({cohort.patient.get(m, m) for m in members}) < 2:
+                continue
+            found, table = transfer(study, members, cohort, torch.device(device))
+            transfers += [tags | r for r in found]
+            if len(table):
+                tables.append(table.assign(**tags))
+            log.info("transfer %s %s: %s", study, key, found)
     target.mkdir(parents=True, exist_ok=True)
     if screens:
         screens, folds = (
@@ -305,43 +384,24 @@ def run(
         probe.summarize(screens, folds, config["bootstrap"]).to_csv(
             target / "line_contrast.csv", index=False
         )
-    # the SL studies with compatible strata in two or more probed lines
-    transfers, tables = [], []
-    labels = cohort.labels[cohort.labels["condition"] == HEADLINE]
-    studies = labels.groupby("study_id")["model_id"].unique()
-    for key in sorted({key_of(g) for g, _ in probed}):
-        of_line: dict[str, list[Group]] = {}
-        for g, m in probed:
-            if key_of(g) == key:
-                of_line.setdefault(m, []).append(g)
-        for study, lines in studies.items():
-            members = {m: of_line[m] for m in sorted(lines) if m in of_line}
-            patients = {cohort.patient.get(m, m) for m in members}
-            if len(patients) < 2 or len(patients) != len(members):
-                continue
-            found, table = transfer(study, members, cohort, torch.device(device))
-            transfers += [
-                {"condition": key[0], "target_modality": key[1], **r} for r in found
-            ]
-            if len(table):
-                tables.append(table.assign(condition=key[0], target_modality=key[1]))
-            log.info("transfer %s %s: %s", study, key, found)
+        paired(
+            probe.shuffle_mean(screens, probe.SCREEN), LINE_PAIRS, config["bootstrap"]
+        ).to_csv(target / "line_contrast_paired.csv", index=False)
     if tables:
         table = pd.concat(tables, ignore_index=True)
         write_parquet(target / "transfer_screens.parquet", table)
-        by = ["condition", "target_modality", "stratum", "model_id", "protocol", "arm"]
+        paired(table, TRANSFER_PAIRS, config["bootstrap"]).to_csv(
+            target / "transfer_paired.csv", index=False
+        )
+        by = ["assay", "condition", "target_modality", "model_id", "protocol", "arm"]
         table = probe.with_differences(
             table.assign(
-                stratum=table["stratum"]
-                + ":"
-                + table["condition"]
-                + ":"
-                + table["target_modality"]
+                stratum=table[["stratum", "assay", "condition", "target_modality"]].agg(
+                    ":".join, axis=1
+                )
             )
         )
-        probe.hierarchy(table, [c for c in by if c in table]).to_csv(
-            target / "transfer.csv", index=False
-        )
+        probe.hierarchy(table, by).to_csv(target / "transfer.csv", index=False)
     write_json(
         target / "record.json", {"line_contrast": records, "transfer": transfers}
     )
