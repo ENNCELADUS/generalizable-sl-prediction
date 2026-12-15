@@ -1,0 +1,319 @@
+"""The measured Perturb-seq response of a gene, its noise and its representations.
+
+Design: ``docs/specs/2026-12-15-perturbseq-probing-design.md`` §2 and §3 (local). The
+input is the per-population sums of ``src.data.builders.build_perturbseq_responses``.
+A ``Group`` is one (dataset, cell line, condition, target modality): its control and
+its single-target profiles on the dataset's unambiguous measured genes.
+
+- **Response** ``R``: mean of ``x = log1p(normalized counts)`` over a profile's cells
+  minus the mean over the group's control cells.
+- **Error variance** ``s2``: the sample variance of ``x`` in the profile over its
+  cells, plus that of the control over its cells.
+- **Half responses** ``A``, ``B`` (splits x profiles x genes): the response from each
+  half of the cells and of the controls (NaN where a half has fewer than 2 cells).
+- **Signal** of a gene: the positive part of the mean over splits of the covariance of
+  ``A`` and ``B`` over the fit profiles. It ranks how reproducible a gene's response
+  is; it is no biological variance where batches or guides confound the split.
+- **Shrunk response**: ``m + q (R - m)``, ``m`` the fit-profile mean and
+  ``q = signal / (signal + s2)`` (0 where both are 0). An empirical shrinkage, not a
+  full TRADE fit.
+
+``representation`` gives one of the response settings of §3 (``SETTINGS``) for every
+profile, with each transform fit on the fit profiles only.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from src.data.io import read_json
+
+SEED = 0
+HVG_BINS = 20
+#: the response settings of the design's representation matrix (the frozen
+#: Stack-Large delta is read from its own cache, ``stack_delta``)
+SETTINGS = (
+    "raw",
+    "hvg_2000",
+    "hvg_4096",
+    "pca_16",
+    "pca_64",
+    "pca_128",
+    "denoised_pca_16",
+    "denoised_pca_64",
+    "denoised_pca_128",
+    "reproducible_2000",
+    "reproducible_4096",
+)
+KEY = ["dataset", "cell_line", "condition", "target_modality"]
+
+
+@dataclass
+class Group:
+    dataset: str
+    cell_line: str
+    depmap_model_id: str
+    cellosaurus_id: str
+    condition: str
+    target_modality: str
+    genes: np.ndarray  # readout gene symbols
+    targets: np.ndarray  # target gene symbol of each profile, sorted, unique
+    n: np.ndarray  # cells of each profile
+    n_control: int
+    response: np.ndarray  # R, profiles x genes
+    error: np.ndarray  # s2, profiles x genes
+    half_a: np.ndarray  # splits x profiles x genes
+    half_b: np.ndarray
+    norm_sum: np.ndarray  # profiles + 1 x genes, the control last
+    norm_sumsq: np.ndarray
+    norm_n: np.ndarray  # profiles + 1
+    control_gap: np.ndarray  # splits x genes: the two halves of the control, A - B
+    batches_with_control: np.ndarray  # per profile, 0: confounded with the batch
+
+    @property
+    def own(self) -> np.ndarray:
+        """Each profile's own target on the readout axis (-1: not measured)."""
+        return pd.Index(self.genes).get_indexer(self.targets)
+
+
+def _variance(total: np.ndarray, squares: np.ndarray, n: np.ndarray) -> np.ndarray:
+    n = np.asarray(n, dtype=np.float64).reshape(-1, 1)
+    mean = total / n
+    return np.maximum(squares - n * mean**2, 0.0) / np.maximum(n - 1.0, 1.0)
+
+
+def load_groups(folder: Path) -> list[Group]:
+    """The groups of a built dataset with a control and at least one profile. A
+    readout gene with an empty or a repeated symbol is dropped (ambiguous)."""
+    read_json(folder / "manifest.json")  # absent: the dataset is not built
+    table = pd.read_parquet(folder / "populations.parquet")
+    symbols = pd.read_parquet(folder / "genes.parquet")["symbol"].astype(str)
+    keep = np.flatnonzero((symbols != "") & ~symbols.duplicated(keep=False))
+    arrays = {
+        name: np.load(folder / f"{name}.npy", mmap_mode="r")
+        for name in ("sum_log", "sumsq_log", "sum_norm", "sumsq_norm", "half_log")
+    }
+    half_columns = sorted(c for c in table.columns if c.startswith("half_cells_"))
+    control = table["perturbation_class"] == "control"
+    groups = []
+    for (cell_line, condition), rows in table.groupby(["cell_line", "condition"]):
+        at_control = rows.index[control[rows.index]]
+        if len(at_control) != 1:
+            continue
+        c = int(at_control[0])
+        for modality, profiles in rows[~control[rows.index]].groupby("target_modality"):
+            at = profiles.index.to_numpy()
+            both = np.r_[at, c]
+
+            def rows_of(name: str, index: object = both) -> np.ndarray:
+                if isinstance(index, tuple):  # (split, populations) of half_log
+                    part = arrays[name][index[0]][index[1]]
+                else:
+                    part = arrays[name][index]
+                return np.asarray(part[:, keep], dtype=np.float64)
+
+            n = table.loc[both, "n_cells"].to_numpy(dtype=np.float64)
+            total = rows_of("sum_log")
+            mean = total / n[:, None]
+            variance = _variance(total, rows_of("sumsq_log"), n)
+            half_n = table.loc[both, half_columns].to_numpy(dtype=np.float64).T
+            shape = (len(half_columns), len(at), len(keep))
+            a, b = np.empty(shape, np.float32), np.empty(shape, np.float32)
+            gap = np.empty((shape[0], shape[2]), np.float32)
+            for s in range(len(half_columns)):
+                first = rows_of("half_log", (s, both))
+                first_n, second_n = half_n[s][:, None], (n - half_n[s])[:, None]
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    mean_a, mean_b = first / first_n, (total - first) / second_n
+                a[s], b[s] = mean_a[:-1] - mean_a[-1], mean_b[:-1] - mean_b[-1]
+                gap[s] = mean_a[-1] - mean_b[-1]
+                # a half of fewer than 2 cells, of the profile or of the control
+                short = np.minimum(first_n, second_n)[:, 0] < 2
+                a[s][short[:-1] | short[-1]] = np.nan
+                b[s][short[:-1] | short[-1]] = np.nan
+            first_row = profiles.iloc[0]
+            groups.append(
+                Group(
+                    dataset=str(first_row["dataset"]),
+                    cell_line=str(cell_line),
+                    depmap_model_id=str(first_row["depmap_model_id"]),
+                    cellosaurus_id=str(first_row["cellosaurus_id"]),
+                    condition=str(condition),
+                    target_modality=str(modality),
+                    genes=symbols.to_numpy()[keep],
+                    targets=profiles["targets"].astype(str).to_numpy(),
+                    n=n[:-1].astype(np.int64),
+                    n_control=int(n[-1]),
+                    response=(mean[:-1] - mean[-1]).astype(np.float32),
+                    error=(variance[:-1] / n[:-1, None] + variance[-1] / n[-1]).astype(
+                        np.float32
+                    ),
+                    half_a=a,
+                    half_b=b,
+                    norm_sum=rows_of("sum_norm"),
+                    norm_sumsq=rows_of("sumsq_norm"),
+                    norm_n=n,
+                    control_gap=gap,
+                    batches_with_control=profiles["batches_with_control"].to_numpy(),
+                )
+            )
+    return groups
+
+
+def reliability(group: Group) -> pd.DataFrame:
+    """Per profile: its cells, the across-gene correlation of the two half responses,
+    their cross-product and squared difference (each the mean over the splits where
+    both halves have 2 cells; ``splits``: how many), the magnitude of the response
+    and the change of the target itself (NaN: the target is not a readout gene)."""
+    a, b = group.half_a.astype(np.float64), group.half_b.astype(np.float64)
+    valid = ~np.isnan(a[:, :, 0])
+    ca, cb = a - a.mean(axis=2, keepdims=True), b - b.mean(axis=2, keepdims=True)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        correlation = (ca * cb).sum(axis=2) / np.sqrt(
+            (ca**2).sum(axis=2) * (cb**2).sum(axis=2)
+        )
+        table = pd.DataFrame(
+            {
+                "target": group.targets,
+                "n_cells": group.n,
+                "splits": valid.sum(axis=0),
+                "half_correlation": np.nanmean(correlation, axis=0),
+                "cross_product": np.nanmean((a * b).sum(axis=2), axis=0),
+                "squared_difference": np.nanmean(((a - b) ** 2).sum(axis=2), axis=0),
+            }
+        )
+    response = group.response.astype(np.float64)
+    table["magnitude"] = np.linalg.norm(response, axis=1)
+    own = group.own
+    table["target_change"] = np.where(
+        own >= 0, response[np.arange(len(own)), np.maximum(own, 0)], np.nan
+    )
+    return table
+
+
+def signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray, int]:
+    """Per gene, the split covariance of the half responses over the fit profiles
+    with both halves (not clipped: negative values stay for the reports), and the
+    number of those profiles (the support; fewer than 2: all NaN)."""
+    covariances = []
+    for a, b in zip(group.half_a, group.half_b):
+        rows = fit & ~np.isnan(a[:, 0])
+        if rows.sum() < 2:
+            continue
+        a, b = a[rows].astype(np.float64), b[rows].astype(np.float64)
+        covariances.append(
+            ((a - a.mean(axis=0)) * (b - b.mean(axis=0))).sum(axis=0) / (len(a) - 1)
+        )
+    if not covariances:
+        return np.full(len(group.genes), np.nan), 0
+    support = int((fit & ~np.isnan(group.half_a[:, :, 0]).all(axis=0)).sum())
+    return np.mean(covariances, axis=0), support
+
+
+def shrunk(group: Group, fit: np.ndarray) -> np.ndarray | None:
+    """The shrunk response of every profile (None: no signal estimate)."""
+    covariance, support = signal(group, fit)
+    if support < 2:
+        return None
+    wanted = np.maximum(covariance, 0.0)
+    mean = group.response[fit].astype(np.float64).mean(axis=0)
+    error = group.error.astype(np.float64)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        q = np.where(wanted + error > 0, wanted / (wanted + error), 0.0)
+    return (mean + q * (group.response - mean)).astype(np.float32)
+
+
+def hvg_order(group: Group, fit: np.ndarray) -> np.ndarray:
+    """The readout genes from the most to the least variable over the cells of the
+    fit profiles and the control: the dispersion (variance over mean of the
+    normalized counts, in log), standardized inside ``HVG_BINS`` equal-width bins of
+    log1p of the mean. A gene with no dispersion or in a bin without spread is left
+    out. Ties: the gene's place on the axis."""
+    rows = np.r_[fit, True]
+    n = group.norm_n[rows].sum()
+    total, squares = (
+        group.norm_sum[rows].sum(axis=0),
+        group.norm_sumsq[rows].sum(axis=0),
+    )
+    mean = total / n
+    variance = np.maximum(squares - n * mean**2, 0.0) / (n - 1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        dispersion = np.log(variance / mean)
+    defined = np.isfinite(dispersion)
+    level = np.log1p(mean)
+    edges = np.linspace(level[defined].min(), level[defined].max(), HVG_BINS + 1)
+    which = np.clip(np.digitize(level, edges[1:-1]), 0, HVG_BINS - 1)
+    score = np.full(len(mean), np.nan)
+    for k in range(HVG_BINS):
+        inside = defined & (which == k)
+        if inside.sum() > 1 and dispersion[inside].std() > 0:
+            score[inside] = (
+                dispersion[inside] - dispersion[inside].mean()
+            ) / dispersion[inside].std()
+    kept = np.flatnonzero(np.isfinite(score))
+    return kept[np.argsort(-score[kept], kind="stable")]
+
+
+def principal_components(
+    values: np.ndarray, fit: np.ndarray, rank: int
+) -> np.ndarray | None:
+    """The scores of every row on the first ``rank`` components of the centred fit
+    rows, not whitened (None: the fit rows do not support the rank)."""
+    from sklearn.decomposition import PCA
+
+    if rank > min(int(fit.sum()) - 1, values.shape[1]):
+        return None
+    model = PCA(rank, svd_solver="randomized", random_state=SEED).fit(values[fit])
+    return model.transform(values).astype(np.float32)
+
+
+def representation(
+    name: str, group: Group, fit: np.ndarray
+) -> tuple[np.ndarray | None, dict]:
+    """The setting ``name`` of ``SETTINGS`` for every profile (profiles x width), fit
+    on the profiles of ``fit``; None with the reason in the record when the group
+    does not support it. The record holds the width and what was available."""
+    kind, _, size = name.rpartition("_")
+    if name == "raw":
+        return group.response, {"width": int(group.response.shape[1])}
+    size = int(size)
+    if kind == "pca":
+        values = principal_components(group.response, fit, size)
+    elif kind == "denoised_pca":
+        values = shrunk(group, fit)
+        if values is None:
+            return None, {
+                "reason": "no signal estimate: under 2 fit profiles with halves"
+            }
+        values = principal_components(values, fit, size)
+    elif kind == "hvg":
+        order = hvg_order(group, fit)
+        if len(order) < size:
+            return None, {
+                "reason": "too few genes with a dispersion",
+                "available": len(order),
+            }
+        values = group.response[:, np.sort(order[:size])]
+    elif kind == "reproducible":
+        covariance, support = signal(group, fit)
+        positive = np.flatnonzero(np.nan_to_num(covariance) > 0)
+        if len(positive) < size:
+            return None, {
+                "reason": "too few genes with a positive split covariance",
+                "available": int(len(positive)),
+                "support": support,
+            }
+        order = positive[np.argsort(-covariance[positive], kind="stable")]
+        values = group.response[:, np.sort(order[:size])]
+    else:
+        raise ValueError(f"unknown response setting {name!r}")
+    if values is None:
+        return None, {
+            "reason": "the fit profiles do not support the rank",
+            "available": int(min(fit.sum() - 1, group.response.shape[1])),
+        }
+    return values, {"width": int(values.shape[1])}

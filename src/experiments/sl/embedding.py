@@ -2943,6 +2943,12 @@ def scored_rows(data: Data, validation_only: bool) -> np.ndarray:
     return np.flatnonzero(split != "test") if validation_only else np.arange(len(split))
 
 
+def part_generator(seed: int, part: int) -> torch.Generator:
+    """A generator of its own for each part of a training: the draws of a part do
+    not change with the number of epochs of the parts before it."""
+    return torch.Generator().manual_seed(seed + 1_000_003 * part)
+
+
 def train(
     model: GeneLineModel,
     data: Data,
@@ -2961,9 +2967,7 @@ def train(
     seed = int(config["seed"])
 
     def generator(part: int) -> torch.Generator:
-        # a generator of its own for each part: the draws of a part do not change
-        # with the number of epochs of the parts before it
-        return torch.Generator().manual_seed(seed + 1_000_003 * part)
+        return part_generator(seed, part)
 
     term = config["line_term"]
     joint = term is not None and term["joint"]
