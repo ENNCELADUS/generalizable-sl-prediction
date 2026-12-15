@@ -32,19 +32,21 @@ p { margin: 0; }
 a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* key figures: the three numbers that give the status */
-.keys { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-top: 1.5px solid var(--fg); border-bottom: 1px solid var(--rule); }
-.keys > div { display: grid; gap: 2px; align-content: start; padding: 12px 16px 14px 0; }
-.keys > div + div { padding-left: 16px; border-left: 1px solid var(--rule); }
-.keys dt { font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
-.keys dd { margin: 0; font-size: 0.875rem; color: var(--muted); }
-.keys dd.v { font-size: 1.75rem; line-height: 1.2; font-weight: 650; letter-spacing: -0.01em;
-  color: var(--fg); font-variant-numeric: tabular-nums; }
-.keys dd.v small { font-size: 0.875rem; font-weight: 400; letter-spacing: 0; color: var(--muted); }
-@media (max-width: 640px) {
-  .keys { grid-template-columns: 1fr; }
-  .keys > div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
+.ranking { min-width: 0; font-size: 1rem; }
+.ranking th, .ranking td { vertical-align: middle; padding: 14px 12px; }
+.ranking thead th { font-size: 0.875rem; }
+.ranking tbody th { font-weight: 500; }
+.ranking tr > :nth-child(2) { color: var(--accent); background: var(--ours); font-weight: 700; }
+.ranking tbody tr:last-child th { border-bottom: 1.5px solid var(--fg); }
+details { min-width: 0; border-top: 1px solid var(--rule); padding-top: 16px; }
+summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+details section { margin-top: 32px; }
+code { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  body { padding-block: 24px; }
+  main { gap: 28px; }
+  .ranking, .ranking thead th { font-size: clamp(0.75rem, 3.5vw, 0.875rem); }
+  .ranking th, .ranking td { padding: 12px 3px; }
 }
 
 figure { margin: 0; display: grid; gap: 8px; }
@@ -68,7 +70,6 @@ th.grp::after { content: ""; position: absolute; left: 12px; right: 10px; bottom
 th.grp small { margin-left: 0.35em; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
 td.n, th.n { text-align: right; }
 td.n { white-space: nowrap; }
-table.wide { min-width: 940px; }
 /* the model column stays in view when the table scrolls sideways */
 .name { position: sticky; left: 0; z-index: 1; background: var(--bg); }
 td.name { padding-left: 20px; }
@@ -87,16 +88,39 @@ td b { color: var(--accent); }
 <main>
 
 <header>
-<h1>SL benchmark: our models against the baselines</h1>
-<p class="lead">The contextual gene-embedding model ranks SL pairs in an unseen cell line above every published baseline. It does so on all test lines and on the test lines that have no measured GeneEffect. Its default objective since 2026-12-13 is the evidence-weighted binary cross-entropy.</p>
-<dl class="keys">
-<div><dt>Normalized AUPRC, all test lines (16)</dt><dd class="v">0.335</dd><dd>Best published baseline: 0.240 (Kebabci).</dd></div>
-<div><dt>Recall @ top 10%, all test lines (16)</dt><dd class="v">0.544</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
-<div><dt>Recall @ top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.451</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
-</dl>
-<p class="muted">Status of <time datetime="2026-12-13">2026-12-13</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. Our models also train on the 36 bulk-RNA lines with SL labels. Each number of the contextual gene-embedding model is the mean of three seeds (0, 1, 2); each baseline has one run. The validation normalized AUPRC chooses the epoch and the phase of our models. The default trains on the rebuilt benchmark (<code>benchmark_v2</code>, <a href="docs/04-sl-ranking-protocol.md">SL protocol §24</a>); the baselines and the earlier models trained on the benchmark before the rebuild, whose test rows are the same.</p>
+<p class="muted">SL benchmark · <time datetime="2026-12-14">14 December 2026</time></p>
+<h1>Synthetic lethality ranking in unseen cell lines</h1>
+<p class="lead">The contextual gene-embedding model ranks gene pairs using gene features and the basal profile of each cell line.</p>
 </header>
 
+<section>
+<h2>All 20 test lines</h2>
+<p class="cap" id="t1"><strong>Table 1.</strong> Results on the rebuilt benchmark (v2) with the <a href="configs/benchmarks/cell_line_sl_split.json">13 December split</a>. Scores are averages across test lines. The mean gives equal weight to each seed. Higher scores are better.</p>
+<table class="ranking" aria-labelledby="t1">
+<colgroup><col style="width:32%"><col span="4" style="width:17%"></colgroup>
+<thead>
+<tr><th scope="col">Metric</th><th class="n" scope="col">Mean</th><th class="n" scope="col">Seed 0</th><th class="n" scope="col">Seed 1</th><th class="n" scope="col">Seed 2</th></tr>
+</thead>
+<tbody>
+<tr><th scope="row">Normalized AUPRC</th><td class="n">0.314</td><td class="n">0.330</td><td class="n">0.306</td><td class="n">0.306</td></tr>
+<tr><th scope="row">AUROC</th><td class="n">0.822</td><td class="n">0.820</td><td class="n">0.824</td><td class="n">0.823</td></tr>
+<tr><th scope="row">Recall at 10%</th><td class="n">0.555</td><td class="n">0.560</td><td class="n">0.549</td><td class="n">0.555</td></tr>
+<tr><th scope="row">NDCG at 10%</th><td class="n">0.508</td><td class="n">0.520</td><td class="n">0.503</td><td class="n">0.501</td></tr>
+</tbody>
+</table>
+<p class="muted">Normalized AUPRC adjusts for the fraction of positive pairs in each screen. Recall and NDCG use the top 10% of ranked pairs. See the <a href="docs/04-sl-ranking-protocol.md">metric definitions</a>.</p>
+<p class="muted">The published baseline scores use an earlier split with 16 test lines. They cannot serve as a direct comparison.</p>
+</section>
+
+<section>
+<h2>How the model learned to rank pairs</h2>
+<p>The model trained on 40 lines with basal profiles and 36 additional lines with bulk RNA data. Each pass included every positive example once in the main sample. A second sample balanced the contribution of cell lines, studies and screens.</p>
+<p>The pairwise loss rewards the model when it ranks a positive pair above a negative pair from the same screen. Uncertain negatives carry less weight.</p>
+<p class="muted">Validation on 17 lines guided the choice of sampling settings for <a href="configs/sl/cm_mis.yaml">trial 17</a>. All three runs used code revision <code>7f1c49a5</code>.</p>
+</section>
+
+<details>
+<summary>Earlier results on the 16-line split</summary>
 <section>
 <h2>Model design</h2>
 <figure>
@@ -116,62 +140,22 @@ td b { color: var(--accent); }
 </section>
 
 <section>
-<h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 16 test lines and the 5 test lines without measured DepMap GeneEffect (SK-MEL-5, MeWo, HEK-293, MP41, 293T); line means, higher is better, best in bold. Ours: mean of 3 seeds selected by validation normalized AUPRC; baselines: 1 run under each paper's selection rule. The default trained on the rebuilt benchmark; every other row trained on the benchmark before the rebuild, with the same test rows. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
-<div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
-<table class="wide">
-<colgroup><col style="width:15.8%"><col style="width:15%"><col style="width:10%"><col span="3" style="width:8.2%"><col style="width:10%"><col span="3" style="width:8.2%"></colgroup>
-<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th rowspan="2" scope="col">What it reads</th><th colspan="4" scope="colgroup" class="grp">All test lines <small>16 lines</small></th><th colspan="4" scope="colgroup" class="grp">Test lines without measured GeneEffect <small>5 lines</small></th></tr>
-<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
-<tbody>
-<tr class="group"><th colspan="10" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA, two-part head, evidence-weighted BCE (default)</td><td class="what">Gene knowledge; Stack-Large mean cells with a rank-8 LoRA; width 256; adapter; two-part head; evidence-weighted BCE</td><td class="n"><b>0.335</b></td><td class="n"><b>0.806</b></td><td class="n"><b>0.544</b></td><td class="n"><b>0.501</b></td><td class="n">0.296</td><td class="n">0.786</td><td class="n">0.451</td><td class="n">0.430</td></tr>
-</tbody>
-<tbody>
-<tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier models of this project (ours; benchmark before the rebuild)</span></th></tr>
-<tr class="ours"><td class="name">Frozen Stack-Large, two-part head, full soft target (default until 2026-12-13)</td><td class="what">Gene knowledge; frozen Stack-Large mean cells; width 32; adapter; two-part head; full soft target</td><td class="n">0.323</td><td class="n">0.799</td><td class="n">0.527</td><td class="n">0.481</td><td class="n"><b>0.316</b></td><td class="n">0.791</td><td class="n"><b>0.468</b></td><td class="n"><b>0.437</b></td></tr>
-<tr class="ours"><td class="name">Tx1-3B alone</td><td class="what">As the earlier default, with Tx1-3B mean cells in place of Stack-Large; 0/1 target</td><td class="n">0.325</td><td class="n">0.797</td><td class="n">0.525</td><td class="n">0.487</td><td class="n">0.297</td><td class="n">0.788</td><td class="n">0.465</td><td class="n"><b>0.437</b></td></tr>
-<tr class="ours"><td class="name">Basal mean token alone</td><td class="what">Gene knowledge; pseudo-bulk expression of the line, no pretrained cell encoder; linear head; 0/1 target</td><td class="n">0.306</td><td class="n">0.795</td><td class="n">0.509</td><td class="n">0.466</td><td class="n">0.295</td><td class="n"><b>0.793</b></td><td class="n">0.440</td><td class="n">0.421</td></tr>
-<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n">0.156</td><td class="n">0.716</td><td class="n">0.361</td><td class="n">0.311</td><td class="n">0.125</td><td class="n">0.705</td><td class="n">0.279</td><td class="n">0.243</td></tr>
-</tbody>
-<tbody>
-<tr class="group"><th colspan="10" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">PromptCASL</td><td class="what">Line omics; pathways; BiomedBERT prompt</td><td class="n">0.238</td><td class="n">0.778</td><td class="n">0.447</td><td class="n">0.400</td><td class="n">0.202</td><td class="n">0.775</td><td class="n">0.406</td><td class="n">0.340</td></tr>
-<tr><td class="name">MuSL</td><td class="what">Single-cell expression of the two genes</td><td class="n">0.206</td><td class="n">0.770</td><td class="n">0.430</td><td class="n">0.379</td><td class="n">0.184</td><td class="n">0.758</td><td class="n">0.343</td><td class="n">0.313</td></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="what">Paralogs; predicted GeneEffect</td><td class="n">0.240</td><td class="n">0.665</td><td class="n">0.395</td><td class="n">0.396</td><td class="n">0.232</td><td class="n">0.646</td><td class="n">0.378</td><td class="n">0.378</td></tr>
-<tr><td class="name">SLMGAE</td><td class="what">Gene graphs</td><td class="n">0.143</td><td class="n">0.672</td><td class="n">0.354</td><td class="n">0.319</td><td class="n">0.117</td><td class="n">0.659</td><td class="n">0.310</td><td class="n">0.261</td></tr>
-<tr><td class="name">KG4SL</td><td class="what">Knowledge graph</td><td class="n">0.107</td><td class="n">0.650</td><td class="n">0.309</td><td class="n">0.269</td><td class="n">0.107</td><td class="n">0.675</td><td class="n">0.285</td><td class="n">0.246</td></tr>
-<tr><td class="name">MVGCN-iSL</td><td class="what">Line omics; predicted GeneEffect; gene graphs</td><td class="n">0.082</td><td class="n">0.705</td><td class="n">0.306</td><td class="n">0.227</td><td class="n">0.083</td><td class="n">0.736</td><td class="n">0.268</td><td class="n">0.198</td></tr>
-<tr><td class="name">ESM4SL</td><td class="what">Protein sequences (ESM-2)</td><td class="n">0.072</td><td class="n">0.663</td><td class="n">0.276</td><td class="n">0.211</td><td class="n">0.069</td><td class="n">0.656</td><td class="n">0.246</td><td class="n">0.186</td></tr>
-<tr><td class="name">MiT4SL</td><td class="what">Knowledge graph; line-specific graph</td><td class="n">0.021</td><td class="n">0.558</td><td class="n">0.158</td><td class="n">0.129</td><td class="n">0.031</td><td class="n">0.556</td><td class="n">0.161</td><td class="n">0.134</td></tr>
-<tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n">0.012</td><td class="n">0.509</td><td class="n">0.134</td><td class="n">0.131</td><td class="n">0.016</td><td class="n">0.508</td><td class="n">0.113</td><td class="n">0.115</td></tr>
-<tr><td class="name">SLIdR (lineage test)</td><td class="what">Lineage GeneEffect and mutations; predicted if unmeasured</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.111</td><td class="n">0.088</td><td class="n">0.001</td><td class="n">0.498</td><td class="n">0.088</td><td class="n">0.063</td></tr>
-</tbody>
-<tbody>
-<tr class="group"><th colspan="10" scope="rowgroup"><span>Control</span></th></tr>
-<tr><td class="name">Random score</td><td class="what">Random number</td><td class="n">0.008</td><td class="n">0.519</td><td class="n">0.124</td><td class="n">0.092</td><td class="n">0.012</td><td class="n">0.526</td><td class="n">0.097</td><td class="n">0.072</td></tr>
-</tbody>
-</table>
-</div>
-</section>
-
-<section>
 <h2>Objective of the pair loss: the default against its ablations</h2>
-<p class="cap" id="t2"><strong>Table 2.</strong> Five objectives of the pair loss on the same model (trial 39 of the structure search) and the rebuilt benchmark: the mean of the four ranking metrics on all 16 test lines and on the 5 without measured GeneEffect, and the difference from the full soft target on the 16 test lines with a 95% interval over 1,000 paired resamples of the lines. Line means of 3 seeds, higher is better, best in bold. Validation chose each searched coefficient inside its own study (<a href="docs/04-sl-ranking-protocol.md">SL protocol §25</a>).</p>
+<p class="cap" id="t2"><strong>Table 2.</strong> Five objectives of the pair loss on the same model (trial 39 of the structure search) and the rebuilt benchmark: the mean of the four ranking metrics on all 16 test lines, and the difference from the full soft target on the 16 test lines with a 95% interval over 1,000 paired resamples of the lines. Line means of 3 seeds, higher is better, best in bold. Validation chose each searched coefficient inside its own study (<a href="docs/04-sl-ranking-protocol.md">SL protocol §25</a>).</p>
 <div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
 <table>
-<colgroup><col style="width:27%"><col style="width:31%"><col span="2" style="width:11%"><col style="width:20%"></colgroup>
-<thead><tr><th scope="col" class="name">Objective</th><th scope="col">What the loss reads</th><th scope="col" class="n">Mean of four,<br>16 test lines</th><th scope="col" class="n">Mean of four,<br>5 test lines</th><th scope="col" class="n">Minus full soft target,<br>16 test lines</th></tr></thead>
+<colgroup><col style="width:27%"><col style="width:31%"><col style="width:16%"><col style="width:26%"></colgroup>
+<thead><tr><th scope="col" class="name">Objective</th><th scope="col">What the loss reads</th><th scope="col" class="n">Mean of four,<br>16 test lines</th><th scope="col" class="n">Minus full soft target,<br>16 test lines</th></tr></thead>
 <tbody>
-<tr class="ours"><td class="name">Evidence-weighted BCE (default)</td><td class="what">0/1 label; a not-SL row weighted by its score's percentile, a = 1.959</td><td class="n"><b>0.547</b></td><td class="n">0.491</td><td class="n">+0.003 [−0.007, +0.013]</td></tr>
-<tr><td class="name">Full soft target (ablation; the earlier objective)</td><td class="what">A soft target from the score's percentile in place of the 0/1 label, both classes</td><td class="n">0.544</td><td class="n"><b>0.502</b></td><td class="n">—</td></tr>
-<tr><td class="name">Cross-entropy plus ordinal term (ablation)</td><td class="what">0/1 label; a term that orders rows of one class by their score, λ = 0.128</td><td class="n">0.544</td><td class="n">0.496</td><td class="n">+0.000 [−0.007, +0.009]</td></tr>
-<tr><td class="name">Asymmetric soft target (ablation)</td><td class="what">1 for an SL row; a soft target from the score for a not-SL row, a = 1.838</td><td class="n">0.544</td><td class="n">0.492</td><td class="n">+0.000 [−0.010, +0.011]</td></tr>
-<tr><td class="name">Hard cross-entropy (ablation)</td><td class="what">0/1 label alone</td><td class="n">0.543</td><td class="n">0.489</td><td class="n">−0.001 [−0.013, +0.011]</td></tr>
+<tr class="ours"><td class="name">Evidence-weighted BCE (default)</td><td class="what">0/1 label; a not-SL row weighted by its score's percentile, a = 1.959</td><td class="n"><b>0.547</b></td><td class="n">+0.003 [−0.007, +0.013]</td></tr>
+<tr><td class="name">Full soft target (ablation; the earlier objective)</td><td class="what">A soft target from the score's percentile in place of the 0/1 label, both classes</td><td class="n">0.544</td><td class="n">—</td></tr>
+<tr><td class="name">Cross-entropy plus ordinal term (ablation)</td><td class="what">0/1 label; a term that orders rows of one class by their score, λ = 0.128</td><td class="n">0.544</td><td class="n">+0.000 [−0.007, +0.009]</td></tr>
+<tr><td class="name">Asymmetric soft target (ablation)</td><td class="what">1 for an SL row; a soft target from the score for a not-SL row, a = 1.838</td><td class="n">0.544</td><td class="n">+0.000 [−0.010, +0.011]</td></tr>
+<tr><td class="name">Hard cross-entropy (ablation)</td><td class="what">0/1 label alone</td><td class="n">0.543</td><td class="n">−0.001 [−0.013, +0.011]</td></tr>
 </tbody>
 </table>
 </div>
-<p class="muted">The evidence-weighted BCE became the default after this comparison, for its rationale: it keeps the experimental 0/1 labels and uses the quantitative evidence of the screen only to lower the weight of uncertain negatives. Validation did not choose it among the five objectives (its validation mean is the fourth of five), and no difference in this table is statistically significant: the intervals include zero, and a test difference of about 0.02 between two arms is training noise. The 5 test lines decide nothing.</p>
+<p class="muted">The evidence-weighted BCE became the default after this comparison, for its rationale: it keeps the experimental 0/1 labels and uses the quantitative evidence of the screen only to lower the weight of uncertain negatives. Validation did not choose it among the five objectives (its validation mean is the fourth of five), and no difference in this table is statistically significant: the intervals include zero, and a test difference of about 0.02 between two arms is training noise.</p>
 </section>
 
 <section>
@@ -214,6 +198,7 @@ td b { color: var(--accent); }
 </div>
 </section>
 
+</details>
 </main>
 </body>
 </html>

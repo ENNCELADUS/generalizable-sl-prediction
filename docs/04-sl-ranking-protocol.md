@@ -47,7 +47,7 @@ on the training side; do not compare validation or test scores across it or acro
      ranking (replaced recall at 10% FPR on 2026-12-02).
 - **Arm-comparison score:** `four_metric_mean`, the plain mean of the four metrics per line, compared between arms via
   a 95% paired line bootstrap (`paired_differences`, harness Tables 5 and 8).
-- **Two test sets** (reported in `model-status.html` Table 1 and harness Table 7):
+- **Test reporting**. Table 1 in `model-status.html` shows all 20 lines only. Harness Table 7 includes both sets.
   1. **All test lines** (20 lines).
   2. **Test lines without measured GeneEffect** (3 lines: MeWo, MP41, SK-MEL-5 — a subset of the 20).
      Reported, and it decides nothing (§3).
