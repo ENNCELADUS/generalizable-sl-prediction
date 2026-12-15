@@ -963,13 +963,14 @@ def markdown(strata: pd.DataFrame, summary: pd.DataFrame) -> str:
                 if arm in part.index
             )
             lines += [
-                f"Table {number}. {title}, {names[protocol]}, mean over "
-                f"{int(part['lines'].max())} lines. {reference}. Gain: V plus "
-                "response minus V. Gap: V plus response minus V plus the response of "
-                "another gene.", "",
-                "| Response | Alone | Static + response | V + response "
-                "| V + shuffled | Gain over V | Gap to shuffle |",
-                "|---|---|---|---|---|---|---|",
+                f"Table {number}. {title}, {names[protocol]}, mean over the lines "
+                f"with the arm (of {int(part['lines'].max())}). On all of them: "
+                f"{reference}. Lines: those with V plus response; V, same lines: V on "
+                "them. Gain: V plus response minus V. Gap: V plus response minus V "
+                "plus the response of another gene.", "",
+                "| Response | Lines | Alone | Static + response | V, same lines "
+                "| V + response | V + shuffled | Gain over V | Gap to shuffle |",
+                "|---|---|---|---|---|---|---|---|---|",
             ]  # fmt: skip
             number += 1
             for setting in dict.fromkeys(over["setting"]):
@@ -989,8 +990,11 @@ def markdown(strata: pd.DataFrame, summary: pd.DataFrame) -> str:
                         text += f" [{low:+.3f}, {part.loc[arm, f'{column}_high']:+.3f}]"
                     return text
 
+                with_response = part.loc[f"V+{setting}"]
+                same = with_response[value] - with_response[f"{value}_gain"]
                 lines.append(
-                    f"| {setting} | {cell(setting)} | {cell(f'static+{setting}')} | "
+                    f"| {setting} | {int(with_response['lines'])} | {cell(setting)} | "
+                    f"{cell(f'static+{setting}')} | {same:.3f} | "
                     f"{cell(f'V+{setting}')} | {cell(f'V+shuffled:{setting}')} | "
                     f"{cell(f'V+{setting}', f'{value}_gain')} | "
                     f"{cell(f'V+{setting}', f'{value}_gap')} |"
