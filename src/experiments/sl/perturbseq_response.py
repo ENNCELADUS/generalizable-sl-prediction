@@ -218,6 +218,10 @@ def reliability(group: Group) -> pd.DataFrame:
     return table
 
 
+#: the last (group, fit and siblings, signal): the settings of a fold share one signal
+_LAST: list = []
+
+
 def _line_signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray | None, int]:
     covariances = []
     for a, b in zip(group.half_a, group.half_b):
@@ -241,15 +245,20 @@ def signal(group: Group, fit: np.ndarray) -> tuple[np.ndarray, int]:
     covariance is that of each line of the source (``group`` and its ``siblings``,
     centred inside the line), the lines with equal weights; a sibling's profile of a
     target that ``fit`` leaves out is left out."""
+    key = (fit.tobytes(), tuple(id(other) for other in group.siblings))
+    if _LAST and _LAST[0] is group and _LAST[1] == key:
+        return _LAST[2]
     held = set(group.targets[~fit])
     lines = [_line_signal(group, fit)] + [
         _line_signal(other, ~np.isin(other.targets, list(held)))
         for other in group.siblings
     ]
     found = [covariance for covariance, _ in lines if covariance is not None]
-    if not found:
-        return np.full(len(group.genes), np.nan), 0
-    return np.mean(found, axis=0), sum(support for _, support in lines)
+    result = (np.full(len(group.genes), np.nan), 0)
+    if found:
+        result = (np.mean(found, axis=0), sum(support for _, support in lines))
+    _LAST[:] = [group, key, result]
+    return result
 
 
 def shrunk_half_correlation(group: Group) -> np.ndarray:
