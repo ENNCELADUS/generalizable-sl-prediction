@@ -5,8 +5,8 @@
 `src/data/builders/perturbseq_readers.py`. **Output (H20 only):** `data/perturbseq/v1/`. Commands: `hpc/README.md`
 ("Perturb-seq collection").
 
-Public genetic Perturb-seq data (CRISPRi, CRISPRa, CRISPR cutting, Cas13d) in one form, for the SL work. Data
-preparation only: no SL benchmark, model or training code reads it yet.
+Public genetic Perturb-seq data (CRISPRi, CRISPRa, CRISPR cutting, Cas13d) in one form, for the SL work. No
+training code reads it. The Perturb-seq probe (`src/experiments/sl/perturbseq_probe.py`) reads `responses/`.
 
 ## Layout
 
@@ -17,6 +17,7 @@ preparation only: no SL benchmark, model or training code reads it yet.
 | `datasets.csv`, `coverage.md` | One row for each dataset: cells by class, target sets, pairs, median cells per profile, median target change; coverage by cell line. |
 | `perturbations.parquet` | The pseudobulk `obs` of every dataset (one table of all profiles). |
 | `source_checksums.csv` | MD5 and SHA-256 of every source file; a published MD5 must match. |
+| `responses/<dataset>/` | Per-population sums for the response and its noise (`src/data/builders/build_perturbseq_responses.py`). A population is the control cells, or the cells of one single target and target modality, of one line and condition (guide QC passed, guides pooled, five-cell minimum for a target). `populations.parquet` (cells, batches, guides, batches shared with the control, cells in the first half of each split), `genes.parquet`, `sum_log.npy` and `sumsq_log.npy` (`log1p` of the counts normalized to 10,000), `sum_norm.npy` and `sumsq_norm.npy` (normalized counts), `half_log.npy` (five seeded splits of each population into two disjoint halves, balanced by batch and guide: the sum of the first half), `manifest.json` (written last). |
 
 ## Standard columns
 

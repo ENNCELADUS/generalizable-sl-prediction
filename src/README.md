@@ -6,6 +6,7 @@
 | Predict GeneEffect | [Linear model](linear_model/), [stage one](experiments/stage_one/) |
 | Rank SL pairs | [Training and scoring](experiments/sl/embedding.py), [model](model/sl_embedding.py), [baselines](experiments/sl/benchmark_baselines.py) |
 | Sample stage two with CM-MIS | [sampler](data/cm_mis.py), [loss](training/cm_mis.py), [diagnostics](experiments/sl/cm_mis_monitor.py), [budget search](experiments/sl/cm_mis_search.py) and its [report](experiments/sl/cm_mis_report.py), [run log and W&B](experiments/sl/tracking.py) |
+| Probe measured Perturb-seq responses | [Response sums](data/builders/build_perturbseq_responses.py), [response and noise](experiments/sl/perturbseq_response.py), [stage-one vectors](experiments/sl/stage_one_vectors.py), [probe](experiments/sl/perturbseq_probe.py) |
 | Compare runs | [Seed reports](experiments/sl/late_fusion.py), [registry](experiments/registry/) |
 
 Use module docstrings for details and [the runbook](../hpc/README.md) for commands.

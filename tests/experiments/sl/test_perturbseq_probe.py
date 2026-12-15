@@ -165,7 +165,8 @@ def test_a_run_finds_the_response_signal_and_not_its_shuffle(tmp_path, monkeypat
         )
     screens = pd.read_parquet(out / "screens.parquet")
     assert set(screens["list_id"]) == {"S:1", "S:2"}
-    assert screens["arm"].nunique() == 2 + 2 * (3 + probe.SHUFFLES)
+    assert screens["arm"].nunique() == 2 + 2 * (3 + probe.SHUFFLES) + 1
+    assert stratum["driver_rows"] == 0  # no target of the world is a readout gene
     assert "Table 2. four-metric mean, held pairs" in (out / "probe.md").read_text()
 
 
@@ -181,3 +182,24 @@ def test_the_config_loads_and_a_missing_key_is_refused(tmp_path):
     (tmp_path / "c.yaml").write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match="missing=\\['vectors'\\]"):
         probe.load_config(tmp_path / "c.yaml")
+
+
+def test_the_driver_blocks_take_the_own_target_out_before_the_components(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(probe, "STATIC_RANK", 3)
+    build(tmp_path, targets=40)
+    (group,) = load_groups(tmp_path)
+    group.genes = np.array(["T00", "T01", *group.genes[2:]])  # two measured targets
+    make = probe.driver_blocks(
+        group, np.zeros((40, 4), np.float32), torch.device("cpu")
+    )
+    blocks, _ = make(np.ones(40, dtype=bool))
+    change = blocks["target_change"][:, 0].numpy()
+    assert change[0] == group.response[0, 0] and change[1] == group.response[1, 1]
+    assert (change[2:] == 0).all()
+    moved = (blocks["pcs"] - blocks["pcs_without_target"]).abs().sum(dim=1)
+    assert moved[:2].min() > 0
+    assert torch.allclose(
+        blocks["magnitude"][:, 0], torch.from_numpy(group.response).norm(dim=1)
+    )

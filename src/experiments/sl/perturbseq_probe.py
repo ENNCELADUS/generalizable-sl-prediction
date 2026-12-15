@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -258,6 +258,16 @@ def name_of(group: Group) -> str:
     )
 
 
+def common_cosine(group: Group) -> np.ndarray:
+    """The cosine of each profile with the mean response of the stratum (the measure
+    of the common effect of Systema)."""
+    response = group.response.astype(np.float64)
+    mean = response.mean(axis=0)
+    norms = np.linalg.norm(response, axis=1) * np.linalg.norm(mean)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return response @ mean / norms
+
+
 def noise_summary(group: Group) -> dict[str, Any]:
     """The reliability of a stratum's profiles, on all its profiles (a description:
     no reader reads it)."""
@@ -282,6 +292,7 @@ def noise_summary(group: Group) -> dict[str, Any]:
         "median_target_change": float(table["target_change"].median()),
         "targets_measured_as_output": int(table["target_change"].notna().sum()),
         "constant_profiles": int((group.response.std(axis=1) == 0).sum()),
+        "median_cosine_to_mean_response": float(np.nanmedian(common_cosine(group))),
         "signal_support": support,
         "genes_with_positive_signal": int((np.nan_to_num(covariance) > 0).sum()),
         "profiles_without_control_in_batch": int(
@@ -321,72 +332,155 @@ def fold_blocks(
     return blocks, records
 
 
-def probe_stratum(
+#: an arm: its name, its input blocks, and whether its last block is read from
+#: another gene (``SHUFFLES`` arms, ``<name>:<i>``)
+Arm = tuple[str, tuple[str, ...], bool]
+#: the fit profiles of a fold -> its blocks (profiles x width) and their records
+BlockMaker = Callable[
+    [np.ndarray], tuple[dict[str, torch.Tensor], list[dict[str, Any]]]
+]
+COMMON = "raw_minus_common"
+
+
+def main_arms(settings: Sequence[str]) -> list[Arm]:
+    """The arm matrix of the design, and ``V`` plus the raw response less the mean
+    response of the fit profiles (the common effect)."""
+    arms: list[Arm] = [("V", ("V",), False), ("static", ("static",), False)]
+    for name in settings:
+        arms += [
+            (name, (name,), False),
+            (f"static+{name}", ("static", name), False),
+            (f"V+{name}", ("V", name), False),
+            (f"V+shuffled:{name}", ("V", name), True),
+        ]
+    return [*arms, (f"V+{COMMON}", ("V", COMMON), False)]
+
+
+#: what drove the K-562 result: the two scalars of a profile and its components
+DRIVER_ARMS: list[Arm] = [
+    ("V", ("V",), False),
+    ("V+magnitude", ("V", "magnitude"), False),
+    ("V+target_change", ("V", "target_change"), False),
+    ("V+scalars", ("V", "magnitude", "target_change"), False),
+    ("V+pcs", ("V", "pcs"), False),
+    ("V+scalars+pcs", ("V", "magnitude", "target_change", "pcs"), False),
+    ("V+pcs_without_target", ("V", "pcs_without_target"), False),
+]
+
+
+def learned_vectors(group: Group, line: str, cohort: Cohort) -> np.ndarray:
+    """``V`` of each target of the stratum in ``line`` (zero: no vector)."""
+    at = np.array([cohort.genes.get(g, -1) for g in group.targets])
+    vectors = np.zeros((len(at), cohort.vectors.shape[2]), dtype=np.float32)
+    vectors[at >= 0] = cohort.vectors[cohort.lines[line]][at[at >= 0]]
+    return vectors
+
+
+def main_blocks(
     group: Group,
     line: str,
-    rows: pd.DataFrame,
     cohort: Cohort,
     settings: Sequence[str],
     device: torch.device,
-) -> dict[str, Any]:
-    """Every reader fit of one stratum on ``rows`` (the labelled genetic SL rows of
-    its line with both genes covered, in stored order). Returns ``pooled`` (protocol
-    -> arm -> the out-of-fold probability of each row, NaN where none), ``folds``
-    (protocol -> fold -> arm -> the same of that fold alone), the block records and
-    the fits that could not be made."""
-    targets = pd.Index(group.targets)
+) -> BlockMaker:
     at = np.array([cohort.genes.get(g, -1) for g in group.targets])
     in_vocabulary = at >= 0
-    vectors = np.zeros((len(targets), cohort.vectors.shape[2]), dtype=np.float32)
-    vectors[in_vocabulary] = cohort.vectors[cohort.lines[line]][at[in_vocabulary]]
     static = {
         name: np.where(in_vocabulary[:, None], values[np.maximum(at, 0)], 0.0)
         for name, values in cohort.sources.items()
     }
-    learned = torch.from_numpy(vectors).to(device)
-    a, b = targets.get_indexer(rows["gene_a"]), targets.get_indexer(rows["gene_b"])
-    label = rows["label"].to_numpy()
-    endpoint = np.zeros(len(targets), dtype=bool)
+    learned = torch.from_numpy(learned_vectors(group, line, cohort)).to(device)
+
+    def make(fit: np.ndarray) -> tuple[dict[str, torch.Tensor], list[dict[str, Any]]]:
+        blocks, records = fold_blocks(
+            group, fit, static, in_vocabulary, settings, device
+        )
+        common = group.response - group.response[fit].mean(axis=0)
+        return {
+            "V": learned,
+            COMMON: torch.from_numpy(common).to(device),
+            **blocks,
+        }, records
+
+    return make
+
+
+def driver_blocks(
+    group: Group, learned: np.ndarray, device: torch.device
+) -> BlockMaker:
+    """The blocks of ``DRIVER_ARMS``: the L2 norm of a profile, the change of its own
+    target, ``STATIC_RANK`` response PCs, and the PCs of the response with the
+    own-target coordinate at the control's value, 0."""
+    own, rows = group.own, np.arange(len(group.targets))
+    measured = own >= 0
+    change = np.where(measured, group.response[rows, np.maximum(own, 0)], 0.0)
+    without = group.response.copy()
+    without[rows[measured], own[measured]] = 0.0
+    fixed = {
+        "V": learned,
+        "magnitude": np.linalg.norm(group.response, axis=1, keepdims=True),
+        "target_change": change[:, None].astype(np.float32),
+    }
+
+    def make(fit: np.ndarray) -> tuple[dict[str, torch.Tensor], list[dict[str, Any]]]:
+        parts = dict(fixed)
+        for name, values in (("pcs", group.response), ("pcs_without_target", without)):
+            scores = principal_components(values, fit, STATIC_RANK)
+            if scores is not None:
+                parts[name] = scores
+        return {k: torch.from_numpy(v).to(device) for k, v in parts.items()}, []
+
+    return make
+
+
+def probe_rows(
+    count: int,
+    a: np.ndarray,
+    b: np.ndarray,
+    label: np.ndarray,
+    list_id: np.ndarray,
+    make_blocks: BlockMaker,
+    arms: Sequence[Arm],
+    device: torch.device,
+) -> dict[str, Any]:
+    """Every reader fit of the ``arms`` on rows of one line: ``a`` and ``b`` are the
+    profiles (of ``count``) of each row's genes, in stored order. Returns ``pooled``
+    (protocol -> arm -> the out-of-fold probability of each row, NaN where none),
+    ``folds`` (protocol -> fold -> arm -> the same of that fold alone), the block
+    records, the fits that could not be made and how often each row was held."""
+    endpoint = np.zeros(count, dtype=bool)
     endpoint[a] = endpoint[b] = True
-    screens = {k: np.asarray(v) for k, v in rows.groupby("list_id").indices.items()}
-    row_fold, gene_fold = (
-        pair_folds(rows["gene_a"], rows["gene_b"]),
-        gene_folds(len(targets)),
-    )
-    everything = np.ones(len(targets), dtype=bool)
-    out: dict[str, Any] = {"pooled": {}, "folds": {}, "blocks": [], "missing": []}
+    screens = {
+        k: np.asarray(v) for k, v in pd.Series(list_id).groupby(list_id).indices.items()
+    }
+    gene_a, gene_b = a.astype(str), b.astype(str)
+    row_fold, gene_fold = pair_folds(gene_a, gene_b), gene_folds(count)
+    out: dict[str, Any] = {
+        "pooled": {}, "folds": {}, "blocks": [], "missing": [], "times_held": {}
+    }  # fmt: skip
     for protocol in PROTOCOLS:
         total: dict[str, np.ndarray] = {}
-        count: dict[str, np.ndarray] = {}
+        times: dict[str, np.ndarray] = {}
         out["folds"][protocol] = []
         shared = None
-        if protocol == "pairs":  # no gene is held: one set of transforms
-            shared = fold_blocks(
-                group, everything, static, in_vocabulary, settings, device
-            )
         for fold in range(FOLDS):
             held_gene, held_row = held(protocol, fold, row_fold, gene_fold, a, b)
-            if protocol == "pairs":
-                blocks, records = shared
-            else:
-                blocks, records = fold_blocks(
-                    group, ~held_gene, static, in_vocabulary, settings, device
-                )
             # held pairs: one set of transforms and of shuffles for the five folds
             own_fold = fold if protocol == "genes" else None
-            if protocol == "genes" or fold == 0:
+            if shared is None or protocol == "genes":
+                shared = make_blocks(~held_gene)
                 out["blocks"] += [
                     {"protocol": protocol, "fold": own_fold, **record}
-                    for record in records
+                    for record in shared[1]
                 ]
-            blocks = {"V": learned, **blocks}
+            blocks = shared[0]
             seed = (SEED, PROTOCOLS.index(protocol), own_fold or 0)
             sources = [
                 shuffled_source(endpoint, held_gene, (*seed, i))
                 for i in range(SHUFFLES)
             ]
             scores: dict[str, np.ndarray] = {}
-            for list_id, index in screens.items():
+            for name, index in screens.items():
                 fit = ~held_row[index]
                 reason = None
                 if fit.all():
@@ -395,71 +489,66 @@ def probe_stratum(
                     reason = "one class in the fit rows"
                 if reason:
                     out["missing"].append(
-                        {"protocol": protocol, "fold": fold, "list_id": list_id,
+                        {"protocol": protocol, "fold": fold, "list_id": name,
                          "reason": reason, "rows": int((~fit).sum())}
                     )  # fmt: skip
                     continue
-                ia, ib = (
-                    torch.from_numpy(a[index]).to(device),
-                    torch.from_numpy(b[index]).to(device),
-                )
+                cache: dict[str, torch.Tensor] = {}
+
+                def phi(block: str, source: np.ndarray | None = None) -> torch.Tensor:
+                    """The pair features of a block; a small block of the genes
+                    themselves is kept for the next arm."""
+                    if source is None and block in cache:
+                        return cache[block]
+                    ia, ib = a[index], b[index]
+                    if source is not None:
+                        ia, ib = np.maximum(source[ia], 0), np.maximum(source[ib], 0)
+                    values = pair_features(
+                        blocks[block],
+                        torch.from_numpy(ia).to(device),
+                        torch.from_numpy(ib).to(device),
+                    )
+                    if source is None and values.shape[1] <= 1024:
+                        cache[block] = values
+                    return values
 
                 def score(
-                    arm: str,
-                    parts: Sequence[torch.Tensor],
-                    usable: np.ndarray | None = None,
+                    arm: str, parts: Sequence[torch.Tensor], usable: np.ndarray
                 ) -> None:
-                    x = (
-                        torch.cat(list(parts), dim=1)
-                        if len(parts) > 1
-                        else parts[0].clone()
-                    )
-                    use = fit if usable is None else fit & usable
-                    if use.sum() == 0 or len(np.unique(label[index][use])) < 2:
+                    use = fit & usable
+                    if len(np.unique(label[index][use])) < 2:
                         return
-                    probability = reader_scores(x, label[index], use)
-                    keep = ~fit if usable is None else ~fit & usable
-                    scores.setdefault(arm, np.full(len(rows), np.nan))[index[keep]] = (
+                    probability = reader_scores(
+                        torch.cat(list(parts), dim=1), label[index], use
+                    )
+                    keep = ~fit & usable
+                    scores.setdefault(arm, np.full(len(label), np.nan))[index[keep]] = (
                         probability[keep]
                     )
 
-                phi_v = pair_features(blocks["V"], ia, ib)
-                score("V", [phi_v])
-                phi_static = None
-                if "static" in blocks:
-                    phi_static = pair_features(blocks["static"], ia, ib)
-                    score("static", [phi_static])
-                for name in settings:
-                    if name not in blocks:
+                every = np.ones(len(index), dtype=bool)
+                for arm, names, shuffled in arms:
+                    if any(block not in blocks for block in names):
                         continue
-                    phi = pair_features(blocks[name], ia, ib)
-                    score(name, [phi])
-                    if phi_static is not None:
-                        score(f"static+{name}", [phi_static, phi])
-                    score(f"V+{name}", [phi_v, phi])
-                    del phi
+                    if not shuffled:
+                        score(arm, [phi(block) for block in names], every)
+                        continue
                     for i, source in enumerate(sources):
-                        sa, sb = source[a[index]], source[b[index]]
-                        usable = (sa >= 0) & (sb >= 0)
-                        phi = pair_features(
-                            blocks[name],
-                            torch.from_numpy(np.maximum(sa, 0)).to(device),
-                            torch.from_numpy(np.maximum(sb, 0)).to(device),
-                        )
-                        score(f"V+shuffled:{name}:{i}", [phi_v, phi], usable)
-                        del phi
+                        usable = (source[a[index]] >= 0) & (source[b[index]] >= 0)
+                        parts = [phi(block) for block in names[:-1]]
+                        score(f"{arm}:{i}", [*parts, phi(names[-1], source)], usable)
             out["folds"][protocol].append(scores)
+            log.info("%s fold %d: %d arms scored", protocol, fold, len(scores))
             for arm, values in scores.items():
                 seen = np.isfinite(values)
-                total.setdefault(arm, np.zeros(len(rows)))[seen] += values[seen]
-                count.setdefault(arm, np.zeros(len(rows)))[seen] += 1
+                total.setdefault(arm, np.zeros(len(label)))[seen] += values[seen]
+                times.setdefault(arm, np.zeros(len(label)))[seen] += 1
         with np.errstate(invalid="ignore"):
-            out["pooled"][protocol] = {arm: total[arm] / count[arm] for arm in total}
-        out.setdefault("times_held", {})[protocol] = (
-            np.bincount(count["V"].astype(int), minlength=3).tolist()
-            if "V" in count
-            else []
-        )
+            out["pooled"][protocol] = {arm: total[arm] / times[arm] for arm in total}
+        if "V" in times:
+            out["times_held"][protocol] = np.bincount(
+                times["V"].astype(int), minlength=3
+            ).tolist()
     return out
 
 
@@ -643,6 +732,34 @@ def stratum_rows(
     return rows, screens, counts
 
 
+def write_scores(
+    out: Path,
+    prefix: str,
+    rows: pd.DataFrame,
+    result: Mapping[str, Any],
+    tags: Mapping[str, str],
+) -> None:
+    """``<prefix>screens.parquet`` (the pooled out-of-fold scores) and
+    ``<prefix>folds.parquet`` (each fold alone) of the fits of ``result``."""
+    write_parquet(
+        out / f"{prefix}screens.parquet",
+        pd.concat(
+            [screen_table(rows, result["pooled"][p]).assign(**tags, protocol=p)
+             for p in PROTOCOLS],
+            ignore_index=True,
+        ),
+    )  # fmt: skip
+    write_parquet(
+        out / f"{prefix}folds.parquet",
+        pd.concat(
+            [screen_table(rows, scores).assign(**tags, protocol=p, fold=fold)
+             for p in PROTOCOLS
+             for fold, scores in enumerate(result["folds"][p])],
+            ignore_index=True,
+        ),
+    )  # fmt: skip
+
+
 def run_stratum(
     group: Group,
     cohort: Cohort,
@@ -676,7 +793,17 @@ def run_stratum(
             log.info(
                 "%s: %d rows, %d screens", name, len(rows), record["probe_screens"]
             )
-            result = probe_stratum(group, line, rows, cohort, settings, device)
+            targets = pd.Index(group.targets)
+            a, b = (
+                targets.get_indexer(rows["gene_a"]),
+                targets.get_indexer(rows["gene_b"]),
+            )
+            label, tags = rows["label"].to_numpy(), {"stratum": name, "model_id": line}
+            result = probe_rows(
+                len(targets), a, b, label, rows["list_id"].to_numpy(),
+                main_blocks(group, line, cohort, settings, device),
+                main_arms(settings), device,
+            )  # fmt: skip
             for protocol, times in result["times_held"].items():
                 record |= {
                     f"rows_held_{k}_times_{protocol}": n for k, n in enumerate(times)
@@ -687,31 +814,27 @@ def run_stratum(
             pd.DataFrame(result["missing"]).assign(stratum=name).to_csv(
                 out / "missing_fits.csv", index=False
             )
-            tags = {"stratum": name, "model_id": line}
-            write_parquet(
-                out / "screens.parquet",
-                pd.concat(
-                    [screen_table(rows, result["pooled"][p]).assign(**tags, protocol=p)
-                     for p in PROTOCOLS],
-                    ignore_index=True,
-                ),
-            )  # fmt: skip
-            write_parquet(
-                out / "folds.parquet",
-                pd.concat(
-                    [screen_table(rows, scores).assign(**tags, protocol=p, fold=fold)
-                     for p in PROTOCOLS
-                     for fold, scores in enumerate(result["folds"][p])],
-                    ignore_index=True,
-                ),
-            )  # fmt: skip
+            write_scores(out, "", rows, result, tags)
             write_npz(
                 out / "predictions.npz",
                 **{c: rows[c].to_numpy(str) for c in ("list_id", "gene_a", "gene_b")},
-                label=rows["label"].to_numpy(),
+                label=label,
                 **{f"{p}/{arm}": values.astype(np.float32)
                    for p in PROTOCOLS for arm, values in result["pooled"][p].items()},
             )  # fmt: skip
+            # the driver arms, on the rows whose two targets are measured as outputs
+            own = group.own
+            both = (own[a] >= 0) & (own[b] >= 0)
+            record["driver_rows"] = int(both.sum())
+            if len(np.unique(label[both])) == 2:
+                part = rows[both].reset_index(drop=True)
+                result = probe_rows(
+                    len(targets), a[both], b[both], label[both],
+                    part["list_id"].to_numpy(),
+                    driver_blocks(group, learned_vectors(group, line, cohort), device),
+                    DRIVER_ARMS, device,
+                )  # fmt: skip
+                write_scores(out, "drivers_", part, result, tags)
     write_json(out / "record.json", record)
     log.info("%s: %s", name, role)
 
@@ -771,6 +894,11 @@ def write_report(config: Mapping[str, Any], out: Path, settings: Sequence[str]) 
     summary = (
         summarize(screens, folds, config["bootstrap"]) if len(screens) else screens
     )
+    drivers = gathered("drivers_screens.parquet")
+    if len(drivers):
+        summarize(
+            drivers, gathered("drivers_folds.parquet"), config["bootstrap"]
+        ).to_csv(out / "drivers.csv", index=False)
     inventory(config, built).to_csv(out / "inventory.csv", index=False)
     strata.to_csv(out / "strata.csv", index=False)
     for name in ("coverage.csv", "representations.csv", "missing_fits.csv"):
