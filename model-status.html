@@ -86,27 +86,27 @@ td b { color: var(--accent); }
 
 <header>
 <h1>SL benchmark: our models against the baselines</h1>
-<p class="lead">The contextual gene-embedding model ranks SL pairs in unseen cell lines. These scores are the means of three seeds on all 20 test lines.</p>
+<p class="lead">Stack-Large LoRA ranks SL pairs in unseen cell lines. These scores are the means of three seeds on all 20 test lines.</p>
 <dl class="keys">
 <div><dt>Normalized AUPRC</dt><dd class="v">0.314</dd></div>
 <div><dt>AUROC</dt><dd class="v">0.822</dd></div>
 <div><dt>Recall @ top 10%</dt><dd class="v">0.555</dd></div>
 <div><dt>NDCG @ top 10%</dt><dd class="v">0.508</dd></div>
 </dl>
-<p class="muted">The <a href="configs/benchmarks/cell_line_sl_split.json">13 December 2026 split</a> has 40 training lines, 17 validation lines and 20 test lines. Training also uses 36 bulk RNA lines with SL labels.</p>
+<p class="muted">The <a href="configs/benchmarks/cell_line_sl_split.json">13 December 2026 split</a> has 76 training lines, 17 validation lines and 20 test lines.</p>
 </header>
 
 <section>
 <h2>Model design</h2>
 <figure>
 <a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The default contextual gene-embedding model: frozen gene sources and the mean Stack-Large cell embedding, with a rank-8 LoRA that trains in stage two, fused by a conditional adapter into a 256-wide gene-in-line embedding in stage one, and a two-part linear pair head in stage two."></a>
-<figcaption><strong>Figure 1.</strong> Earlier contextual gene-embedding model (<a href="docs/04-sl-ranking-protocol.md">SL protocol §26</a>). <strong>a</strong>, Frozen gene sources give the gene vector u<sub>g</sub> (256 values). The mean Stack-Large cell embedding of the line (1,600 values; 32 offset-aligned pseudo-cells for a bulk-only line, no basal mean token) goes through a 1,600 → 1,024 → 256 map into the basal state h(c). A conditional adapter fuses them into V(g,c) (256 values), pretrained on GeneEffect. A LoRA of rank 8 on Stack-Large trains in the whole-model phase of stage two; the base weights stay frozen. <strong>b</strong>, A two-part linear pair head sums a pair part, read from the model with no cells, and a line part, the change that the cells of line c make. <strong>c</strong>, Held-out lines and metrics for the earlier 16-line split.</figcaption>
+<figcaption><strong>Figure 1.</strong> Stack-Large LoRA (<a href="docs/04-sl-ranking-protocol.md">SL protocol §26</a>). <strong>a</strong>, Frozen gene sources give the gene vector u<sub>g</sub> (256 values). The mean Stack-Large cell embedding of the line (1,600 values; 32 offset-aligned pseudo-cells for a bulk-only line, no basal mean token) goes through a 1,600 → 1,024 → 256 map into the basal state h(c). A conditional adapter fuses them into V(g,c) (256 values), pretrained on GeneEffect. A LoRA of rank 8 on Stack-Large trains in the whole-model phase of stage two; the base weights stay frozen. <strong>b</strong>, A two-part linear pair head sums a pair part, read from the model with no cells, and a line part, the change that the cells of line c make. <strong>c</strong>, Held-out lines and ranking metrics.</figcaption>
 </figure>
 </section>
 
 <section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 20 test lines of the rebuilt benchmark. The first row shows the mean of seeds 0, 1 and 2 for <a href="configs/sl/cm_mis.yaml">trial 17</a>. Bold marks the largest displayed value in each column. The remaining rows use the earlier 16-line split and cannot be compared directly with the first row. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 20 test lines of the rebuilt benchmark. The first row shows the mean of seeds 0, 1 and 2 for <a href="configs/sl/cm_mis.yaml">Stack-Large LoRA</a>. Bold marks the largest displayed value in each column. The remaining rows use the earlier 16-line split and cannot be compared directly with the first row. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table>
 <colgroup><col style="width:24%"><col style="width:32%"><col span="4" style="width:11%"></colgroup>
@@ -114,7 +114,7 @@ td b { color: var(--accent); }
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="6" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA, two-part head</td><td class="what">Gene knowledge; Stack-Large mean cells with a rank-8 LoRA; width 256; adapter; two-part head</td><td class="n">0.314</td><td class="n"><b>0.822</b></td><td class="n"><b>0.555</b></td><td class="n"><b>0.508</b></td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (default)</td><td class="what">Gene knowledge; Stack-Large mean cells with a rank-8 LoRA; width 256; adapter; two-part head</td><td class="n">0.314</td><td class="n"><b>0.822</b></td><td class="n"><b>0.555</b></td><td class="n"><b>0.508</b></td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="6" scope="rowgroup"><span>Other project models · earlier 16-line split</span></th></tr>

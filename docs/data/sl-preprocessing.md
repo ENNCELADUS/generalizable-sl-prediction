@@ -17,7 +17,7 @@
 | Level | Studies | Screens | Cell lines | Rows | SL pairs (positives) | Non-SL pairs (negatives) |
 |:--|--:|--:|--:|--:|--:|--:|
 | Label file (`labels.parquet`) | 62 | 612 | 135 | 8,101,917 | — | — |
-| Benchmark (genetic, two classes, basal profile, split) | — | 466 | 77 | — | 102,667 | 6,940,925 |
+| Benchmark (genetic, two classes, basal profile, split) | 52 | 504 | 113 | 7,199,086 | 109,832 | 7,089,254 |
 
 ## 1. Overview
 
@@ -33,7 +33,7 @@ flowchart LR
   D --> E["HAP1 overlap removal<br/>Billmann 2026"]
   E --> F["labels.parquet<br/>612 screens, 135 lines"]
   F --> G["Screen selection<br/>genetic, two classes"]
-  G --> H["SL split<br/>40 / 17 / 20 lines"]
+  G --> H["SL split<br/>76 / 17 / 20 lines"]
 ```
 
 ## 2. Source data
@@ -142,7 +142,7 @@ examined, with its curation decision.
 
 A line enters the ranking task only if it has a basal profile. The single-cell profiles and their sources are in the
 [single-cell extra lines card](single-cell-atlas-search.md) and the [final split card](cell-line-geneeffect-split.md).
-The default also trains on 36 SL lines that have only bulk RNA (pseudo-cells, [gene-in-line card](gene-in-line-features.md#cell-embedding-cache-of-the-bulk-only-lines-bulk_tx1-2026-12-03)).
+For the conversion of bulk RNA to pseudo-cells, see the [gene-in-line card](gene-in-line-features.md#cell-embedding-cache-of-the-bulk-only-lines-bulk_tx1-2026-12-03).
 The [Perturb-seq card](perturbseq.md) lists the benchmark lines that also have a genetic Perturb-seq screen.
 
 ## 3. Preprocessing of the labels
@@ -259,8 +259,10 @@ hits that a study copied from a group of lines.
 ### 4.2 Classes and lines
 
 A screen stays only if it has both SL and negative pairs (522 of the 570 genetic screens, counted before the split
-and the gene filters). A line stays only if it has a basal profile and at least one kept screen: **77 lines**. Three
-lines with kept screens are dropped:
+and the gene filters). The ranking benchmark retains 113 lines with an expression profile and at least one
+eligible screen. See [Table 1](sl-benchmark-methods.md) for the exclusions.
+
+Examples of lines excluded from the single-cell data follow.
 
 - **T84**: the authors removed it from the deposited single-cell matrix for low quality.
 - **SW837**: only raw reads exist, as a Cas9 cutting control in a 21-line pool.
@@ -279,8 +281,7 @@ after these filters. The counts in this card are before the model-specific gene 
 The SL split is fixed and independent of the stage-one split. The 17 validation and 20 test lines were placed by hand
 ([`sl_split_placements.csv`](../../configs/benchmarks/sl_split_placements.csv); rebuilt 2026-12-13): no Perturb-seq
 line of [`perturbseq_sources.json`](../../configs/data/perturbseq_sources.json) and no line of its patient is held
-out, and the test lines are lines with many SL pairs across lineages. Training, validation and test hold 88.6%, 5.1% and
-6.3% of the kept SL pairs (table below). Every other line of the final split is a training line. All lines of one
+out, and the test lines are lines with many SL pairs across lineages. The table below counts all 113 eligible lines. Every other line of the final split is a training line. All lines of one
 patient are on one side; a held-out line's unscreened patient siblings are excluded (19 lines). The builder fails if a
 held-out line is a Perturb-seq line or of its patient, or if one patient has lines on two sides.
 
@@ -288,17 +289,17 @@ Each line is in one of two groups: **with GeneEffect** (stage one can read its m
 **without GeneEffect**. The results are reported on two test sets: all 20 test lines, and the 3 test lines without
 GeneEffect (MeWo, MP41, SK-MEL-5).
 
-| Side | Lines | Without GeneEffect | Screens | SL pairs | Share of SL pairs | Non-SL pairs |
-|:--|--:|--:|--:|--:|--:|--:|
-| Training | 40 | 5 | 403 | 90,988 | 88.6% | 6,350,118 |
-| Validation | 17 | 5 | 25 | 5,203 | 5.1% | 173,045 |
-| Test | 20 | 3 | 38 | 6,476 | 6.3% | 417,762 |
+| Side | Lines | Screens | SL pairs | Share of SL pairs | Non-SL pairs |
+|:--|--:|--:|--:|--:|--:|
+| Training | 76 | 441 | 98,153 | 89.4% | 6,498,447 |
+| Validation | 17 | 25 | 5,203 | 4.7% | 173,045 |
+| Test | 20 | 38 | 6,476 | 5.9% | 417,762 |
 
 The split of 2026-12-13 moved the Perturb-seq lines (for example HCT 116, RKO, JURKAT, A-375, U-937, 293T, NCI-H1299,
 MIA PaCa-2, HCT-15) to training. Do not compare validation or test scores across this rebuild.
 
 <details>
-<summary><b>Table S2.</b> The 77 lines of the benchmark. "3 of 4" means that the benchmark keeps 3 of the line's 4 screens. Counts are over the kept screens. Every line has a prepared basal profile.</summary>
+<summary><b>Table S2.</b> The 77 lines with single-cell measurements. "3 of 4" means that the benchmark keeps 3 of the line's 4 screens. Counts are over the kept screens. Every line has a prepared basal profile.</summary>
 
 | Line | ID | Lineage | Side | GeneEffect | Screens (kept) | SL pairs | Non-SL pairs | SL fraction (%) | Studies |
 |:--|:--|:--|:--|:--|--:|--:|--:|--:|:--|
@@ -383,11 +384,10 @@ MIA PaCa-2, HCT-15) to training. Do not compare validation or test scores across
 
 ## 6. Use of the labels
 
-Validation and test always use the original binary labels (`label`). The training side can use more than the binary label:
-the default's evidence-weighted binary cross-entropy keeps the binary label and gives a not-SL row less weight when its
-score lies near the SL side of its class in its screen (SL protocol §26), and a row without a usable score has the
-weight 1 ([`row_values.py`](../../src/experiments/sl/row_values.py); objectives and row weights in
-SL protocol §20, §25 and §26). Validation selects the model, and test is scored once (SL protocol §3; metrics and results on the
+Validation and test use the original binary labels (`label`). Stack-Large LoRA uses CM-MIS to compare
+positive and negative rows within each training screen. The loss gives less weight to uncertain negatives.
+A missing score has evidence weight 1 ([SL protocol §26](../04-sl-ranking-protocol.md#26-default-model-2026-12-15)).
+Validation selects the model, and test is scored once (SL protocol §3; metrics and results on the
 [model status page](../../model-status.html)). The metric rules (per screen, then study, line and set) are in
 [the methods text, Section 6](sl-benchmark-methods.md#6-evaluation-metrics).
 

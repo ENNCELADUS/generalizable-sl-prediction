@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2120 955" width="2120" height="955" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
-<title>Contextual gene-embedding model, the default: Stack-Large with a LoRA, conditional adapter, pair head in two parts, evidence-weighted binary cross-entropy</title>
-<!-- The default of configs/sl/default_evidence_weighted_bce.yaml (SL protocol §26; trial 39 of the structure search, §22.2): Stack-Large mean cell embedding (1,600 values; pseudo-cells for bulk-only lines) with a LoRA of rank 8 that trains in the whole-model phase of stage two (§21), cell map RMSNorm, 1,600 -> 1,024 -> 256 with a zero-start last layer, no basal mean token, width 256 for u_g, h(c) and V, conditional adapter V = u_g + A([u_g ; h(c)]), pair head in two parts at the fixed reference (no cells, h = 0), trained on the evidence-weighted binary cross-entropy (in code: score_loss form weighted, scale 1.9593532842199926; §25). -->
+<title>Stack-Large LoRA with the CM-MIS sampler and pairwise loss</title>
+<!-- Default model in configs/sl/cm_mis.yaml (SL protocol §26). -->
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8d93"/></marker>
@@ -161,7 +161,7 @@
   <path d="M1037,610 V574" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
   <rect x="950" y="612" width="175" height="84" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
   <g font-size="21" text-anchor="middle"><text x="1037" y="637" font-weight="700">MSE loss</text><text x="1037" y="661">vs standardised</text><text x="1037" y="684">GeneEffect</text></g>
-  <g font-size="19" text-anchor="middle" fill="#555"><text x="1037" y="721">fit on 928 lines</text><text x="1037" y="744">with no SL label</text></g>
+  <g font-size="19" text-anchor="middle" fill="#555"><text x="1037" y="721">fit on 974 lines</text><text x="1037" y="744">for GeneEffect</text></g>
 
   <!-- basal lane: basal cells (or 32 pseudo-cells of a bulk-only line) -> frozen Stack-Large -> mean over cells -> MLP -> h(c) -->
   <use href="#cells" transform="translate(128,545) scale(0.86)"/>
@@ -212,7 +212,7 @@
 <g id="panel-b" transform="translate(120,0)">
   <text x="1070" y="64" font-size="38" font-weight="700">b</text>
   <text x="1120" y="64" font-size="31">Stage 2: SL score = pair head in two parts</text>
-  <text x="1120" y="97" font-size="23">training: 80 lines with SL labels (44 single-cell, 36 bulk-RNA)</text>
+  <text x="1120" y="97" font-size="23">76 SL training lines</text>
 
   <!-- the two shared stage-1 pipelines -->
   <use href="#mini-pipeline" x="1064" y="144"/>
@@ -286,8 +286,8 @@
 
   <!-- the loss on the score -->
   <rect x="1788" y="112" width="204" height="72" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
-  <text x="1890" y="141" font-size="19" font-weight="700" text-anchor="middle">evidence-weighted</text>
-  <text x="1890" y="168" font-size="19" text-anchor="middle">BCE vs 0/1 label</text>
+  <text x="1890" y="141" font-size="19" font-weight="700" text-anchor="middle">CM-MIS</text>
+  <text x="1890" y="168" font-size="19" text-anchor="middle">pairwise softplus</text>
   <path d="M1890,186 V256" stroke="#8a8d93" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
 </g>
 
@@ -295,7 +295,7 @@
 <g id="panel-c">
   <text x="1190" y="622" font-size="38" font-weight="700">c</text>
   <text x="1240" y="622" font-size="31">Evaluation on held-out lines</text>
-  <text x="1240" y="655" font-size="20" fill="#555">17 validation lines · 16 test lines, 5 of them without measured GeneEffect</text>
+  <text x="1240" y="655" font-size="20" fill="#555">17 validation lines · 20 test lines, 3 of them without measured GeneEffect</text>
   <use href="#cells" transform="translate(1264,750) scale(0.62)"/>
   <text x="1266" y="818" font-size="21" text-anchor="middle">held-out line c</text>
   <path d="M1322,750 H1398" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>

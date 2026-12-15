@@ -1,14 +1,8 @@
-# The default SL model (configs/sl/default_evidence_weighted_bce.yaml) with stage two
-# drawn and scored by Coverage-Macro Multiple Importance Sampling (CM-MIS; design
-# docs/specs/2026-12-13-coverage-macro-mis-sampler.md, local): every called training
-# row once in a coverage pass, replay at the hierarchical target (each line, study of
-# the line and screen of the study equal), the not-called rows of each screen from
-# cyclic queues, and the importance-weighted within-screen pairwise softplus. The
-# sampler budgets are trial 17 of the CM-MIS budget search (configs/sl/cm_mis_search.yaml,
-# record results/sl_cm_mis_hpo/), chosen on 2026-12-14; negatives are drawn by stratum
-# and each weighs its terms by the default's evidence weight (score_loss weighted;
-# CM-MIS confidence weights). All else is the default's.
-# `hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --run-id cm_mis_seed0 --validation-only --wandb sl-cm-mis`
+# Stack-Large LoRA (stack_lora), the default SL model. See SL protocol §26.
+# Stage two uses CM-MIS sampling and the importance-weighted pairwise softplus
+# within each screen. The score_loss settings supply negative evidence weights.
+# Budget search and three-seed record in results/sl_cm_mis_hpo/.
+# hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --run-id stack_lora_seed0
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl

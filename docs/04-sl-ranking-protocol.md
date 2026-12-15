@@ -32,8 +32,7 @@ generalises to **unseen cell lines** beyond pair identity, pan-essentiality, and
 ## 2. Metrics and test sets
 
 Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2026-12-12 (SL protocol §24; 8,101,917 rows in
-612 screens; labels SHA-256 `d67ddaf3…`; [card](data/sl-preprocessing.md)), 77 single-cell lines (40 train / 17
-validation / 20 test) plus 36 bulk-RNA training lines (76 training lines with a two-class genetic screen). The
+612 screens; labels SHA-256 `d67ddaf3…`; [card](data/sl-preprocessing.md)), 113 eligible lines (76 train, 17 validation and 20 test). The
 split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, card §5) puts every Perturb-seq line and its patient
 on the training side; do not compare validation or test scores across it or across the label rebuild of 2026-12-12.
 
@@ -175,15 +174,10 @@ test difference of about 0.02 between two arms is training noise (§10). The pai
 | §24 | 2026-12-12 | benchmark | Rebuilt benchmark_v2 (8,101,917 rows, 612 screens); test rows unchanged; Lin 2025 pending | — |
 | §25 | 2026-12-12 | no-gain | Loss comparison on the rebuilt v2: no objective above the full soft target beyond noise | `sl_v2_losses` |
 
-## 26. Default model (2026-12-13)
+## 26. Default model (2026-12-15)
 
-`configs/sl/default_evidence_weighted_bce.yaml` (its header gives the launch command); the three runs
-`v2_losses_confidence_weighted_bce_trial07_seed{0,1,2}` of the loss comparison (§25; `outputs/sl/embedding/` on the H20;
-record `results/sl_v2_losses/`). The config equals the resolved config of each run but for the seed. Code:
-`src/model/sl_embedding.py`, `src/experiments/sl/embedding.py`; in code the model is the *gene-knowledge, cell-set
-model*. Its structure and learning rates are trial 39 of the structure search (§22.2); its objective is the
-evidence-weighted binary cross-entropy (in code `stage_two.score_loss.form: weighted`; the confidence-weighted
-cross-entropy of §25).
+[Stack-Large LoRA](../configs/sl/cm_mis.yaml) (`stack_lora`) uses the CM-MIS sampler and pairwise loss.
+The [launch instructions](../hpc/README.md#the-default-sl-protocol-26) use the same configuration for each seed.
 
 - **Gene vector.** $u_g = \sum_s P_s(k_{gs}) + r_g \in \mathbb{R}^{256}$: $k_{gs}$ are the frozen, mean-centred gene
   sources (`gene_text` function text, `esmc_600m` ESM C 600M, `string_space` STRING), $P_s$ their projections, and $r_g$
@@ -208,36 +202,24 @@ cross-entropy of §25).
   early stop, the targets or a statistic fit on the fit lines; the code raises otherwise. (Until 2026-12-13: 928 fit
   lines without any SL line or its patients, and early stopping on the SL training lines.) 32 lines and 512 genes in
   a step; learning rate $8.61 \times 10^{-4}$; at most 30 epochs, patience 3.
-- **Stage two (SL training).** The 76 training lines (40 single-cell, 36 bulk-RNA; `bulk_training_lines: true`). A
-  step draws 4 lines with replacement (`line_draw: line`) and, for each line, distinct rows of each class of each screen
-  up to the quota $\max(1, \mathrm{round}(1024 / (2SK)))$ for a line with $S$ studies and $K$ screens in a study, from
-  an order that every row of a class goes through before a row repeats (`row_draw: distinct_root`, §20.6). A line's
-  weight in the step is the square root of its rows in the visit (§20.7). An epoch is 200 steps; at most 30 epochs,
-  patience 5. Phase 1 trains the pair head on the frozen stage-one model; phase 2 trains the whole model with the
+- **Stage two (SL training).** CM-MIS samples the 76 training lines. The coverage stream visits each positive
+  once per pass. Replay gives equal weight to lines, studies within a line and screens within a study.
+  The step budgets are 168 coverage slots and 88 replay slots. The sampler draws negatives by stratum
+  within each screen. An epoch has 200 steps. Training uses at most 30 epochs with patience 5.
+  Phase 1 trains the pair head on the frozen stage-one model; phase 2 trains the whole model with the
   GeneEffect loss at weight 1, and a LoRA of rank 8 on Stack-Large (learning rate $10^{-4}$; each training line reads
   a random set of 256 of its cells through the encoder, §21). Learning rates: the head $6.06 \times 10^{-4}$, the
   backbone $4.55 \times 10^{-5}$.
-- **Objective.** For a training row $i$ with the experimental label $y_i \in \{0, 1\}$ and the logit $z_i$, $q_i$ is the
-  percentile of its oriented screen score inside its screen and class over the training rows with a finite score
-  (`row_values.class_percentile`), and $t(q)$ is the piecewise-linear map through the not-called knots of the full soft
-  target ((0.25, 0), (0.65, 0.015), (0.875, 0.11), (0.975, 0.21)). The weight is $w_i = 1 - 2a\,t(q_i)$ for a not-SL
-  row with a finite score and $w_i = 1$ for every other row. The pair loss of a visit of a line is
-  $\sum_i w_i\,\ell(z_i, y_i) / \sum_i w_i$, with $\ell$ the binary cross-entropy on the 0/1 label. The loss search of
-  §25 gives $a = 1.9593532842199926$ (`results/sl_v2_losses/selected.json`), so $0.177 \le w_i \le 1$.
-- **Rationale.** The experimental binary call stays the target of every row: the loss does not replace a label with a
-  soft value. The quantitative evidence of the screen only lowers the weight of a not-SL row whose score inside its own
-  screen and class lies near the SL side (an uncertain negative). The weights are normalized in each visit, so the
-  scale of the loss does not change with the share of uncertain negatives.
+- **Objective.** For each positive score $s_+$, the [pairwise loss](../src/training/cm_mis.py) compares
+  negatives from the same screen using $\operatorname{softplus}(s_- - s_+)$. Each term carries the
+  negative's evidence weight and stratum correction. The loss averages the slot sums with their
+  multiple importance weights. The evidence weight is 1 when the score is missing. For a scored negative,
+  its within-class percentile $q$ in that screen gives weight $1-2a t(q)$. The config sets the scale $a$
+  and the interpolation knots for $t$. The [sampler](../src/data/cm_mis.py) sets those weights.
 - **Selection and outputs.** Validation normalized AUPRC selects the epoch and the phase (§3). A run writes
   `scores/embedding.parquet`, the basal-input controls (`embedding_mean_input.parquet`, `embedding_other_line.parquet`,
   `embedding_no_cells.parquet`), `predictions.parquet`, `best.pt`, `metrics.json` and `results.md`.
-- **Result** (on the split before 2026-12-13; three-seed means of line means; mean of the four metrics, validation /
-  16 test lines / 5 test lines without measured GeneEffect): 0.5467 / 0.5466 / 0.4906; on the 16 test lines
-  normalized AUPRC 0.335, AUROC 0.806, recall in the top 10% 0.544, NDCG in the top 10% 0.501 (`registry show
-  sl_v2_losses`).
-- **Claim boundary.** The objective was adopted after the comparison, for its rationale; validation did not choose it
-  among the objectives (its validation mean is the fourth of five in §25). No difference between it and the full soft
-  target is statistically significant (validation −0.0042, 95% interval −0.0128 to +0.0045; 16 test lines +0.0026,
-  −0.0073 to +0.0127). Validation chose only the coefficient $a$, inside its own study. The full soft target (the
-  default of §20.9 until 2026-12-13), hard cross-entropy, the asymmetric soft target and the ordinal term are
-  ablations.
+- **Result.** On the 2026-12-13 split, the mean of the four metrics over three seeds is 0.5337 on validation,
+  0.5498 on all 20 test lines and 0.6819 on the 3 test lines without measured GeneEffect. All three seeds
+  selected joint fine-tuning. The record is in `results/sl_cm_mis_hpo/runs/`. There was no matched
+  comparison with the earlier draw.

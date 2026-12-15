@@ -4,23 +4,28 @@
 
 ## 1. Can additional perturb-seq data improve SL prediction?
 
-### 1.1 Dual-task learning with Perturb-seq
+Use [Stack-Large LoRA](../configs/sl/cm_mis.yaml) as the baseline. Keep the CM-MIS sampler and pairwise loss
+fixed during SL training. The split has 76 training, 17 validation and 20 test lines. Use only training data for the probes.
+
+### 1.1 What do measured responses add to V(g,c)?
 
 - [x] Prepare the [Perturb-seq collection](data/perturbseq.md).
 - [x] Test measured responses against static gene features for strong negative genetic interactions (GI) in K-562.
-- [ ] Test whether responses add information beyond the learned gene representation V(g,c).
-- [ ] Train separate GeneEffect and response heads on V(g,c). Keep all GeneEffect training lines and use response targets where available.
+- [ ] Check all 34 datasets for coverage of genes, pairs, controls and experimental conditions.
+- [ ] Compare frozen stage-one V(g,c) with and without responses in every eligible dataset, including hTERT-RPE1 where coverage permits.
+- [ ] Hold out pairs and genes separately. Compare matched, other-line, pooled and shuffled responses.
+- [ ] Separate response magnitude, target change and profile components.
 
-### 1.2 MLP readout for GeneEffect
+### 1.2 Does a shared MLP improve the GeneEffect readout?
 
-- [ ] Replace the sum over V(g,c) with a shared MLP that predicts GeneEffect. Keep the SL pair head unchanged.
-- [ ] Compare the sum and MLP with and without response supervision to separate their effects on SL ranking.
+- [ ] Compare the sum and a shared MLP on all 974 GeneEffect fit lines. Keep the SL pair head fixed.
 
-### 1.3 Shared and cell-specific response inputs
+### 1.3 Does dual-task learning improve SL ranking?
 
-- [ ] Repeat the K-562 probe in hTERT-RPE1 and other training lines.
-- [ ] Compare responses of the same gene from the target line and other lines.
-- [ ] Test shared response embeddings as gene inputs.
+- [ ] Train separate GeneEffect and response heads on V(g,c). Retain all GeneEffect fit lines.
+- [ ] Train the SL head on the frozen encoder, then fine-tune with all three tasks.
+- [ ] Compare the sum and MLP with and without response supervision on held-out lines and unseen pairs.
+- [ ] Test shared response embeddings as gene inputs in a separate comparison.
 
 ### 1.4 Prediction and distillation
 
@@ -49,8 +54,8 @@
 ### 3.1 SL training objectives
 
 - [x] Compare SL training objectives on the expanded benchmark.
-- [x] Search the budgets of the CM-MIS sampler (24 trials, seed 0, validation only). Trial 17 (`b_mac` 88, `l_mac` 4, `k_blk` 104) sets the sampler budgets of `configs/sl/cm_mis.yaml`.
-- [x] Train the chosen CM-MIS configuration (trial 17) at three seeds, with test scored. No matched comparison with the default's draw runs (the user's decision, 2026-12-14).
+- [x] Search CM-MIS sampling budgets on validation at seed 0.
+- [x] Train Stack-Large LoRA at three seeds and score the selected checkpoints on test.
 
 ### 3.2 Published baselines
 

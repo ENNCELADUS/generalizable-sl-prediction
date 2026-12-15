@@ -418,7 +418,7 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml
 ```
 
 The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model until 2026-12-06 (the
-default since 2026-12-13 is `configs/sl/default_evidence_weighted_bce.yaml`, SL protocol §26; its launch is at the end of
+default is now Stack-Large LoRA, SL protocol §26; its launch is near the end of
 this file). The input arms are
 that config with one more input: the text and the lineage with five merge layers, mutations and copy number with
 two, then the seven context sources ([card](../docs/data/gene-in-line-features.md)). Their caches first (CPU, except the
@@ -1177,14 +1177,12 @@ The runs are `outputs/sl/embedding/v2_losses_<arm>[_trial<NN>]_seed<N>/` with `b
 
 ### The default (SL protocol §26)
 
-`configs/sl/default_evidence_weighted_bce.yaml`: trial 39 of the structure search with the evidence-weighted binary
-cross-entropy at trial 7 of the loss comparison (`stage_two.score_loss.form: weighted`, scale 1.9593532842199926). Its
-result is the three runs `v2_losses_confidence_weighted_bce_trial07_seed{0,1,2}` of the loss comparison; the file
-equals their resolved config but for the seed. To train it again (three seeds, one GPU each):
+Stack-Large LoRA uses CM-MIS sampling and the within-screen pairwise loss. Use the same config for all seeds.
 
 ```bash
-for s in 0 1 2; do PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s \
-  configs/sl/default_evidence_weighted_bce.yaml; done
+for s in 0 1 2; do
+  PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --seed "$s" --run-id "stack_lora_seed${s}"
+done
 ```
 
 ## CM-MIS budget search

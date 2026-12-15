@@ -1,12 +1,5 @@
-# The default SL model since 2026-12-13 (SL protocol §26): the contextual gene-embedding
-# model with the architecture and learning rates of trial 39 of the structure search
-# (§22.2; Stack-Large with a LoRA of rank 8, width 256, a cell-token hidden width of 1,024,
-# the pair head in two parts, row_draw distinct_root) and the evidence-weighted binary
-# cross-entropy at trial 7 of its loss search (§25, results/sl_v2_losses/selected.json,
-# scale 1.9593532842199926), on benchmark_v2 and the fixed SL split. It is the resolved
-# config of the runs v2_losses_confidence_weighted_bce_trial07_seed{0,1,2} of the loss
-# comparison but for the seed; adopted after the comparison for its rationale (§26).
-# `for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s configs/sl/default_evidence_weighted_bce.yaml; done`
+# Historical evidence-weighted BCE baseline for the loss comparison and CM-MIS
+# budget search. Use configs/sl/cm_mis.yaml for the current default.
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl

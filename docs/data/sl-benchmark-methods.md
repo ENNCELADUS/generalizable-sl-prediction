@@ -13,14 +13,12 @@ benchmark is constructed and evaluated in five steps (Table 1):
 2. Filtering to usable SL pairs. We dropped non-genetic screens (drug/irradiation, gain-of-function anchors, and
    line-group calls), unresolved pairs, single-class screens, and six cell lines lacking any basal expression profile.
    This leaves 113 usable cell lines across 52 studies and 504 screens, totaling 7,199,086 pairs (109,832 SL pairs and
-   7,089,254 non-SL pairs): 77 core single-cell lines (466 screens; 7,043,592 pairs) and 36 bulk-only lines used only
-   in training (38 screens; 155,494 pairs).
+   7,089,254 non-SL pairs).
 3. Screen-level label preservation. Each benchmark entry is one gene pair tested in one screen of one cell line under
    that study's own SL criterion. When the same gene pair (A, B) appears across multiple screens or cell lines, we keep
    every screen's measurement separately, even when two screens assign opposite labels to (A, B).
-4. Cell-line split. We split strictly by cell line, not by gene pair, partitioning the 77 single-cell lines into 40
-   training, 17 validation, and 20 test lines (plus the 36 bulk-only training lines). Lines from the same patient stay
-   on one side, and all Perturb-seq lines stay in training, so validation and test evaluate unseen cell lines.
+4. Cell-line split. We assigned 76 lines to training, 17 to validation and 20 to test.
+   We kept each patient on one side and assigned all Perturb-seq lines to training.
 5. Within-screen evaluation and hierarchical averaging. On held-out lines, models are scored strictly within each
    screen using four ranking metrics (normalized AUPRC, AUROC, Recall@10%, and NDCG@10%) and their unweighted mean.
    Scores are then averaged hierarchically from screens to studies, from studies to cell lines, and equally across
@@ -46,9 +44,7 @@ benchmark is constructed and evaluated in five steps (Table 1):
 <tr><td>&nbsp;&nbsp;Dropped: unresolved pairs in genetic screens</td><td align="right">0</td><td align="right">0</td><td align="right">0</td><td align="right">−55,320</td><td align="right">0</td><td align="right">0</td></tr>
 <tr><td>&nbsp;&nbsp;Dropped: single-class genetic screens (unrankable)</td><td align="right">0</td><td align="right">−48</td><td align="right">−5</td><td align="right">−78,001</td><td align="right">−1</td><td align="right">−78,000</td></tr>
 <tr><td>&nbsp;&nbsp;Dropped: 6 lines without any basal expression profile</td><td align="right">−1</td><td align="right">−18</td><td align="right">−6</td><td align="right">−211,436</td><td align="right">−624</td><td align="right">−210,812</td></tr>
-<tr><td><b>SL benchmark total (single-cell + bulk training)</b></td><td align="right"><b>52</b></td><td align="right"><b>504</b></td><td align="right"><b>113</b></td><td align="right"><b>7,199,086</b></td><td align="right"><b>109,832</b></td><td align="right"><b>7,089,254</b></td></tr>
-<tr><td>&nbsp;&nbsp;Core single-cell benchmark (40 train / 17 validation / 20 test)</td><td align="right">51</td><td align="right">466</td><td align="right">77</td><td align="right">7,043,592</td><td align="right">102,667</td><td align="right">6,940,925</td></tr>
-<tr><td>&nbsp;&nbsp;Bulk-only training lines (training only)</td><td align="right">10</td><td align="right">38</td><td align="right">36</td><td align="right">155,494</td><td align="right">7,165</td><td align="right">148,329</td></tr>
+<tr><td><b>SL benchmark total</b></td><td align="right"><b>52</b></td><td align="right"><b>504</b></td><td align="right"><b>113</b></td><td align="right"><b>7,199,086</b></td><td align="right"><b>109,832</b></td><td align="right"><b>7,089,254</b></td></tr>
 </tbody>
 </table>
 
@@ -148,11 +144,8 @@ available basal expression profile) retains 52 studies, 504 screens, 113 cell li
 
 ## 4. Kept cell lines and benchmark composition
 
-The 113 kept cell lines split into two groups by basal expression data. The core single-cell benchmark comprises 77
-lines across 51 studies and 466 screens (7,043,592 all pairs: 102,667 SL and 6,940,925 non-SL), all with usable
-single-cell RNA-seq basal profiles; 64 have measured DepMap gene effect and 13 do not, while 29 are screened by
-multiple studies and 48 by a single study (Supplementary Table S2). The remaining 36 lines (10 studies, 38 screens; 155,494 all pairs: 7,165 SL and 148,329 non-SL) have DepMap bulk
-RNA-seq profiles only and enter training only.
+Supplementary Table S2 describes the 77 lines with single-cell measurements. Of these, 64 have measured
+DepMap GeneEffect and 29 appear in multiple studies.
 
 Across the 77 single-cell lines, 128 screens are combinatorial (1,421,985 all pairs: 33,395 SL, 1,388,590 non-SL) and
 338 are anchor screens (5,621,607 all pairs: 69,272 SL, 5,552,335 non-SL). HAP1 alone accounts for 310 screens and
@@ -180,23 +173,19 @@ remaining 10 lineages with 1 to 2 lines each plus HEK-293. Per-line details are 
 
 ## 5. Cell-line split
 
-We split the benchmark by cell line, not by gene pair, so every evaluation tests unseen cell lines. We assigned 17
-validation and 20 test single-cell lines by hand across lineages, leaving 40 single-cell SL lines in training (Table
-4). Every cell line with genetic Perturb-seq data (23 of the 77 lines) and its patient siblings stay in training. All lines
+We assigned 76 cell lines to training, 17 to validation and 20 to test (Table 4). We selected
+validation and test lines across lineages. Every line with genetic Perturb-seq data stays in training. All lines
 from the same patient remain on the same side, and unscreened lines sharing a patient with a held-out line are excluded
 from training.
 
 We report test performance on all 20 test lines and separately on the 3 test lines without measured DepMap gene effect.
-Training also includes the 36 bulk-only SL lines, for 76 SL training lines in total.
 
-| Set | Lines | No GeneEffect | Screens | All pairs | SL pairs | Share of SL | Non-SL pairs |
-|:--|--:|--:|--:|--:|--:|--:|--:|
-| Training (single-cell) | 40 | 5 | 403 | 6,441,106 | 90,988 | 88.6% | 6,350,118 |
-| Validation (single-cell) | 17 | 5 | 25 | 178,248 | 5,203 | 5.1% | 173,045 |
-| Test (single-cell) | 20 | 3 | 38 | 424,238 | 6,476 | 6.3% | 417,762 |
-| **Single-cell benchmark** | **77** | **13** | **466** | **7,043,592** | **102,667** | **100.0%** | **6,940,925** |
-| Training (bulk-only) | 36 | — | 38 | 155,494 | 7,165 | — | 148,329 |
-| **Total benchmark** | **113** | — | **504** | **7,199,086** | **109,832** | — | **7,089,254** |
+| Set | Lines | Screens | All pairs | SL pairs | Share of SL | Non-SL pairs |
+|:--|--:|--:|--:|--:|--:|--:|
+| Training | 76 | 441 | 6,596,600 | 98,153 | 89.4% | 6,498,447 |
+| Validation | 17 | 25 | 178,248 | 5,203 | 4.7% | 173,045 |
+| Test | 20 | 38 | 424,238 | 6,476 | 5.9% | 417,762 |
+| **Total benchmark** | **113** | **504** | **7,199,086** | **109,832** | **100.0%** | **7,089,254** |
 
 <p><sub><b>Table 4.</b> The cell-line split. Validation and test always evaluate against the original binary SL labels.</sub></p>
 
