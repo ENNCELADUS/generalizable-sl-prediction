@@ -11,12 +11,12 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 
 - [x] Prepare the [Perturb-seq collection](data/perturbseq.md).
 - [x] Test measured responses against static gene features for strong negative genetic interactions (GI) in K-562.
-- [ ] Check all 34 datasets for coverage of genes, pairs, controls and experimental conditions.
-- [ ] Measure the noise of each response profile from disjoint halves of its cells and controls.
-- [ ] Compare six response representations: raw delta, highly variable genes, response PCs, denoised response PCs, reproducible response genes and the frozen Stack-Large delta.
-- [ ] Compare frozen stage-one V(g,c) with and without responses in every eligible dataset, including hTERT-RPE1 where coverage permits.
-- [ ] Hold out pairs and genes separately. Compare matched, other-line, pooled and shuffled responses.
-- [ ] Separate response magnitude, target change and profile components.
+- [x] Check all 34 datasets for coverage of genes, pairs, controls and experimental conditions.
+- [x] Measure the noise of each response profile from disjoint halves of its cells and controls.
+- [x] Compare six response representations: raw delta, highly variable genes, response PCs, denoised response PCs, reproducible response genes and the frozen Stack-Large delta.
+- [x] Compare frozen stage-one V(g,c) with and without responses ([Perturb-seq probe](../src/experiments/sl/perturbseq_probe.py)) in every eligible dataset, including hTERT-RPE1 where coverage permits.
+- [x] Hold out pairs and genes separately. Compare matched, other-line, pooled and shuffled responses.
+- [x] Separate response magnitude, target change and profile components.
 
 ### 1.2 Does a shared MLP improve the GeneEffect readout?
 
