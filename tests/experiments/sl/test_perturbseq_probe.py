@@ -6,6 +6,7 @@ import torch
 from sklearn.linear_model import LogisticRegression
 
 from src.data.io import write_npz
+from src.experiments.sl import perturbseq_lines as lines
 from src.experiments.sl import perturbseq_probe as probe
 from src.experiments.sl.benchmark_baselines import MEAN_OF_FOUR
 from src.experiments.sl.perturbseq_response import load_groups
@@ -203,3 +204,67 @@ def test_the_driver_blocks_take_the_own_target_out_before_the_components(
     assert torch.allclose(
         blocks["magnitude"][:, 0], torch.from_numpy(group.response).norm(dim=1)
     )
+
+
+def test_the_line_contrasts_read_the_matched_line_and_not_another(
+    tmp_path, monkeypatch
+):
+    """Two lines of one study with unrelated responses: the labels of a line follow
+    its own response, so the matched response helps and the other line's does not."""
+    config = world(tmp_path, monkeypatch)
+    second = tmp_path / "responses" / "e"
+    second.mkdir()
+    build(second, seed=5, targets=60)
+    table = pd.read_parquet(second / "populations.parquet")
+    table.assign(dataset="e", cell_line="M", depmap_model_id="ACH-2").to_parquet(
+        second / "populations.parquet"
+    )
+    rng = np.random.default_rng(2)
+    parts = []
+    for folder, line in ((tmp_path / "responses" / "d", "ACH-1"), (second, "ACH-2")):
+        (group,) = load_groups(folder)
+        effect = dict(zip(group.targets, group.response[:, 0]))
+        a, b = rng.integers(0, 55, size=(2, 1500))
+        a, b = a[a != b], b[a != b]
+        value = np.array(
+            [effect[TARGETS[i]] + effect[TARGETS[j]] for i, j in zip(a, b)]
+        )
+        parts.append(
+            pd.DataFrame(
+                {
+                    "gene_a": [TARGETS[i] for i in a],
+                    "gene_b": [TARGETS[i] for i in b],
+                    "label": (value > np.quantile(value, 0.8)).astype(float),
+                    "design": "combinatorial",
+                    "condition": "genetic",
+                    "study_id": "S",
+                    "model_id": line,
+                    "list_id": f"S:{line}",
+                }
+            )  # fmt: skip
+        )
+    pd.concat(parts).to_parquet(tmp_path / "labels.parquet")
+    monkeypatch.setattr(lines, "RANK", 3)
+    lines.run(config, probe.load_cohort(config), tmp_path, "cpu")
+    record = json.loads((tmp_path / "lines" / "record.json").read_text())
+    assert [r["single_other_line"] for r in record["line_contrast"]] == [
+        "ACH-2", "ACH-1"
+    ]  # fmt: skip
+    assert all(r["single_is_pooled"] for r in record["line_contrast"])
+    summary = pd.read_csv(tmp_path / "lines" / "line_contrast.csv")
+    over = summary[summary["level"] == "lines"].set_index(["protocol", "arm"])
+    gain = over[f"{MEAN_OF_FOUR}_gain"]
+    for protocol in probe.PROTOCOLS:
+        assert gain[(protocol, "V+matched")] > 0.2
+        assert over.loc[(protocol, "V+matched"), f"{MEAN_OF_FOUR}_gap"] > 0.2
+        assert abs(gain[(protocol, "V+single_other_line")]) < 0.1
+    transfer = pd.read_csv(tmp_path / "lines" / "transfer.csv").set_index(
+        ["model_id", "arm"]
+    )
+    assert set(transfer["protocol"]) == {"held line"}
+    for line in ("ACH-1", "ACH-2"):
+        assert transfer.loc[(line, "V+matched"), f"{MEAN_OF_FOUR}_gain"] > 0.2
+        assert (
+            abs(transfer.loc[(line, "V+pooled_other_lines"), f"{MEAN_OF_FOUR}_gain"])
+            < 0.1
+        )

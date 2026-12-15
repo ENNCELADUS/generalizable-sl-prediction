@@ -86,9 +86,11 @@ def _variance(total: np.ndarray, squares: np.ndarray, n: np.ndarray) -> np.ndarr
     return np.maximum(squares - n * mean**2, 0.0) / np.maximum(n - 1.0, 1.0)
 
 
-def load_groups(folder: Path) -> list[Group]:
+def load_groups(folder: Path, halves: bool = True) -> list[Group]:
     """The groups of a built dataset with a control and at least one profile. A
-    readout gene with an empty or a repeated symbol is dropped (ambiguous)."""
+    readout gene with an empty or a repeated symbol is dropped (ambiguous). Without
+    ``halves``, the half responses and the normalized sums are left empty (the
+    response alone: less memory)."""
     read_json(folder / "manifest.json")  # absent: the dataset is not built
     table = pd.read_parquet(folder / "populations.parquet")
     symbols = pd.read_parquet(folder / "genes.parquet")["symbol"].astype(str)
@@ -121,10 +123,10 @@ def load_groups(folder: Path) -> list[Group]:
             mean = total / n[:, None]
             variance = _variance(total, rows_of("sumsq_log"), n)
             half_n = table.loc[both, half_columns].to_numpy(dtype=np.float64).T
-            shape = (len(half_columns), len(at), len(keep))
+            shape = (len(half_columns) if halves else 0, len(at), len(keep))
             a, b = np.empty(shape, np.float32), np.empty(shape, np.float32)
             gap = np.empty((shape[0], shape[2]), np.float32)
-            for s in range(len(half_columns)):
+            for s in range(shape[0]):
                 first = rows_of("half_log", (s, both))
                 first_n, second_n = half_n[s][:, None], (n - half_n[s])[:, None]
                 with np.errstate(invalid="ignore", divide="ignore"):
@@ -154,8 +156,8 @@ def load_groups(folder: Path) -> list[Group]:
                     ),
                     half_a=a,
                     half_b=b,
-                    norm_sum=rows_of("sum_norm"),
-                    norm_sumsq=rows_of("sumsq_norm"),
+                    norm_sum=rows_of("sum_norm") if halves else np.empty((0, 0)),
+                    norm_sumsq=rows_of("sumsq_norm") if halves else np.empty((0, 0)),
                     norm_n=n,
                     control_gap=gap,
                     batches_with_control=profiles["batches_with_control"].to_numpy(),

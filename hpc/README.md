@@ -1202,7 +1202,8 @@ writes the model before any SL update and its gene vectors V(g, c) of the SL tra
 `sl-perturbseq-probe` (`src.experiments.sl.perturbseq_probe`, `configs/sl/perturbseq_probe.yaml`) then fits the readers
 of measured responses against V on one GPU. It writes each source stratum under
 `outputs/sl/perturbseq_probe/<id>/strata/` as it ends and skips a finished stratum. With `--datasets`, several calls
-share one run id; the call without `--datasets` runs what remains and writes the tables.
+share one run id; the call without `--datasets` runs what remains, then the cross-line contrasts
+(`src.experiments.sl.perturbseq_lines`, into `lines/`), and writes the tables.
 
 ```bash
 PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-stage-one-vectors configs/sl/cm_mis.yaml \

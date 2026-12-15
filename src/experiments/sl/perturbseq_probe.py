@@ -30,7 +30,8 @@ under ``strata/<dataset>/<stratum>/`` as it ends (a second call skips it; with
 of the manifest), ``strata.csv`` (every source stratum, its role and its noise
 summary), ``coverage.csv`` (stratum x SL screen), ``representations.csv``,
 ``missing_fits.csv``, ``screens.parquet``, ``folds.parquet``, ``summary.csv``,
-``probe.md`` and ``probe.json``.
+``drivers.csv``, ``probe.md``, ``probe.json`` and ``lines/`` (the cross-line contrasts
+of ``perturbseq_lines``).
 """
 
 from __future__ import annotations
@@ -871,6 +872,9 @@ def run(
                 run_stratum(group, cohort, settings, torch.device(device), target)
         write_json(done, strata)
     if datasets is None:
+        from src.experiments.sl import perturbseq_lines  # it imports this module
+
+        perturbseq_lines.run(config, cohort, out, device)
         write_report(config, out, settings)
     return out
 
