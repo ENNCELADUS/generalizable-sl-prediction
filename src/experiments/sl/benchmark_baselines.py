@@ -728,18 +728,15 @@ def list_records(scores: pd.DataFrame, k: int) -> pd.DataFrame:
     return pd.DataFrame(records)
 
 
-def line_records(lists: pd.DataFrame) -> pd.DataFrame:
-    """Per split, scorer and line: each headline screen's (genetic, both classes
-    ranked) recall and NDCG in the top 10%, AUROC (mean percentile of its
-    positives) and normalized AUPRC, averaged over a study's
-    screens, then over the line's studies, so neither a large screen nor a study with
-    many screens dominates."""
-    keys = ["split", "scorer", "model_id"]
-    columns = [*keys, "positives", "studies", "screens", *METRICS, MEAN_OF_FOUR]
+def screen_metrics(lists: pd.DataFrame) -> pd.DataFrame:
+    """The headline screens of ``lists`` (genetic, both classes ranked), each with its
+    recall and NDCG in the top 10%, AUROC (mean percentile of its positives) and
+    normalized AUPRC."""
     two_class = (lists["ranked_positives"] > 0) & (lists["percentiles"] > 0)
-    if not (two_class & (lists["condition"] == HEADLINE)).any():
-        return pd.DataFrame(columns=columns)  # e.g. a stratum with one class per screen
-    screens = lists[two_class & (lists["condition"] == HEADLINE)].assign(
+    screens = lists[two_class & (lists["condition"] == HEADLINE)]
+    if screens.empty:  # without a two-class list, ``lists`` has no AUPRC column
+        return screens.reindex(columns=[*lists.columns, *METRICS])
+    return screens.assign(
         # a screen with more positives than top places is scored on its top places,
         # so a perfect ranking gives 1 in every screen
         recall_top10=lambda x: (
@@ -751,6 +748,18 @@ def line_records(lists: pd.DataFrame) -> pd.DataFrame:
             (x["auprc"] - x["positive_rate"]) / (1 - x["positive_rate"])
         ),
     )
+
+
+def line_records(lists: pd.DataFrame) -> pd.DataFrame:
+    """Per split, scorer and line: the four metrics of each headline screen
+    (``screen_metrics``), averaged over a study's
+    screens, then over the line's studies, so neither a large screen nor a study with
+    many screens dominates."""
+    keys = ["split", "scorer", "model_id"]
+    columns = [*keys, "positives", "studies", "screens", *METRICS, MEAN_OF_FOUR]
+    screens = screen_metrics(lists)
+    if screens.empty:
+        return pd.DataFrame(columns=columns)  # e.g. a stratum with one class per screen
     studies = screens.groupby([*keys, "study_id"]).agg(
         **{m: (m, "mean") for m in METRICS},
         positives=("ranked_positives", "sum"),

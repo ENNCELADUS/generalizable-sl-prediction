@@ -1,0 +1,21 @@
+# What measured Perturb-seq responses add to the stage-one gene vectors V(g, c), for SL
+# (src.experiments.sl.perturbseq_probe). Before it:
+#   hpc/run.sh perturbseq-responses --spec configs/data/perturbseq_sources.json
+#   PYTHONPATH=data/models/stack/site hpc/run.sh sl-stage-one-vectors configs/sl/cm_mis.yaml --run-id stack_lora_seed0
+# Then: hpc/run.sh sl-perturbseq-probe configs/sl/perturbseq_probe.yaml --run-id perturbseq_probe
+manifest: configs/data/perturbseq_sources.json
+responses: data/perturbseq/v1/responses
+perturbations: data/perturbseq/v1/perturbations.parquet
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+line_identities: configs/benchmarks/sl_line_identities.csv
+depmap_model: data/sl_dependency_v0/raw/depmap_26q1/Model.csv
+vectors: outputs/sl/stage_one_vectors/stack_lora_seed0/vectors.npz
+gene_sources:
+  gene_text: data/geneeffect_joint/v2/ladder/gene_sources/gene_text.npz
+  esmc_600m: data/geneeffect_joint/v2/ladder/gene_sources/esmc_600m.npz
+  string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
+output_root: outputs/sl
+bootstrap:
+  repeats: 2000
+  seed: 0

@@ -169,22 +169,24 @@ def reliability(group: Group) -> pd.DataFrame:
     their cross-product and squared difference (each the mean over the splits where
     both halves have 2 cells; ``splits``: how many), the magnitude of the response
     and the change of the target itself (NaN: the target is not a readout gene)."""
-    a, b = group.half_a.astype(np.float64), group.half_b.astype(np.float64)
-    valid = ~np.isnan(a[:, :, 0])
-    ca, cb = a - a.mean(axis=2, keepdims=True), b - b.mean(axis=2, keepdims=True)
+    names = ("half_correlation", "cross_product", "squared_difference")
+    total = {name: np.zeros(len(group.targets)) for name in names}
+    splits = np.zeros(len(group.targets), dtype=np.int64)
+    for a, b in zip(group.half_a, group.half_b):
+        rows = np.flatnonzero(~np.isnan(a[:, 0]))
+        a, b = a[rows].astype(np.float64), b[rows].astype(np.float64)
+        ca, cb = a - a.mean(axis=1, keepdims=True), b - b.mean(axis=1, keepdims=True)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            total["half_correlation"][rows] += (ca * cb).sum(axis=1) / np.sqrt(
+                (ca**2).sum(axis=1) * (cb**2).sum(axis=1)
+            )
+        total["cross_product"][rows] += (a * b).sum(axis=1)
+        total["squared_difference"][rows] += ((a - b) ** 2).sum(axis=1)
+        splits[rows] += 1
     with np.errstate(invalid="ignore", divide="ignore"):
-        correlation = (ca * cb).sum(axis=2) / np.sqrt(
-            (ca**2).sum(axis=2) * (cb**2).sum(axis=2)
-        )
         table = pd.DataFrame(
-            {
-                "target": group.targets,
-                "n_cells": group.n,
-                "splits": valid.sum(axis=0),
-                "half_correlation": np.nanmean(correlation, axis=0),
-                "cross_product": np.nanmean((a * b).sum(axis=2), axis=0),
-                "squared_difference": np.nanmean(((a - b) ** 2).sum(axis=2), axis=0),
-            }
+            {"target": group.targets, "n_cells": group.n, "splits": splits}
+            | {name: total[name] / splits for name in names}
         )
     response = group.response.astype(np.float64)
     table["magnitude"] = np.linalg.norm(response, axis=1)
