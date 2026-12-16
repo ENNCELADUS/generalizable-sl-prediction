@@ -1220,6 +1220,29 @@ CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=8 hpc/run.sh sl-perturbseq-probe configs/
   --run-id perturbseq_probe --device cuda
 ```
 
+### Representation audit
+
+`sl-representation-audit` (`src.experiments.sl.representation_audit`, `configs/sl/representation_audit.yaml`) reads
+V(g, c) of one seed at three states: the model as built, the model after stage one (`sl-stage-one-vectors`) and the
+`best.pt` of the full run. It trains no model and encodes no validation or test line. It needs `nnsight` in
+`.venv-tx1` (`uv pip install --no-deps nnsight==0.8.4 greenlet websocket-client zstandard httpx httpcore sniffio`).
+The `extract` step writes V in float32 (about 19 GB a state, 30 GB of GPU memory, 8 minutes) and the gradients; the
+other steps read its files. The `sl` step has one task for each state and SL training line: `--shard I/N` splits
+them, several shards share a GPU, and the call without `--shard` runs what remains, then the held-line readers.
+Output: `outputs/sl/representation_audit/<id>/` (`tables/`, `figures/`, `audit.md`).
+
+```bash
+PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-representation-audit \
+  configs/sl/representation_audit.yaml --run-id stack_lora_seed0_float32 --device cuda \
+  --steps extract,geometry,geneeffect,responses
+for i in 0 1 2 3 4 5 6 7; do
+  CUDA_VISIBLE_DEVICES=$((i % 4)) OMP_NUM_THREADS=6 hpc/run.sh sl-representation-audit \
+    configs/sl/representation_audit.yaml --run-id stack_lora_seed0_float32 --device cuda --steps sl --shard $i/8 &
+done; wait
+CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-representation-audit configs/sl/representation_audit.yaml \
+  --run-id stack_lora_seed0_float32 --device cuda --steps sl,report
+```
+
 ## CM-MIS budget search
 
 `sl-cm-mis-search` runs the adaptive TPE search of the CM-MIS sampler's `b_mac`,
