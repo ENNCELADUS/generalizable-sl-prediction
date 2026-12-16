@@ -3683,6 +3683,13 @@ def test_the_study_targets_leave_out_a_gene_without_a_vector_or_a_fit_value():
     lost = 2 * len(data.stop)
     assert counts["stop_values"] - counts["stop_values_kept"] == lost
     assert data.gene_means.support[3] == 0 and data.gene_means.support[7] > 0
+    # the stage-one metrics read no value of these two genes
+    truth = pd.DataFrame(1.0, index=data.lines[:2], columns=data.genes)
+    assert embedding.compared(data, truth).isna().sum().to_dict() == {
+        g: 2 * (g in ("G3", "G7")) for g in data.genes
+    }
+    data.gene_means = None
+    assert embedding.compared(data, truth) is truth
 
 
 @pytest.mark.parametrize("form", ["residual", "mean_residual"])

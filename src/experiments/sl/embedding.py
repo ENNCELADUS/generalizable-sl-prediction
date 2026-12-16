@@ -1052,6 +1052,19 @@ def study_targets(data: Data, fit: pd.DataFrame) -> dict[str, int]:
     }
 
 
+def compared(data: Data, gene_effect: pd.DataFrame) -> pd.DataFrame:
+    """The GeneEffect that a run's stage-one metrics read: ``gene_effect``; with
+    ``model.representation``, without the values of each gene that has no target
+    (``study_targets``), so every model of the studies is scored on the same genes."""
+    if data.gene_means is None:
+        return gene_effect
+    kept = torch.isfinite(data.targets[data.fit]).any(dim=0).tolist()
+    lost = {gene for gene, has in zip(data.genes, kept) if not has}
+    out = gene_effect.copy()
+    out.loc[:, out.columns.isin(lost)] = np.nan
+    return out
+
+
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
     term, knowledge = config["line_term"], config["model"]["knowledge_context"]
     study = config["model"].get("representation")
@@ -4329,12 +4342,13 @@ def run(
                 if m in base.gene_effect.index]  # fmt: skip
     predicted = geneeffect_table(model, data, labelled, config)
     predicted.astype("float32").to_parquet(run_dir / "predictions.parquet")
+    truth = compared(data, base.gene_effect)
     # a per-gene form of the knowledge context: the same reading without the token
     no_context = None
     if model.knowledge_form not in (None, "pair_attention"):
         no_context = stage_one_metrics(
             geneeffect_table(model, data, labelled, config, context=False),
-            base.gene_effect, base.definitions, sides,
+            truth, base.definitions, sides,
         )  # fmt: skip
     # with the alignment: the two reads at the chosen model, and the stage-one numbers
     # of the SL training lines by the basal input they read
@@ -4343,7 +4357,7 @@ def run(
         some = (data.offsets[1:] > data.offsets[:-1]).tolist()
         cells = {m for m, has in zip(data.lines, some) if has}
         by_input = stage_one_metrics(
-            predicted, base.gene_effect, base.definitions,
+            predicted, truth, base.definitions,
             {"cells": [m for m in sides["train"] if m in cells],
              "bulk_only": [m for m in sides["train"] if m not in cells]},
         )  # fmt: skip
@@ -4353,12 +4367,10 @@ def run(
         "sl": sl_metrics(rows, result["scores"], top_k, measured),
         "sl_line_term": sl_line_term,
         "line_term": line_record,
-        "stage_one": stage_one_metrics(
-            predicted, base.gene_effect, base.definitions, sides
-        ),
+        "stage_one": stage_one_metrics(predicted, truth, base.definitions, sides),
         # the gene mean of the fit lines alone: the reference row of the report
         "stage_one_base": stage_one_metrics(
-            predicted * 0 + data.m_g, base.gene_effect, base.definitions, sides
+            predicted * 0 + data.m_g, truth, base.definitions, sides
         ),
         "stage_one_no_context": no_context,
         "line_dependence": line_dependence(
@@ -4501,7 +4513,7 @@ def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "sl": sl,
         "sl_lines": line_table(rows, scores, top_k),
         "stage_one": stage_one_metrics(
-            predicted, base.gene_effect, base.definitions, sides
+            predicted, compared(data, base.gene_effect), base.definitions, sides
         ),
         "reproduced": reproduced,
         "test_without_geneeffect": [m for m in sides["test"] if m not in measured],
