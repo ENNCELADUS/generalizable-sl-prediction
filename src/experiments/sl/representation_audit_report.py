@@ -21,6 +21,7 @@ INPUT = {
     "u": "Gene vector u",
     "static": "Static features",
     "context": "Context part V - u",
+    "h": "Basal state h",
     "V_other_line": "V of another line",
     "V_other_gene": "V of another gene",
 }
@@ -137,8 +138,9 @@ def sections(out: Path, sl: pd.DataFrame | None) -> list[tuple[str, pd.DataFrame
         named = sl.replace({"arm": INPUT, "state": STATE, "protocol": PROTOCOL})
         found.append((
             "SL readers on the training lines: mean over the lines of each metric "
-            "(higher is better) and the paired gain of the four-metric mean over V "
-            "with its 95% line interval.",
+            "(higher is better), and the paired gains of the four-metric mean over V "
+            "and over the same input at the start state, each with its 95% line "
+            "interval.",
             named,
         ))  # fmt: skip
     return found

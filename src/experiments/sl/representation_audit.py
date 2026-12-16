@@ -22,7 +22,8 @@ Steps (``--steps``), each from the files of the steps before it:
   two-way parts (gene, line, interaction), their spectra, the share of each in the
   sum direction, the coordinates, the cosines, and the change between states.
 - ``geneeffect``: ridge and MLP readers of GeneEffect on frozen inputs, fit on the
-  fit genes and fit lines, scored on held genes and on the early-stop lines.
+  fit genes and fit lines, scored on held genes and on the early-stop lines; and per
+  gene a ridge over the fit lines from the basal state ``h``.
 - ``responses``: ridge readers of measured Perturb-seq response PCs, five gene folds.
 - ``sl``: the reader of the Perturb-seq probe on every two-class genetic screen of
   the SL training lines, with held pairs and held genes (one task per state and line;
@@ -908,6 +909,16 @@ def geneeffect(config: Mapping[str, Any], out: Path, device: str) -> None:
         stop_lines.tolist(), patient
     )
     line_source = torch.tensor([pairs[i] for i in range(len(of))], device=device)
+    # the block of the reader over lines: the measured lines by the variable genes
+    # that each of them has
+    measured, complete = full_block(targets.cpu().numpy())
+    block = torch.tensor(
+        np.flatnonzero(complete & variable.cpu().numpy()), device=device
+    )
+    used = torch.tensor(np.flatnonzero(measured), device=device)
+    truth = targets[used][:, block]
+    line_fit = of["fit"].to_numpy()[measured]
+    line_stop = torch.tensor(of["stop"].to_numpy()[measured], device=device)
     records = []
     for state in STATES:
         folder = out / "states" / state
@@ -921,8 +932,23 @@ def geneeffect(config: Mapping[str, Any], out: Path, device: str) -> None:
                 for record in geneeffect_metrics(predicted, targets, cells, variable)
             )
 
-        score("sum", "V", predict(features["sum"], lambda x: x[0, :, 0][None],
-                                  targets.shape, device))  # fmt: skip
+        z = predict(features["sum"], lambda x: x[0, :, 0][None], targets.shape, device)
+        score("sum", "V", z)
+        # what the basal state holds about a line before the adapter: per gene, a
+        # ridge over the fit lines from h to GeneEffect, beside the readout
+        h = torch.from_numpy(np.load(folder / "h.npy")[rows]).to(device)[used]
+        for reader, name, guess in (
+            ("ridge over lines", "h", ridge_predict(h, truth, line_fit, 0).float()),
+            ("sum", "V", z[used][:, block]),
+        ):
+            r = gene_correlation(guess[line_stop], truth[line_stop])
+            records.append({
+                "state": state, "reader": reader, "input": name,
+                "cell": "variable genes, early-stop lines",
+                "mse": float((guess - truth)[line_stop].square().mean()),
+                "gene_mean_r": math.nan,
+                "line_r": float(r.nanmean()) if torch.isfinite(r).any() else math.nan,
+            })  # fmt: skip
         for name, feature in features.items():
             w, b, mean, scale = fit_linear(feature, targets, fit_lines, fit_genes)
             score("ridge", name, predict(
@@ -1187,17 +1213,24 @@ def sl_summary(out: Path, bootstrap: Mapping[str, Any]) -> pd.DataFrame:
         values
     ].mean()
     records = []
+    spec = {"repeats": int(bootstrap["repeats"]), "seed": int(bootstrap["seed"])}
+    wide = by_line.pivot(
+        index="model_id", columns=["state", "protocol", "arm"], values=MEAN_OF_FOUR
+    )
     for (state, protocol), part in by_line.groupby(["state", "protocol"]):
-        wide = part.pivot(index="model_id", columns="arm", values=MEAN_OF_FOUR)
         for arm, mine in part.groupby("arm"):
-            gain = (wide[arm] - wide["V"]).to_numpy()
-            low, high = line_mean_interval(
-                gain, repeats=int(bootstrap["repeats"]), seed=int(bootstrap["seed"])
-            )
+            own = wide[state, protocol, arm]
+            gain = (own - wide[state, protocol, "V"]).dropna().to_numpy()
+            low, high = line_mean_interval(gain, **spec)
+            # the same input at the start of training, on the lines of both states
+            since = (own - wide[STATES[0], protocol, arm]).dropna().to_numpy()
+            since_low, since_high = line_mean_interval(since, **spec)
             records.append({
                 "state": state, "protocol": protocol, "arm": arm, "lines": len(mine),
                 **mine[values].mean().to_dict(),
                 "gain_over_V": float(gain.mean()), "gain_low": low, "gain_high": high,
+                "gain_over_start": float(since.mean()), "start_low": since_low,
+                "start_high": since_high,
             })  # fmt: skip
     return pd.DataFrame(records)
 

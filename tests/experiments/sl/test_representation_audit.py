@@ -146,6 +146,9 @@ def test_the_steps_run_on_the_small_world(tmp_path):
     assert (fit.loc[("stage_two", "ridge", "V"), "mse"]
             <= fit.loc[("stage_two", "sum", "V"), "mse"])  # fmt: skip
     assert np.isnan(fit.loc[("stage_two", "ridge", "u"), "line_r"])
+    over_lines = effect[effect["reader"] == "ridge over lines"].set_index("state")
+    assert np.isnan(over_lines.loc["start", "line_r"])  # h is zero at the start
+    assert np.isfinite(over_lines.loc["stage_two", "line_r"])
 
     audit.sl_within_lines(tmp_path, "cpu", (0, 1))
     audit.sl_held_lines(CONFIG, tmp_path, "cpu")
@@ -153,4 +156,5 @@ def test_the_steps_run_on_the_small_world(tmp_path):
     assert set(sl["protocol"]) == {"pairs", "genes", "lines"}
     assert set(sl["state"]) == set(audit.UNLABELLED)
     assert (sl.loc[sl["arm"] == "V", "gain_over_V"] == 0).all()
+    assert (sl.loc[sl["state"] == "start", "gain_over_start"] == 0).all()
     assert "Table 1." in (tmp_path / "audit.md").read_text()
