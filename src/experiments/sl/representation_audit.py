@@ -12,7 +12,7 @@ Steps (``--steps``), each from the files of the steps before it:
 - ``extract``: ``lines.csv`` (the GeneEffect fit lines, stage one's early-stop lines,
   the SL training lines and the lines of the eligible Perturb-seq strata),
   ``targets.npy``, ``rows.parquet`` (the SL training rows) and, per state under
-  ``states/<state>/``, ``vectors.npy`` (lines x genes x width, float16), ``u.npy``,
+  ``states/<state>/``, ``vectors.npy`` (lines x genes x width, float32), ``u.npy``,
   ``u0.npy`` (the gene encoder's output), ``h.npy`` and ``gradients.csv``. The basal
   state and the gradients are read with nnsight: the gradient of the GeneEffect loss
   at ``V``, at the adapter's output, at ``h`` and at the gene encoder's output on
@@ -37,6 +37,8 @@ Steps (``--steps``), each from the files of the steps before it:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -92,6 +94,8 @@ PARTS = ("all", "gene", "line", "interaction")
 SEED, FOLDS, STATIC_RANK = probe.SEED, probe.FOLDS, probe.STATIC_RANK
 #: a coordinate is dead below this share of the mean coordinate variance
 DEAD = 1e-6
+#: a part of a covariance is empty below this share of the whole
+EMPTY = 1e-9
 PENALTIES = (1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0)
 #: the inputs of a reader: ``V``, the scalar readout, ``V`` less its mean coordinate,
 #: the gene vector, the static sources, ``V - u``, and two controls
@@ -475,7 +479,10 @@ def write_state(
     at = lines["position"].tolist()
     model.eval()
     folder.mkdir(parents=True, exist_ok=True)
-    write_npy(folder / "vectors.npy", gene_vectors(model, data, at, model_config))
+    # float32: the rounding of float16 is as large as V - u of a model near its start
+    write_npy(
+        folder / "vectors.npy", gene_vectors(model, data, at, model_config, np.float32)
+    )
     with torch.no_grad():
         write_npy(folder / "u.npy", model.gene_vectors()[:-1].float().cpu().numpy())
         write_npy(folder / "u0.npy", model.source_vectors()[:-1].float().cpu().numpy())
@@ -526,15 +533,22 @@ def extract(config: Mapping[str, Any], out: Path, device: str) -> None:
         out, data, eligible_strata(config)["model_id"].tolist(), patients(config)
     )
     history = [epoch["stop_loss"] for epoch in record["stage_one_history"]]
+    sizes = [int(config[k]) for k in ("gradient_blocks", "sl_rows_per_line")]
+    identity = [lines["line"].tolist(), digest, str(two), sizes]
+    inputs = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     for name in STATES:
         folder = out / "states" / name
         if name != "start":
             model.load_state_dict(states[name]["weights"])
         if (folder / "record.json").exists():
+            if read_json(folder / "record.json")["inputs"] != inputs:
+                raise ValueError(
+                    f"{folder}: written from other inputs; use a new run id"
+                )
             continue
         checks: dict[str, Any] = {}
         if name == "stage_two":
-            data.live.refresh(model.encoder, data, range(len(data.live.counts)))
+            data.live.refresh(model.encoder, data, lines["position"].tolist())
         else:
             expected = history[0] if name == "start" else min(history)
             checks = {"stop_loss": stop_loss(model, data, model_config),
@@ -545,7 +559,7 @@ def extract(config: Mapping[str, Any], out: Path, device: str) -> None:
             raise ValueError("stage one: the weights digest is not the record's")
         write_state(folder, model, data, model_config, lines, config,
                     sl_gradients=name == "stage_two")  # fmt: skip
-        write_json(folder / "record.json", checks | {"lines": len(lines)})
+        write_json(folder / "record.json", checks | {"inputs": inputs})
         log.info("%s: written", name)
 
 
@@ -667,8 +681,12 @@ def geometry(config: Mapping[str, Any], out: Path, device: str) -> None:
             x = x - x.mean(dim=0)
             named[name] = x.T @ x / len(x)
         for name, covariance in named.items():
-            values = torch.linalg.eigvalsh(covariance).clamp_min(0).flip(0)
             own = float(covariance.trace())
+            # a part without variance (the line parts of a model at its start) is
+            # zero, not its rounding error
+            if own <= EMPTY * total:
+                covariance, own = torch.zeros_like(covariance), 0.0
+            values = torch.linalg.eigvalsh(covariance).clamp_min(0).flip(0)
             parts.append({
                 "state": state, "part": name,
                 "variance_share": own / total if name in PARTS else math.nan,
@@ -678,6 +696,7 @@ def geometry(config: Mapping[str, Any], out: Path, device: str) -> None:
             spectra += [
                 {"state": state, "part": name, "index": k, "share": float(v) / own}
                 for k, v in enumerate(values)
+                if own > 0
             ]
         every = covariances["all"]
         variance = every.diagonal()
@@ -723,13 +742,16 @@ def geometry(config: Mapping[str, Any], out: Path, device: str) -> None:
                 continue
             _, truth = scalar_parts(targets[mask][:, complete])
             _, guess = scalar_parts(z[mask][:, complete])
+            flat = guess.std() <= EMPTY * z[mask][:, complete].std()
             readout.append({
                 "state": state, "lines": side, "count": int(mask.sum()),
                 "genes": int(complete.sum()),
                 "gene_mean_r": float(np.corrcoef(
                     z[mask][:, complete].mean(0), targets[mask][:, complete].mean(0)
                 )[0, 1]),
-                "interaction_r": float(np.corrcoef(guess.ravel(), truth.ravel())[0, 1]),
+                "interaction_r": math.nan if flat else float(
+                    np.corrcoef(guess.ravel(), truth.ravel())[0, 1]
+                ),
             })  # fmt: skip
         log.info("geometry of %s: done", state)
     between = []
@@ -1018,7 +1040,7 @@ def line_blocks(
     """The gene-level inputs of one line (genes x width of each) for the fit genes
     of a fold."""
     v, v_other, u = (
-        torch.from_numpy(np.asarray(x, dtype=np.float32)).to(device)
+        torch.from_numpy(np.array(x, dtype=np.float32)).to(device)
         for x in (v, v_other, u)
     )
 
@@ -1099,20 +1121,27 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
     for at in rows.groupby("line").indices.values():
         sampled[rng.choice(at, min(cap, len(at)), replace=False)] = True
     every = np.ones(len(sources[next(iter(sources))]), dtype=bool)
-    pairs = other_line(sorted(fold_of), lines["patient"].tolist())
     keys = [k for k in LIST_KEYS if k != "split"]
     tables = []
     for state in UNLABELLED:
         folder = out / "states" / state
         vectors = np.load(folder / "vectors.npy", mmap_mode="r")
         u = np.load(folder / "u.npy")
-        makers = {
-            i: line_blocks(vectors[i], vectors[pairs[i]], u, sources, device)(every)[0]
-            for i in sorted(fold_of)
-        }
-        inputs = list(next(iter(makers.values())))
-        scores = {name: np.full(len(rows), np.nan) for name in inputs}
+        scores: dict[str, np.ndarray] = {}
         for k in range(FOLDS):
+            # another line: of the same side of the fold, so no reader fits on the V
+            # of a held line
+            pairs = {}
+            for side in (True, False):
+                pool = [i for i in sorted(fold_of) if (fold_of[i] == k) == side]
+                pairs |= other_line(pool, lines["patient"].tolist())
+            makers = {
+                i: line_blocks(vectors[i], vectors[j], u, sources, device)(every)[0]
+                for i, j in pairs.items()
+            }
+            inputs = list(next(iter(makers.values())))
+            for name in inputs:
+                scores.setdefault(name, np.full(len(rows), np.nan))
             use = np.flatnonzero(((fold != k) & sampled) | (fold == k))
             of_line = {i: use[line[use] == i] for i in sorted(fold_of)}
             order = np.concatenate(list(of_line.values()))

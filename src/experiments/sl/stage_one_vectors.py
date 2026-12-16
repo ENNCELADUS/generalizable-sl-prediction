@@ -48,13 +48,14 @@ log = logging.getLogger(__name__)
 
 @scoring
 def gene_vectors(
-    model: GeneLineModel, data: Data, lines: Sequence[int], config: Mapping[str, Any]
-) -> np.ndarray:
-    """``V`` (lines x genes x width, float16) of every gene in each line of ``lines``
+    model: GeneLineModel, data: Data, lines: Sequence[int], config: Mapping[str, Any],
+    dtype: type = np.float16,
+) -> np.ndarray:  # fmt: skip
+    """``V`` (lines x genes x width, ``dtype``) of every gene in each line of ``lines``
     (positions in ``data.lines``), with every cell of the line."""
     u = model.gene_vectors()[:-1]
     chunk = int(config["eval"]["genes_per_chunk"])
-    out = np.empty((len(lines), len(u), model.width), dtype=np.float16)
+    out = np.empty((len(lines), len(u), model.width), dtype=dtype)
     for i, line in enumerate(lines):
         tokens = line_tokens(model, data, torch.tensor([line]), None, None)
         for part in torch.arange(len(u), device=u.device).split(chunk):

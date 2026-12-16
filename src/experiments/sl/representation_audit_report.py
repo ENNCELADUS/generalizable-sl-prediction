@@ -255,8 +255,10 @@ def write_figures(out: Path, sl: pd.DataFrame | None) -> None:
             ("line_r", "Per-gene correlation across the early-stop lines"),
             ("mse", "MSE on the early-stop lines"),
         )):  # fmt: skip
+            # one order of rows in both panels: a pivot drops a row without a value
             wide = effect.pivot_table(index="row", columns="state", values=value,
-                                      sort=False)  # fmt: skip
+                                      sort=False, dropna=False)  # fmt: skip
+            wide = wide.reindex(effect["row"].unique())
             bars(axis, wide[[s for s in STATE.values() if s in wide]], state_colors)
             styled(axis, title, "Fit genes; readers fit on the fit lines")
         axes[1].set_xscale("log")

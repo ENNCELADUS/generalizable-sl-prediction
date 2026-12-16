@@ -108,16 +108,17 @@ def test_the_steps_run_on_the_small_world(tmp_path):
     assert lines["fit"].sum() == 80 and lines["stop"].sum() == 8
     assert not lines["line"].str.startswith(("val", "test")).any()
     for seed, state in enumerate(audit.STATES):
+        # the start is the model as built: its adapter adds nothing, so no line part
         _, model = trained_like(seed)
+        if state == "start":
+            model = embedding.build_model(MODEL, data)
         audit.write_state(tmp_path / "states" / state, model, data, MODEL, lines,
                           CONFIG, sl_gradients=state == "stage_two")  # fmt: skip
     vectors = np.load(tmp_path / "states" / "stage_two" / "vectors.npy")
     expected = embedding.predict_dependency(
         model, data, torch.tensor(lines["position"].tolist()), MODEL
     )
-    np.testing.assert_allclose(
-        vectors.astype(np.float32).sum(-1), expected.numpy(), atol=5e-2
-    )
+    np.testing.assert_allclose(vectors.sum(-1), expected.numpy(), atol=1e-3)
     h = np.load(tmp_path / "states" / "stage_two" / "h.npy")
     assert h.shape == (len(lines), model.width) and np.ptp(h, axis=0).max() > 0
 
@@ -127,6 +128,10 @@ def test_the_steps_run_on_the_small_world(tmp_path):
         shares[["gene", "line", "interaction"]].sum(axis=1), 1.0, atol=1e-6
     )
     parts = pd.read_csv(tmp_path / "tables" / "parts.csv")
+    start = parts[parts["state"] == "start"].set_index("part")
+    assert start.loc["interaction", "variance_share"] == 0
+    assert np.isnan(start.loc["interaction", "effective_rank"])
+    assert np.isnan(start.loc["basal state h", "effective_rank"])
     whole = parts[parts["part"].isin(audit.PARTS[1:])]
     np.testing.assert_allclose(
         whole.groupby("state")["variance_share"].sum(), 1.0, atol=1e-6
