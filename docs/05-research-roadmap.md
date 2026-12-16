@@ -24,12 +24,14 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 
 ### 1.3 Does dual-task learning improve SL ranking?
 
+- [x] Select two initial response targets for separate runs. Use 64 denoised response PCs or expression changes for 2,000 highly variable genes (HVGs).
+- [ ] Check coverage on the shared training profiles. The probe supported 64 PCs in 11 of 30 strata and 128 PCs in 6. It did not test 256 PCs.
 - [ ] Train separate GeneEffect and response heads on V(g,c). Retain all GeneEffect fit lines.
 - [ ] Train the SL head on the frozen encoder, then fine-tune with all three tasks.
 - [ ] Compare the sum and MLP with and without response supervision on held-out lines and unseen pairs.
 - [ ] Compare fixed loss weights, GradNorm and ForkMerge. Report SL ranking and training cost for each.
 - [ ] Search the ForkMerge merge weight on the validation lines at each merge, as the paper does. Test lines choose nothing.
-- [ ] Compare denoised response PCs with expression targets under a global loss and the PertAdapt adaptive loss.
+- [ ] Compare the 64 denoised PCs with the 2,000 HVGs on the same profiles. Compare the global and PertAdapt adaptive losses on the same HVG panel.
 - [ ] Test shared response embeddings as gene inputs in a separate comparison.
 
 ### 1.4 Prediction and distillation
