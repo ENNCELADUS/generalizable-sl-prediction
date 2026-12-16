@@ -34,7 +34,7 @@ Run the four comparisons in sequence. Reuse the reference in each row. Keep the 
 | 1.2.3 Does predicting line deviations help? | C0 · Selected B fusion with full GE | C1 · Residual GE and C2 · separate mean and residual heads |
 | 1.2.4 Does more width help? | D0 · Selected C model at 256 dimensions | D1 · 512 and D2 · 768 dimensions |
 
-- [ ] Train each new arm on 974 GE fit lines. Train the SL head with the encoder frozen, then fine-tune jointly. Use validation for model choices.
+- [ ] Train each new arm on 974 GE fit lines. Train the SL head with the encoder frozen, then fine-tune jointly. Use validation for model choices. The runs of 1.2.1 and 1.2.2 started on 2026-12-16 at seeds 0–2. The arms of 1.2.3 and 1.2.4 wait for the choice of the fusion and of the target.
 - [ ] Report SL on unseen lines and unseen pairs, cross-line ordering and the effect of replacing the basal input. Compare gradient directions and the variance and effective rank of the gene, line and interaction terms at each saved state.
 - [ ] Retain A0 and A2 for §1.3. Use a matched GE-only control for any other backbone.
 
