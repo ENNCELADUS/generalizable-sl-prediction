@@ -18,11 +18,23 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 - [x] Hold out pairs and genes separately. Compare matched, other-line, pooled and shuffled responses.
 - [x] Separate response magnitude, target change and profile components.
 
-### 1.2 Does a shared MLP improve the GeneEffect readout?
+### 1.2 Can the gene representation use basal data to improve SL ranking in unseen lines?
 
 - [x] Audit V(g,c) of Stack-Large LoRA at the start, after stage one and after stage two ([representation audit](../src/experiments/sl/representation_audit.py)): geometry, gene and line parts, gradients, and frozen readers of GeneEffect, measured responses and SL.
 - [x] Compare the sum with ridge and MLP readers of frozen stage-one V. They read the lines equally, because the line part of V is in the sum direction only. The basal state h(c) holds more line information than V shows.
-- [ ] Compare the sum and a shared MLP on all 974 GeneEffect fit lines. Keep the SL pair head fixed.
+
+Run the four comparisons in sequence. Reuse the reference in each row. Keep the SL pair head, CM-MIS and the ranking loss fixed. The matrix has nine distinct configurations including the baseline.
+
+| Question | Reference | Two new arms |
+|---|---|---|
+| 1.2.1 Does the GE readout change supervision? | A0 · Sum with the current adapter | A1 · Linear and A2 · shared MLP |
+| 1.2.2 Does fusion retain line information? | B0 · A2 with full GE | B1 · Residual multiplicative fusion and B2 · FiLM |
+| 1.2.3 Does predicting line deviations help? | C0 · Selected B fusion with full GE | C1 · Residual GE and C2 · separate mean and residual heads |
+| 1.2.4 Does more width help? | D0 · Selected C model at 256 dimensions | D1 · 512 and D2 · 768 dimensions |
+
+- [ ] Train each new arm on 974 GE fit lines. Train the SL head with the encoder frozen, then fine-tune jointly. Use validation for model choices.
+- [ ] Report SL on unseen lines and unseen pairs, cross-line ordering and the effect of replacing the basal input. Compare gradient directions and the variance and effective rank of the gene, line and interaction terms at each saved state.
+- [ ] Retain A0 and A2 for §1.3. Use a matched GE-only control for any other backbone.
 
 ### 1.3 Does dual-task learning improve SL ranking?
 
