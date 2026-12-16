@@ -292,10 +292,13 @@ def ridge_predict(x: Tensor, y: Tensor, fit: np.ndarray, seed: int) -> Tensor:
 def mlp_fit(
     x: Tensor, y: Tensor, loss: Callable[[Tensor, Tensor], Tensor],
     spec: Mapping[str, Any], steps: int, rows_per_step: int | None,
+    check: tuple[Tensor, Tensor] | None = None,
 ) -> Callable[[Tensor], Tensor]:  # fmt: skip
     """An MLP (one hidden layer of ``spec``) from standardized ``x`` to ``y`` (rows x
     targets), by AdamW on ``loss``: every row at each step, or ``rows_per_step``
-    drawn rows. Returns the reader of rows of ``x``. A constant column reads as zero."""
+    drawn rows. With ``check`` (rows that are not in ``x``, and their targets), the
+    weights with the lowest loss on them, read every 10 steps, are kept. Returns the
+    reader of rows of ``x``. A constant column reads as zero."""
     torch.manual_seed(SEED)
     mean, sd = x.mean(dim=0), x.std(dim=0, unbiased=False)
     scale = torch.where(sd > 0, sd, torch.inf)
@@ -305,7 +308,13 @@ def mlp_fit(
     ).to(x.device)  # fmt: skip
     optimizer = torch.optim.AdamW(net.parameters(), lr=float(spec["learning_rate"]))
     draw = torch.Generator(device=x.device).manual_seed(SEED)
-    for _ in range(steps):
+    best, kept = math.inf, net.state_dict()
+    for step in range(steps):
+        if check is not None and step % 10 == 0:
+            with torch.no_grad():
+                now = float(loss(net((check[0] - mean) / scale), check[1]))
+            if now < best:
+                best, kept = now, {k: v.clone() for k, v in net.state_dict().items()}
         rows = slice(None)
         if rows_per_step is not None:
             rows = torch.randint(
@@ -315,6 +324,8 @@ def mlp_fit(
         optimizer.zero_grad(set_to_none=True)
         error.backward()
         optimizer.step()
+    if check is not None:
+        net.load_state_dict(kept)
     net.eval()
 
     def read(rows: Tensor) -> Tensor:
@@ -325,12 +336,18 @@ def mlp_fit(
 
 
 def mlp_predict(
-    x: Tensor, y: Tensor, fit: np.ndarray, spec: Mapping[str, Any], steps: int
-) -> Tensor:
-    """``ridge_predict`` with an MLP: the nonlinear reader of the response PCs."""
+    x: Tensor, y: Tensor, fit: np.ndarray, seed: int, spec: Mapping[str, Any],
+    steps: int,
+) -> Tensor:  # fmt: skip
+    """``ridge_predict`` with an MLP, the nonlinear reader of the response PCs: fit
+    on four fifths of the fit rows, stopped by the error on the fifth that
+    ``ridge_predict`` holds."""
     x, y = x.float(), y.float()
-    rows = torch.from_numpy(np.flatnonzero(fit)).to(x.device)
-    return mlp_fit(x[rows], y[rows], F.mse_loss, spec, steps, None)(x).double()
+    rows = np.flatnonzero(fit)
+    inner = np.random.default_rng([SEED, seed]).permutation(len(rows)) % FOLDS == 0
+    use, hold = (torch.from_numpy(rows[m]).to(x.device) for m in (~inner, inner))
+    read = mlp_fit(x[use], y[use], F.mse_loss, spec, steps, None, (x[hold], y[hold]))
+    return read(x).double()
 
 
 def mlp_scores(
@@ -1092,7 +1109,7 @@ def responses(config: Mapping[str, Any], out: Path, device: str) -> None:
                         x = torch.from_numpy(x).to(device)
                         guesses = {
                             "ridge": ridge_predict(x, y, fit, k),
-                            "mlp": mlp_predict(x, y, fit, config["mlp"], steps),
+                            "mlp": mlp_predict(x, y, fit, k, config["mlp"], steps),
                         }
                         whole = (y - centre)[~fit].square().sum().item()
                         for reader, guess in guesses.items():

@@ -85,7 +85,7 @@ def test_the_mlp_readers_fit_held_rows():
     y = torch.stack([x[:, 0] * x[:, 1], x[:, 2]], dim=1)
     fit = np.arange(400) < 300
     spec = {"hidden": 32, "learning_rate": 1e-2}
-    guess = audit.mlp_predict(x, y, fit, spec, 800)
+    guess = audit.mlp_predict(x, y, fit, 0, spec, 800)
     error = (guess - y)[~fit].square().sum() / (y - y[fit].mean(0))[~fit].square().sum()
     assert float(error) < 0.2
     label = (y[:, 0] > 0).numpy().astype(np.int64)
