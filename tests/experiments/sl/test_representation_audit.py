@@ -11,7 +11,8 @@ from tests.experiments.sl.test_embedding import TWO_PART_CONFIG, world
 MODEL = TWO_PART_CONFIG | {"model": TWO_PART_CONFIG["model"] | {"fusion": "adapter"}}
 CONFIG = {
     "sample_genes": 12, "gradient_blocks": 2, "sl_rows_per_line": 32,
-    "variable_genes": 10, "held_lines": {"fit_rows_per_line": 100},
+    "variable_genes": 10, "held_lines": {"fit_rows_per_line": 100, "mlp_steps": 5,
+                                             "mlp_rows_per_step": 64},
     "mlp": {"hidden": 8, "steps": 5, "lines_per_step": 4, "genes_per_step": 8,
             "learning_rate": 1e-3},
     "bootstrap": {"repeats": 20, "seed": 0},
@@ -76,6 +77,20 @@ def test_the_ridge_reader_recovers_a_linear_map():
     fit = np.arange(200) < 150
     guess = audit.ridge_predict(x, y, fit, 0)
     assert float((guess - y)[~fit].abs().max()) < 0.05
+
+
+def test_the_mlp_readers_fit_held_rows():
+    rng = np.random.default_rng(0)
+    x = torch.tensor(rng.normal(size=(400, 5)), dtype=torch.float32)
+    y = torch.stack([x[:, 0] * x[:, 1], x[:, 2]], dim=1)
+    fit = np.arange(400) < 300
+    spec = {"hidden": 32, "learning_rate": 1e-2}
+    guess = audit.mlp_predict(x, y, fit, spec, 800)
+    error = (guess - y)[~fit].square().sum() / (y - y[fit].mean(0))[~fit].square().sum()
+    assert float(error) < 0.2
+    label = (y[:, 0] > 0).numpy().astype(np.int64)
+    score = audit.mlp_scores(x, label, fit, spec, 800, 128)
+    assert ((score > 0.5) == label)[~fit].mean() > 0.85
 
 
 def test_the_geneeffect_gradient_at_v_has_the_sum_direction_alone():
@@ -153,7 +168,7 @@ def test_the_steps_run_on_the_small_world(tmp_path):
     audit.sl_within_lines(tmp_path, "cpu", (0, 1))
     audit.sl_held_lines(CONFIG, tmp_path, "cpu")
     sl = write_tables(CONFIG, tmp_path)
-    assert set(sl["protocol"]) == {"pairs", "genes", "lines"}
+    assert set(sl["protocol"]) == {"pairs", "genes", "lines", "lines_mlp"}
     assert set(sl["state"]) == set(audit.UNLABELLED)
     assert (sl.loc[sl["arm"] == "V", "gain_over_V"] == 0).all()
     assert (sl.loc[sl["state"] == "start", "gain_over_start"] == 0).all()

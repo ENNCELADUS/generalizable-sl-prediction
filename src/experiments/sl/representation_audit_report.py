@@ -25,7 +25,8 @@ INPUT = {
     "V_other_line": "V of another line",
     "V_other_gene": "V of another gene",
 }
-PROTOCOL = {"pairs": "Held pairs", "genes": "Held genes", "lines": "Held lines"}
+PROTOCOL = {"pairs": "Held pairs", "genes": "Held genes", "lines": "Held lines",
+            "lines_mlp": "Held lines, MLP reader"}  # fmt: skip
 #: the rows of the GeneEffect figure: (reader, input, cell) and its name
 LINE_READERS = {
     ("sum", "V", "variable genes, early-stop lines"): "Sum readout (the model)",
@@ -138,7 +139,10 @@ def sections(out: Path, sl: pd.DataFrame | None) -> list[tuple[str, pd.DataFrame
             response = response.dropna(subset=["r2"]).replace({"input": INPUT})
             for state in STATES:
                 wide = response[response["state"] == state].pivot_table(
-                    index="input", columns="stratum", values="r2", sort=False
+                    index=["reader", "input"],
+                    columns="stratum",
+                    values="r2",
+                    sort=False,
                 )
                 wide["mean"] = wide.mean(axis=1)
                 found.append((

@@ -24,10 +24,11 @@ Steps (``--steps``), each from the files of the steps before it:
 - ``geneeffect``: ridge and MLP readers of GeneEffect on frozen inputs, fit on the
   fit genes and fit lines, scored on held genes and on the early-stop lines; and per
   gene a ridge over the fit lines from the basal state ``h``.
-- ``responses``: ridge readers of measured Perturb-seq response PCs, five gene folds.
+- ``responses``: ridge and MLP readers of measured Perturb-seq response PCs, five
+  gene folds.
 - ``sl``: the reader of the Perturb-seq probe on every two-class genetic screen of
   the SL training lines, with held pairs and held genes (one task per state and line;
-  ``--shard I/N`` splits the tasks) and held lines.
+  ``--shard I/N`` splits the tasks) and held lines (also with an MLP reader).
 - ``report``: ``audit.md``, the summary tables and the figures.
 
 ``python -m src.experiments.sl.representation_audit CONFIG --run-id ID
@@ -38,6 +39,7 @@ Steps (``--steps``), each from the files of the steps before it:
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import logging
@@ -118,8 +120,12 @@ def load_config(path: Path) -> dict[str, Any]:
         {"hidden", "steps", "lines_per_step", "genes_per_step", "learning_rate"},
         "mlp",
     )
-    require_keys(config["response"], {"rank", "min_targets"}, "response")
-    require_keys(config["held_lines"], {"fit_rows_per_line"}, "held_lines")
+    require_keys(config["response"], {"rank", "min_targets", "mlp_steps"}, "response")
+    require_keys(
+        config["held_lines"],
+        {"fit_rows_per_line", "mlp_steps", "mlp_rows_per_step"},
+        "held_lines",
+    )
     require_keys(config["bootstrap"], {"repeats", "seed"}, "bootstrap")
     return config
 
@@ -281,6 +287,63 @@ def ridge_predict(x: Tensor, y: Tensor, fit: np.ndarray, seed: int) -> Tensor:
 
     w, b = weights(rows, min(PENALTIES, key=error))
     return x @ w + b
+
+
+def mlp_fit(
+    x: Tensor, y: Tensor, loss: Callable[[Tensor, Tensor], Tensor],
+    spec: Mapping[str, Any], steps: int, rows_per_step: int | None,
+) -> Callable[[Tensor], Tensor]:  # fmt: skip
+    """An MLP (one hidden layer of ``spec``) from standardized ``x`` to ``y`` (rows x
+    targets), by AdamW on ``loss``: every row at each step, or ``rows_per_step``
+    drawn rows. Returns the reader of rows of ``x``. A constant column reads as zero."""
+    torch.manual_seed(SEED)
+    mean, sd = x.mean(dim=0), x.std(dim=0, unbiased=False)
+    scale = torch.where(sd > 0, sd, torch.inf)
+    net = nn.Sequential(
+        nn.Linear(x.shape[1], int(spec["hidden"])), nn.GELU(),
+        nn.Linear(int(spec["hidden"]), y.shape[1]),
+    ).to(x.device)  # fmt: skip
+    optimizer = torch.optim.AdamW(net.parameters(), lr=float(spec["learning_rate"]))
+    draw = torch.Generator(device=x.device).manual_seed(SEED)
+    for _ in range(steps):
+        rows = slice(None)
+        if rows_per_step is not None:
+            rows = torch.randint(
+                len(x), (rows_per_step,), generator=draw, device=x.device
+            )
+        error = loss(net((x[rows] - mean) / scale), y[rows])
+        optimizer.zero_grad(set_to_none=True)
+        error.backward()
+        optimizer.step()
+    net.eval()
+
+    def read(rows: Tensor) -> Tensor:
+        with torch.no_grad():
+            return torch.cat([net((part - mean) / scale) for part in rows.split(2**18)])
+
+    return read
+
+
+def mlp_predict(
+    x: Tensor, y: Tensor, fit: np.ndarray, spec: Mapping[str, Any], steps: int
+) -> Tensor:
+    """``ridge_predict`` with an MLP: the nonlinear reader of the response PCs."""
+    x, y = x.float(), y.float()
+    rows = torch.from_numpy(np.flatnonzero(fit)).to(x.device)
+    return mlp_fit(x[rows], y[rows], F.mse_loss, spec, steps, None)(x).double()
+
+
+def mlp_scores(
+    x: Tensor, label: np.ndarray, fit: np.ndarray, spec: Mapping[str, Any],
+    steps: int, rows_per_step: int,
+) -> np.ndarray:  # fmt: skip
+    """``probe.reader_scores`` with an MLP: the nonlinear SL reader."""
+    rows = torch.from_numpy(np.flatnonzero(fit)).to(x.device)
+    y = torch.from_numpy(label[fit]).to(x.device, x.dtype)[:, None]
+    read = mlp_fit(
+        x[rows], y, F.binary_cross_entropy_with_logits, spec, steps, rows_per_step
+    )
+    return torch.sigmoid(read(x)[:, 0]).cpu().numpy().astype(np.float64)
 
 
 # ---------------------------------------------------------------------- extract
@@ -972,15 +1035,16 @@ def geneeffect(config: Mapping[str, Any], out: Path, device: str) -> None:
 
 
 def responses(config: Mapping[str, Any], out: Path, device: str) -> None:
-    """Per eligible stratum, state and input: the out-of-fold R2 of ridge readers of
-    the ``rank`` response PCs of the fit profiles, over five gene folds."""
+    """Per eligible stratum, state and input: the out-of-fold R2 of a ridge reader
+    and of an MLP reader of the ``rank`` response PCs of the fit profiles, over five
+    gene folds."""
     lines = pd.read_csv(out / "lines.csv")
     at = {m: i for i, m in enumerate(lines["line"])}
     gene_at = {g: i for i, g in enumerate(read_json(out / "genes.json"))}
     training = np.flatnonzero(lines["sl_training"].to_numpy()).tolist()
     with np.load(out / "static.npz") as payload:
         sources = dict(payload)
-    rank = int(config["response"]["rank"])
+    rank, steps = (int(config["response"][k]) for k in ("rank", "mlp_steps"))
     states = {
         s: (np.load(out / "states" / s / "vectors.npy", mmap_mode="r"),
             np.load(out / "states" / s / "u.npy"))
@@ -1003,7 +1067,7 @@ def responses(config: Mapping[str, Any], out: Path, device: str) -> None:
             # another line: an SL training line of another patient
             pool = [at[line], *(i for i in training if i != at[line])]
             other = other_line(pool, lines["patient"].tolist())[at[line]]
-            totals: dict[tuple[str, str], np.ndarray] = {}
+            totals: dict[tuple[str, str, str], np.ndarray] = {}
             for k in range(FOLDS):
                 fit = fold != k
                 y = principal_components(response, fit, rank)
@@ -1025,17 +1089,21 @@ def responses(config: Mapping[str, Any], out: Path, device: str) -> None:
                     for name, x in blocks.items():
                         if x is None:
                             continue
-                        guess = ridge_predict(torch.from_numpy(x).to(device), y, fit, k)
-                        error = (guess - y)[~fit].square().sum().item()
+                        x = torch.from_numpy(x).to(device)
+                        guesses = {
+                            "ridge": ridge_predict(x, y, fit, k),
+                            "mlp": mlp_predict(x, y, fit, config["mlp"], steps),
+                        }
                         whole = (y - centre)[~fit].square().sum().item()
-                        totals[state, name] = totals.get((state, name), np.zeros(2)) + (
-                            error,
-                            whole,
-                        )
+                        for reader, guess in guesses.items():
+                            error = (guess - y)[~fit].square().sum().item()
+                            key = (state, name, reader)
+                            totals[key] = totals.get(key, np.zeros(2)) + (error, whole)
             records += [
                 {"stratum": stratum, "model_id": line, "targets": len(index),
-                 "state": state, "input": name, "r2": 1.0 - error / whole}
-                for (state, name), (error, whole) in totals.items()
+                 "state": state, "input": name, "reader": reader,
+                 "r2": 1.0 - error / whole}
+                for (state, name, reader), (error, whole) in totals.items()
             ]  # fmt: skip
             log.info("responses of %s: done", stratum)
     (out / "tables").mkdir(exist_ok=True)
@@ -1127,9 +1195,20 @@ def sl_within_lines(out: Path, device: str, part: tuple[int, int]) -> None:
 
 def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
     """One reader over the fit lines of each of five patient folds, scored on the
-    held lines: ``sl/held_lines.parquet``."""
-    target = out / "sl" / "held_lines.parquet"
-    if target.exists():
+    held lines: the reader of the Perturb-seq probe (``sl/held_lines.parquet``) and
+    an MLP on the same pair features (``sl/held_lines_mlp.parquet``). A written file
+    is kept."""
+    spec = config["held_lines"]
+    readers = {
+        "lines": probe.reader_scores,
+        "lines_mlp": functools.partial(
+            mlp_scores, spec=config["mlp"], steps=int(spec["mlp_steps"]),
+            rows_per_step=int(spec["mlp_rows_per_step"]),
+        ),
+    }  # fmt: skip
+    targets = {p: out / "sl" / f"held_{p}.parquet" for p in readers}
+    readers = {p: r for p, r in readers.items() if not targets[p].exists()}
+    if not readers:
         return
     lines, rows, sources = sl_inputs(out)
     patient = lines["patient"].to_numpy()
@@ -1142,18 +1221,18 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
     line, label = rows["line"].to_numpy(), rows["label"].to_numpy()
     a, b = (torch.from_numpy(rows[c].to_numpy()).to(device) for c in ("a", "b"))
     rng = np.random.default_rng(SEED)
-    cap = int(config["held_lines"]["fit_rows_per_line"])
+    cap = int(spec["fit_rows_per_line"])
     sampled = np.zeros(len(rows), dtype=bool)
     for at in rows.groupby("line").indices.values():
         sampled[rng.choice(at, min(cap, len(at)), replace=False)] = True
     every = np.ones(len(sources[next(iter(sources))]), dtype=bool)
     keys = [k for k in LIST_KEYS if k != "split"]
-    tables = []
+    tables: dict[str, list[pd.DataFrame]] = {p: [] for p in readers}
     for state in UNLABELLED:
         folder = out / "states" / state
         vectors = np.load(folder / "vectors.npy", mmap_mode="r")
         u = np.load(folder / "u.npy")
-        scores: dict[str, np.ndarray] = {}
+        scores: dict[str, dict[str, np.ndarray]] = {p: {} for p in readers}
         for k in range(FOLDS):
             # another line: of the same side of the fold, so no reader fits on the V
             # of a held line
@@ -1166,8 +1245,9 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
                 for i, j in pairs.items()
             }
             inputs = list(next(iter(makers.values())))
-            for name in inputs:
-                scores.setdefault(name, np.full(len(rows), np.nan))
+            for mine in scores.values():
+                for name in inputs:
+                    mine.setdefault(name, np.full(len(rows), np.nan))
             use = np.flatnonzero(((fold != k) & sampled) | (fold == k))
             of_line = {i: use[line[use] == i] for i in sorted(fold_of)}
             order = np.concatenate(list(of_line.values()))
@@ -1182,16 +1262,19 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
                     )
                     for i, at in of_line.items()
                 ])  # fmt: skip
-                probability = probe.reader_scores(x, label[order], ~held)
-                scores[name][order[held]] = probability[held]
+                for protocol, reader in readers.items():
+                    probability = reader(x, label[order], ~held)
+                    scores[protocol][name][order[held]] = probability[held]
             log.info("SL readers of %s over held lines, fold %d: done", state, k)
-        tables.append(
-            probe.screen_table(rows[[*keys, "label"]], scores).assign(
-                protocol="lines", state=state
+        for protocol, mine in scores.items():
+            tables[protocol].append(
+                probe.screen_table(rows[[*keys, "label"]], mine).assign(
+                    protocol=protocol, state=state
+                )
             )
-        )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    write_parquet(target, pd.concat(tables, ignore_index=True))
+    for protocol, parts in tables.items():
+        targets[protocol].parent.mkdir(parents=True, exist_ok=True)
+        write_parquet(targets[protocol], pd.concat(parts, ignore_index=True))
 
 
 def sl_summary(out: Path, bootstrap: Mapping[str, Any]) -> pd.DataFrame:
@@ -1204,8 +1287,9 @@ def sl_summary(out: Path, bootstrap: Mapping[str, Any]) -> pd.DataFrame:
     )
     values = [*METRICS, MEAN_OF_FOUR]
     key = ["state", "protocol", "model_id", "study_id", "list_id"]
-    scored = screens.dropna(subset=[MEAN_OF_FOUR]).groupby(key)["arm"].transform("size")
-    screens = screens.dropna(subset=[MEAN_OF_FOUR])[scored == screens["arm"].nunique()]
+    screens = screens.dropna(subset=[MEAN_OF_FOUR])
+    scored = screens.groupby(key)["arm"].transform("size")
+    screens = screens[scored == screens["arm"].nunique()]
     studies = screens.groupby(
         ["state", "protocol", "model_id", "study_id", "arm"], as_index=False
     )[values].mean()

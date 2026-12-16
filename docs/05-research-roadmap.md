@@ -20,6 +20,8 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 
 ### 1.2 Does a shared MLP improve the GeneEffect readout?
 
+- [x] Audit V(g,c) of Stack-Large LoRA at the start, after stage one and after stage two ([representation audit](../src/experiments/sl/representation_audit.py)): geometry, gene and line parts, gradients, and frozen readers of GeneEffect, measured responses and SL.
+- [x] Compare the sum with ridge and MLP readers of frozen stage-one V. They read the lines equally, because the line part of V is in the sum direction only. The basal state h(c) holds more line information than V shows.
 - [ ] Compare the sum and a shared MLP on all 974 GeneEffect fit lines. Keep the SL pair head fixed.
 
 ### 1.3 Does dual-task learning improve SL ranking?

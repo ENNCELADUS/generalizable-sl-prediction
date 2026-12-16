@@ -26,8 +26,11 @@ mlp:
 response:
   rank: 16
   min_targets: 200
+  mlp_steps: 500
 held_lines:
   fit_rows_per_line: 100000
+  mlp_steps: 2000
+  mlp_rows_per_step: 4096
 bootstrap:
   repeats: 2000
   seed: 0
