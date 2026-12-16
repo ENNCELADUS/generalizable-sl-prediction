@@ -1194,6 +1194,42 @@ for s in 0 1 2; do
 done
 ```
 
+### Representation studies (roadmap §1.2)
+
+Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
+run id is `<config stem>_seed<N>`. A run takes one GPU and keeps its states in `states/` (`initial.pt`,
+`stage_one.pt`, and `whole_model.pt` when the frozen phase is chosen) and its target statistics in
+`geneeffect_statistics.npz`.
+
+| Question | Config | Change | Direct comparison |
+|---|---|---|---|
+| §1.2.1 | `ge_linear` | Learned linear GeneEffect readout | `stack_lora` |
+| §1.2.1 | `ge_mlp` | MLP GeneEffect readout | `stack_lora` |
+| §1.2.2 | `ge_mlp_multiplicative` | Multiplicative fusion | `ge_mlp` |
+| §1.2.2 | `ge_mlp_film` | FiLM fusion | `ge_mlp` |
+| §1.2.3 | `ge_mlp_residual` | Residual GeneEffect target | The fusion chosen in §1.2.2 |
+| §1.2.3 | `ge_mlp_mean_residual` | Mean and residual readouts | The fusion chosen in §1.2.2 |
+| §1.2.4 | `ge_mlp_width512` | Shared width 512 | The model chosen in §1.2.3 |
+| §1.2.4 | `ge_mlp_width768` | Shared width 768 | The model chosen in §1.2.3 |
+
+Set the chosen fusion and target in the configs of §1.2.3 and §1.2.4 before their launch. Run the two halves of a
+question on the two containers. The same list with `--shard 0/2` and `--shard 1/2` gives each container half of the
+runs.
+
+```bash
+for s in 0 1 2; do
+  PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --shard 0/2 --seed "$s" \
+    configs/sl/ge_linear.yaml configs/sl/ge_mlp.yaml configs/sl/ge_mlp_multiplicative.yaml configs/sl/ge_mlp_film.yaml
+done
+```
+
+The states of the default model come from a replay that scores no test row:
+
+```bash
+PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/cm_mis.yaml \
+  --seed 0 --run-id stack_lora_seed0_replay --validation-only --keep-states
+```
+
 ### Perturb-seq probe
 
 `sl-stage-one-vectors` runs stage one alone of an `sl-embedding` config (the same seed and draws as a full run) and

@@ -16,7 +16,7 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-slidr CONFIG --run-id ID   (SLIdR, ported to Python, CPU)
        hpc/run.sh sl-baselines CONFIG --run-id ID   (baselines on the multi-study SL benchmark, CPU, .venv-pie)
        hpc/run.sh sl-conditional CONFIG --run-id ID   (the SL backbone: held-out reader, conditional score, head, CPU)
-       hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda] [--seed N]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU)
+       hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda] [--seed N] [--keep-states]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU; --keep-states: also the model as built, after stage one and the best whole-model state)
        hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--seed N] CONFIG...   (sl-embedding runs, one per listed GPU, run id <config stem>_seed<N>)
        hpc/run.sh sl-search CONFIG --gpus 0,1,2,3 --trials N   (one worker of an Optuna search of the SL model's hyperparameters, a cross-validation over lines with the folds of the config, the folds of a trial at once, one GPU for a run; study outputs/sl/search/<config stem>)
        hpc/run.sh sl-loss-search CONFIG --gpus 0,1,2,3   (one worker of the SL loss comparison: fixed-split Optuna studies of three losses and two controls at three seeds, validation-only runs, then the test scoring of the chosen checkpoints and the report; study outputs/sl/loss_search/<config stem>)

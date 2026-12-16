@@ -122,6 +122,10 @@ reads the mean cell embedding.
     adapter      u + W_up(GELU(W_down([u ; h]))), a zero W_up
     gated        u + W_up(GELU(W_u u) * (W_h h)), a zero W_up, no bias in W_h and W_up
     loading      u + l_g * h, l_g a free vector of each gene, zero at the start
+    multiplicative   u + W_out((W_g u) * (W_h h)), no bias and no zero layer
+
+The ``multiplicative`` form starts at ``V = u`` because the untrained ``h`` is 0, and
+its first gradient reaches ``h``: no layer of it starts at zero.
 
 The ``gated`` form keeps ``u`` as the ``adapter`` does, and the term it adds is 0 for
 a zero ``h`` at every state of its weights: that term can hold nothing of the gene
@@ -182,7 +186,14 @@ knowledge tokens (width x (1 + sources)); ``embed``, ``gene_pair`` and ``pair`` 
 that row.
 
 ``z`` is the scaled GeneEffect stage one trains on; the pair head reads ``V`` and the
-basal cell tokens, never ``z``. The cells' weights are normalised over the cells alone,
+basal cell tokens, never ``z``. ``readout`` gives ``z`` from ``V`` in one of four
+forms (``READOUTS``; no activation on the output, the same weights for every gene and
+line): ``sum``, the sum of ``V`` (no parameter); ``linear``, ``w . V + b`` (``w`` starts
+at ones and ``b`` at 0: the sum); ``mlp``, ``Linear(width, hidden)``, GELU,
+``Linear(hidden, 1)``; ``two_mlps``, two outputs, one MLP on ``u_g(c)`` and one on
+``V - u_g(c)``. A learned readout gives 0 for a gene without a vector, as the sum
+does: no bias is the prediction of such a gene. The cells' weights are normalised
+over the cells alone,
 so neither their order nor their number changes the output, and a line without cells
 reads ``h = t_0``. The token projections end in a zero layer, so the untrained model
 predicts ``z = 0`` (the one centre of every gene) with the ``hadamard``, ``concat_mlp``
@@ -193,7 +204,7 @@ cell token map has."""
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
 import torch
@@ -218,7 +229,14 @@ CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
 #: How a gene vector and the basal state it reads are fused (the module docstring).
 FUSIONS = ("hadamard", "concat_mlp", "film", "adaln_zero", "bilinear", "adapter",
-           "gated", "loading")  # fmt: skip
+           "gated", "loading", "multiplicative")  # fmt: skip
+#: The forms of the GeneEffect readout (the module docstring).
+READOUTS = ("sum", "linear", "mlp", "two_mlps")
+#: The adapter's bottleneck in the representation studies, at every width.
+ADAPTER_HIDDEN = 128
+#: The streams of the layers that ``own_seed`` builds apart: ``own_seed`` plus
+#: ``STREAM`` times the part (the experiment's generators use parts below 10).
+STREAM, FUSION_PART, READOUT_PART = 1_000_003, 11, 12
 #: How a knowledge context changes a gene vector or the pair score (the module
 #: docstring); the forms that read a gene's knowledge tokens.
 KNOWLEDGE_FORMS = ("adapter", "bilinear", "attention", "pair_attention")
@@ -346,10 +364,11 @@ def _mlp(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
     )
 
 
-def _fusion(form: str, width: int) -> nn.ModuleDict:
+def _fusion(form: str, width: int, hidden: int | None = None) -> nn.ModuleDict:
     """The layers of the fusion ``form`` (none for ``hadamard``) at the embedding
     width ``width``: the hidden width and the rank of the fusion layers are twice
-    it, the adapter's bottleneck is half of it."""
+    it, the adapter's bottleneck is half of it. ``hidden``: in place of that
+    bottleneck, or the channels of the ``multiplicative`` form (None: the width)."""
 
     def plain(inputs: int, outputs: int) -> nn.Linear:
         return nn.Linear(inputs, outputs, bias=False)
@@ -374,7 +393,13 @@ def _fusion(form: str, width: int) -> nn.ModuleDict:
             "out": plain(2 * width, width),
         })  # fmt: skip
     if form == "adapter":
-        return nn.ModuleDict({"adapter": _mlp(2 * width, width // 2, width)})
+        return nn.ModuleDict({"adapter": _mlp(2 * width, hidden or width // 2, width)})
+    if form == "multiplicative":
+        channels = hidden or width
+        return nn.ModuleDict({
+            "gene": plain(width, channels), "state": plain(width, channels),
+            "out": plain(channels, width),
+        })  # fmt: skip
     if form == "gated":
         layers = nn.ModuleDict({
             "gene": nn.Linear(width, 2 * width),
@@ -439,6 +464,36 @@ class ContextRead(nn.Module):
         # one key has the weight 1: alone, the token reads its own value
         alone = self.v(keys[:, 0])
         return change(read.transpose(1, 2).flatten(-2).squeeze(1)) - change(alone)
+
+
+def _readout(form: str, width: int, hidden: int | None) -> nn.ModuleDict:
+    """The layers of the GeneEffect readout ``form`` (none for ``sum``, so its model
+    has the state of the model before the readout had a form)."""
+
+    def mlp() -> nn.Sequential:
+        return nn.Sequential(nn.Linear(width, hidden), nn.GELU(), nn.Linear(hidden, 1))
+
+    if form == "sum":
+        return nn.ModuleDict()
+    if form == "linear":
+        layer = nn.Linear(width, 1)
+        nn.init.ones_(layer.weight)
+        nn.init.zeros_(layer.bias)
+        return nn.ModuleDict({"value": layer})
+    if form == "mlp":
+        return nn.ModuleDict({"value": mlp()})
+    if form == "two_mlps":
+        return nn.ModuleDict({"mean": mlp(), "residual": mlp()})
+    raise ValueError(f"readout: one of {READOUTS}, not {form!r}")
+
+
+def _apart(seed: int, build: Callable[[], nn.ModuleDict]) -> nn.ModuleDict:
+    """``build()`` with the random draws of a stream of its own (``seed``). The
+    global generator is left as it was, so every other layer starts as in the model
+    without these layers."""
+    with torch.random.fork_rng():
+        torch.manual_seed(seed)
+        return build()
 
 
 def _knowledge(form: str, sources: int, width: int) -> nn.ModuleDict:
@@ -519,7 +574,13 @@ class GeneLineModel(nn.Module):
     ``pair_channels``: None or a mapping from each named pair channel to its width;
     the score adds a zero-initialised bias-free linear term on each channel that
     ``pair`` is given. ``width``: the width of a gene vector, of the basal state and
-    of V (``_fusion`` gives the widths that follow it)."""
+    of V (``_fusion`` gives the widths that follow it). ``fusion_hidden``: ``hidden``
+    of ``_fusion``. ``readout``, ``readout_hidden``: the form of the GeneEffect
+    readout (``READOUTS``) and the hidden width of its MLPs. ``own_seed`` (None: every
+    layer draws from the global generator): the readout, and a fusion other than
+    ``adapter``, start from streams of their own of this seed, and every other layer
+    starts as in the ``adapter`` model with the ``sum`` readout under one global
+    seed."""
 
     def __init__(
         self,
@@ -544,11 +605,24 @@ class GeneLineModel(nn.Module):
         pair_features: bool = False,
         pair_channels: Mapping[str, int] | None = None,
         width: int = WIDTH,
+        fusion_hidden: int | None = None,
+        readout: str = "sum",
+        readout_hidden: int | None = None,
+        own_seed: int | None = None,
     ) -> None:
         super().__init__()
         self.width = width
         self.fusion_form = fusion
-        self.fusion = _fusion(fusion, width)
+        if own_seed is None or fusion == "adapter":
+            self.fusion = _fusion(fusion, width, fusion_hidden)
+        else:
+            # the adapter's draws, made and dropped: the global generator goes on as
+            # in the adapter model of this seed
+            _fusion("adapter", width, ADAPTER_HIDDEN)
+            self.fusion = _apart(
+                own_seed + STREAM * FUSION_PART,
+                lambda: _fusion(fusion, width, fusion_hidden),
+            )
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
@@ -703,6 +777,17 @@ class GeneLineModel(nn.Module):
         self.pair_channel_terms = nn.ModuleDict(
             {name: _zero_term(width) for name, width in (pair_channels or {}).items()}
         )
+        if readout != "sum" and own_seed is None:
+            raise ValueError("a learned readout starts from a stream of its own")
+        self.readout_form = readout
+        # a part of ``backbone``: it trains in stage one and with the whole model
+        self.geneeffect_head = (
+            _readout(readout, self.width, readout_hidden) if own_seed is None
+            else _apart(
+                own_seed + STREAM * READOUT_PART,
+                lambda: _readout(readout, self.width, readout_hidden),
+            )
+        )  # fmt: skip
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -908,6 +993,8 @@ class GeneLineModel(nn.Module):
             v = f["out"](f["gene"](u) * f["state"](h))
         elif form == "gated":
             v = u + f["out"](F.gelu(f["gene"](u)) * f["state"](h))
+        elif form == "multiplicative":
+            v = u + f["out"](f["gene"](u) * f["state"](h))
         else:
             v = u + f["adapter"](torch.cat([u, h], dim=-1))
         return v * u.ne(0).any(dim=-1, keepdim=True).to(v.dtype)
@@ -982,11 +1069,28 @@ class GeneLineModel(nn.Module):
             gene, self.state_norm(self._read(h, x)), cells, tokens.unsqueeze(0)
         )
 
+    def readout(self, gene: Tensor, v: Tensor) -> Tensor:
+        """The outputs of the GeneEffect readout (lines, genes, outputs) of ``gene``
+        and ``v`` (``read``): one output, ``z``; with ``two_mlps`` two, the first
+        from ``gene`` (the same in every line without a knowledge context) and the
+        second from ``v - gene``. A learned readout gives 0 for a gene without a
+        vector."""
+        f = self.geneeffect_head
+        if self.readout_form == "sum":
+            return v.sum(-1, keepdim=True)
+        if self.readout_form == "two_mlps":
+            mean = f["mean"](gene).expand(*v.shape[:-1], 1)
+            out = torch.cat([mean, f["residual"](v - gene)], dim=-1)
+        else:
+            out = f["value"](v)
+        return out * gene.ne(0).any(dim=-1, keepdim=True).to(out.dtype)
+
     def dependency(
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
     ) -> Tensor:
-        """``z`` (lines, genes)."""
-        return self.embed(u, line, x).sum(-1)
+        """``z`` (lines, genes); with the ``two_mlps`` readout, its two outputs
+        (lines, genes, 2)."""
+        return self.readout(*self.read(u, line, x)).squeeze(-1)
 
     def gene_pair(
         self,

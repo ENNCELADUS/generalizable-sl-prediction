@@ -1041,3 +1041,104 @@ def test_a_model_without_channels_has_no_new_state_key():
     assert not [k for k in empty_model.state_dict() if "pair_channel" in k]
     assert set(none_model.state_dict()) == set(empty_model.state_dict())
     empty_model.load_state_dict(none_model.state_dict(), strict=True)
+
+
+def study_model(seed: int = 0, **options) -> GeneLineModel:
+    """A model of the representation studies: the adapter fusion and the head in two
+    parts, the first gene without a vector."""
+    torch.manual_seed(seed)
+    present = torch.ones(GENES, dtype=torch.bool)
+    present[0] = False
+    return GeneLineModel(
+        {"text": (torch.randn(GENES, 5), present)},
+        expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="decoupled", gene_context_inputs={}, context_inputs={},
+        gene_in_line={}, line_input="model", pair_in_line=0,
+        **{"fusion": "adapter", "width": 32} | options,
+    )  # fmt: skip
+
+
+def test_the_sum_readout_is_the_model_before_and_a_linear_readout_starts_as_it():
+    before, linear = study_model(), study_model(readout="linear", own_seed=0)
+    assert not any("geneeffect_head" in key for key in before.state_dict())
+    reads = []
+    for built in (before, linear):
+        torch.manual_seed(1)  # a state after stage one, and one input
+        for layer in (built.fusion["adapter"][-1], built.cell_token[-1]):
+            torch.nn.init.normal_(layer.weight, std=0.5)
+        u = built.gene_vectors()[:-1]
+        tokens = built.tokens(*inputs())
+        reads.append((built.dependency(u, tokens), built.embed(u, tokens).sum(-1)))
+    (z, total), (learned, _) = reads
+    assert torch.equal(z, total) and z.abs().sum() > 0
+    assert torch.allclose(learned, z, atol=1e-5)
+    with pytest.raises(ValueError, match="stream of its own"):
+        study_model(readout="mlp", readout_hidden=8)
+
+
+@pytest.mark.parametrize("readout", ["mlp", "two_mlps"])
+def test_a_learned_readout_gives_zero_for_a_gene_without_a_vector(readout: str):
+    built = study_model(readout=readout, readout_hidden=8, own_seed=0)
+    u = built.gene_vectors()[:-1]
+    out = built.readout(*built.read(u, built.tokens(*inputs())))
+    assert out.shape == (3, GENES, 2 if readout == "two_mlps" else 1)
+    assert torch.all(out[:, 0] == 0) and torch.all(out[:, 1:] != 0)
+    # the same weights for one gene alone and for a block of genes and lines
+    one = built.readout(*built.read(u[5:6], built.tokens(*inputs(1))))
+    assert one.shape == (1, 1, out.shape[-1])
+    assert set(built.backbone()) >= set(built.geneeffect_head.parameters())
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"readout": "mlp", "readout_hidden": 8, "fusion_hidden": 128},
+     {"fusion": "multiplicative", "fusion_hidden": 16},
+     {"fusion": "film"}],
+)  # fmt: skip
+def test_the_layers_of_a_study_start_apart_and_every_other_layer_as_the_adapter_model(
+    options: dict,
+):
+    base = study_model(fusion_hidden=128)
+    after_base = torch.rand(1)
+    built = study_model(own_seed=0, **options)
+    assert torch.equal(torch.rand(1), after_base)  # the global generator goes on alike
+    own = ("fusion.", "geneeffect_head.")
+    shared = {k: v for k, v in base.state_dict().items() if not k.startswith(own)}
+    state = built.state_dict()
+    assert shared and all(torch.equal(state[k], v) for k, v in shared.items())
+    other = study_model(own_seed=1, **options).state_dict()
+    new = [k for k in state if k.startswith(own) and k not in base.state_dict()]
+    assert new and all(not torch.equal(state[k], other[k]) for k in new)
+
+
+@pytest.mark.parametrize("fusion", ["adapter", "multiplicative", "film"])
+def test_a_study_fusion_starts_at_the_gene_vector(fusion: str):
+    """Each fusion of the studies starts at ``V = u``. The gradient of GeneEffect
+    reaches the basal state at the start with the two new forms; the adapter's zero
+    last layer gets the first gradient instead."""
+    built = study_model(fusion=fusion, own_seed=0, readout="mlp", readout_hidden=8)
+    u = built.gene_vectors()[:-1]
+    gene, v = built.read(u, built.tokens(*inputs()))
+    assert torch.equal(v, gene.expand_as(v))
+    built.readout(gene, v).square().sum().backward()
+    to_state = built.cell_token[-1].weight.grad.abs().sum()
+    assert (to_state > 0) == (fusion != "adapter")
+    if fusion == "adapter":
+        assert built.fusion["adapter"][-1].weight.grad.abs().sum() > 0
+
+
+def test_the_inner_widths_of_a_study_stay_at_another_shared_width():
+    built = study_model(width=64, fusion_hidden=8, readout="mlp", readout_hidden=8,
+                        own_seed=0)  # fmt: skip
+    assert built.fusion["adapter"][0].weight.shape == (8, 128)
+    assert built.geneeffect_head["value"][0].weight.shape == (8, 64)
+    many = study_model(width=64, fusion="multiplicative", fusion_hidden=16, own_seed=0)
+    assert many.fusion["out"].weight.shape == (64, 16)
+    u = many.gene_vectors()
+    line = many.tokens(*inputs(1)).one(0)
+    line = line._replace(reference=line)
+    a, b = torch.tensor([1, 2, 3]), torch.tensor([4, 5, -1])
+    flag = torch.tensor([1.0, 1.0, 0.0])
+    assert torch.allclose(
+        many.pair(u[a], u[b], flag, line), many.pair(u[b], u[a], flag, line), atol=1e-6
+    )

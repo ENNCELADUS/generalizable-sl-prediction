@@ -23,6 +23,8 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 - [x] Audit V(g,c) of Stack-Large LoRA at the start, after stage one and after stage two ([representation audit](../src/experiments/sl/representation_audit.py)): geometry, gene and line parts, gradients, and frozen readers of GeneEffect, measured responses and SL.
 - [x] Compare the sum with ridge and MLP readers of frozen stage-one V. They read the lines equally, because the line part of V is in the sum direction only. The basal state h(c) holds more line information than V shows.
 
+- [x] Implement the readouts, fusions, targets and widths of the four comparisons as one config each ([HPC guide](../hpc/README.md#representation-studies-roadmap-12)). Each run keeps the model as built, after stage one and after stage two.
+
 Run the four comparisons in sequence. Reuse the reference in each row. Keep the SL pair head, CM-MIS and the ranking loss fixed. The matrix has nine distinct configurations including the baseline.
 
 | Question | Reference | Two new arms |
