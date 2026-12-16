@@ -1,0 +1,33 @@
+# What the contextual gene representation V(g, c) of Stack-Large LoRA holds at three states of seed 0
+# (src.experiments.sl.representation_audit). Before it: the Perturb-seq probe (configs/sl/perturbseq_probe.yaml).
+#   PYTHONPATH=data/models/stack/site hpc/run.sh sl-representation-audit configs/sl/representation_audit.yaml --run-id stack_lora_seed0
+model_config: configs/sl/cm_mis.yaml
+stage_one: outputs/sl/stage_one_vectors/stack_lora_seed0
+stage_two: outputs/sl/embedding/cm_mis_seed0_trial17
+strata: outputs/sl/perturbseq_probe/perturbseq_probe/strata.csv
+responses: data/perturbseq/v1/responses
+depmap_model: data/sl_dependency_v0/raw/depmap_26q1/Model.csv
+line_identities: configs/benchmarks/sl_line_identities.csv
+output_root: outputs/sl
+# genes of the cosines and of the comparison between states
+sample_genes: 2048
+# blocks of stage one's recipe in the GeneEffect gradient; training rows of each line in the SL score gradient
+gradient_blocks: 8
+sl_rows_per_line: 512
+# genes with the highest GeneEffect spread in the fit lines: the per-gene correlation across lines is read on them
+variable_genes: 2000
+# the shared MLP of the readout design (docs/specs/2026-12-15-geneeffect-readout-design.md), as a frozen reader
+mlp:
+  hidden: 128
+  steps: 2000
+  lines_per_step: 8
+  genes_per_step: 2048
+  learning_rate: 0.001
+response:
+  rank: 16
+  min_targets: 200
+held_lines:
+  fit_rows_per_line: 100000
+bootstrap:
+  repeats: 2000
+  seed: 0

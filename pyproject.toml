@@ -51,6 +51,7 @@ viz = [
 [dependency-groups]
 dev = [
     "ipython>=8.18.1",
+    "nnsight==0.8.4",
     "pre-commit>=4.7.0",
     "pysam>=0.23",
     "pytest>=8.3.5",
