@@ -1280,7 +1280,8 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
 def sl_summary(out: Path, bootstrap: Mapping[str, Any]) -> pd.DataFrame:
     """Per state, protocol and arm: the mean over the lines (a line: the mean over
     its studies of the mean over their screens) of each metric, on the screens that
-    every arm scored, and the paired difference to ``V`` with its line interval."""
+    every arm scored in every state, and the paired differences to ``V`` and to the
+    start state with their line intervals."""
     screens = pd.concat(
         [pd.read_parquet(path) for path in sorted((out / "sl").rglob("*.parquet"))],
         ignore_index=True,
@@ -1288,8 +1289,9 @@ def sl_summary(out: Path, bootstrap: Mapping[str, Any]) -> pd.DataFrame:
     values = [*METRICS, MEAN_OF_FOUR]
     key = ["state", "protocol", "model_id", "study_id", "list_id"]
     screens = screens.dropna(subset=[MEAN_OF_FOUR])
-    scored = screens.groupby(key)["arm"].transform("size")
-    screens = screens[scored == screens["arm"].nunique()]
+    scored = screens.groupby(key[1:])["arm"].transform("size")
+    full = screens["arm"].nunique() * screens["state"].nunique()
+    screens = screens[scored == full]
     studies = screens.groupby(
         ["state", "protocol", "model_id", "study_id", "arm"], as_index=False
     )[values].mean()
