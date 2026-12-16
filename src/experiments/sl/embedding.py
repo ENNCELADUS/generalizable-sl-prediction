@@ -267,6 +267,31 @@ the pretrained encoder gives the rows of the frozen cache for the SL lines
 (``live_record``); ``metrics.json`` holds that cosine and the cosine for the chosen
 encoder (``encoder``). The encoder's weights are in ``best.pt``.
 
+The representation studies (``model.representation``, a section a config may leave
+out: the model and the run are then as before the studies; design
+``docs/specs/2026-12-15-geneeffect-readout-design.md``). ``parent``: the config stem of
+the run's direct comparison. ``readout`` (``sum``, ``linear``, ``mlp``) and
+``readout_hidden``: the GeneEffect readout (``GeneLineModel.readout``).
+``fusion_hidden``: the adapter's bottleneck or the channels of the ``multiplicative``
+fusion (``null`` for ``film``). ``target``: what the readout is trained on. ``full``:
+the scaled GeneEffect, as before. ``residual``: ``(y - m_g - c_r) / s_r``, with ``m_g``
+the gene's mean over its fit values, and ``c_r``, ``s_r`` the mean and the SD of
+``y - m_g`` over the fit values. ``mean_residual``: two MLPs and two losses of weight
+1, ``(m_g - c_m) / s_m`` read from ``u_g`` (each gene of the block with a value in it,
+once; ``c_m``, ``s_m`` over the genes) and the residual read from ``V - u_g``. Each
+prediction is put back in GeneEffect units before a sum, and stage one's early stop,
+``predictions.parquet`` and the stage-one metrics read that GeneEffect (``geneeffect``).
+With the section, a gene without a vector or without a fit value has no target, the
+readout and a fusion other than the adapter start from streams of their own (every
+other layer starts as in the adapter model with the sum readout under the same seed),
+and the run keeps its states (``states/``: ``initial.pt``, ``stage_one.pt`` before any
+SL update, and ``whole_model.pt``, the best whole-model state, when the frozen phase
+is chosen) and ``geneeffect_statistics.npz`` (the genes, ``m_g``, the number of fit
+values of each gene and the four scales). ``--keep-states`` keeps the states of a
+run without the section. The section needs ``line_term``, ``alignment``,
+``model.pair_features``, ``model.knowledge_context``, ``model.mean_token_fusion``
+and ``stage_one.basal_part`` null.
+
 Outputs: ``scores/embedding.parquet`` for the benchmark harness (``extra_scores``);
 the basal-input controls ``scores/embedding_mean_input.parquet`` (the fit lines' mean
 input), ``scores/embedding_other_line.parquet`` (another line's input; with
@@ -295,7 +320,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -379,6 +404,11 @@ SECTIONS = {
                   "score_loss", "cm_mis", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
+#: The keys of ``model.representation`` (optional) and the forms of its ``target``.
+REPRESENTATION = {"parent", "readout", "readout_hidden", "target", "fusion_hidden"}
+TARGETS = ("full", "residual", "mean_residual")
+#: The least scale of a target of ``model.representation``.
+SCALE_FLOOR = 1e-6
 #: The name of the pair lookup's term among the model's pair channel terms.
 LOOKUP = "pair_lookup"
 #: ``stage_two.mining.scope``: the not-called half of a line's rows, or every row
@@ -464,6 +494,54 @@ def check_score_loss(spec: Any, term: Any) -> None:
         raise ValueError("stage_two.score_loss needs line_term: null")
 
 
+def whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def check_representation(config: Mapping[str, Any]) -> None:
+    """``model.representation``: absent, or the keys ``REPRESENTATION`` of a model
+    that the studies compare (the module docstring)."""
+    model = config["model"]
+    spec = model.get("representation")
+    if spec is None:
+        if "representation" in model:
+            raise ValueError("model.representation: a mapping, or leave the key out")
+        return
+    require_keys(spec, REPRESENTATION, "model.representation")
+    readout, target, fusion = spec["readout"], spec["target"], model["fusion"]
+    if not isinstance(spec["parent"], str) or not spec["parent"]:
+        raise ValueError("model.representation.parent: the parent's config stem")
+    if readout not in ("sum", "linear", "mlp") or target not in TARGETS:
+        raise ValueError(
+            f"model.representation: readout sum, linear or mlp, target one of {TARGETS}"
+        )
+    if (spec["readout_hidden"] is None) == (readout == "mlp") or not (
+        spec["readout_hidden"] is None or whole(spec["readout_hidden"])
+    ):
+        raise ValueError(
+            "model.representation.readout_hidden: a width for the mlp readout, null "
+            "for another"
+        )
+    if target != "full" and readout != "mlp":
+        raise ValueError("model.representation: a residual target needs readout: mlp")
+    sized = {"adapter": True, "multiplicative": True, "film": False}
+    hidden = spec["fusion_hidden"]
+    if fusion not in sized or not (whole(hidden) if sized[fusion] else hidden is None):
+        raise ValueError(
+            "model.representation: model.fusion adapter or multiplicative with a "
+            "fusion_hidden width, or film with fusion_hidden: null"
+        )
+    others = {
+        "line_term": config["line_term"], "alignment": config["alignment"],
+        "model.pair_features": model["pair_features"],
+        "model.knowledge_context": model["knowledge_context"],
+        "model.mean_token_fusion": model["mean_token_fusion"],
+        "stage_one.basal_part": config["stage_one"]["basal_part"],
+    }  # fmt: skip
+    if any(value is not None for value in others.values()):
+        raise ValueError(f"model.representation needs {', '.join(others)} null")
+
+
 def load_config(path: Path) -> dict[str, Any]:
     config = read_yaml(path)
     require_keys(
@@ -477,7 +555,9 @@ def load_config(path: Path) -> dict[str, Any]:
     if config["kind"] != "sl_embedding":
         raise ValueError(f"{path} is a {config['kind']} config")
     for name, keys in SECTIONS.items():
-        require_keys(config[name], keys, name)
+        optional = {"representation"} if name == "model" else set()
+        require_keys(config[name], keys | (optional & set(config[name])), name)
+    check_representation(config)
     term = config["line_term"]
     if term is not None:
         require_keys(term, LINE_TERM, "line_term")
@@ -839,6 +919,35 @@ def load_config(path: Path) -> dict[str, Any]:
     return config
 
 
+class GeneMeans(NamedTuple):
+    """The frozen statistics of the targets of ``model.representation``, from the fit
+    values alone (``gene_means``): ``mean`` (genes,), each gene's mean GeneEffect (the
+    mean of the means for a gene without a fit value, which has no target);
+    ``support`` (genes,), its number of fit values; ``mean_scale``, the mean and the
+    SD of the means over the genes with a value; ``residual_scale``, those of
+    ``GeneEffect - mean`` over the fit values. No SD is below ``SCALE_FLOOR``."""
+
+    mean: Tensor
+    support: Tensor
+    mean_scale: tuple[float, float]
+    residual_scale: tuple[float, float]
+
+
+def gene_means(fit: pd.DataFrame) -> GeneMeans:
+    """``GeneMeans`` of the fit lines' GeneEffect (lines x genes, NaN: no value)."""
+    values = fit.to_numpy(np.float64)
+    support = np.isfinite(values).sum(axis=0)
+    mean = np.nansum(values, axis=0) / np.maximum(support, 1)
+    residual = (values - mean)[np.isfinite(values)]
+    centre = float(mean[support > 0].mean())
+    return GeneMeans(
+        torch.tensor(np.where(support > 0, mean, centre), dtype=torch.float32),
+        torch.tensor(support),
+        (centre, max(float(mean[support > 0].std()), SCALE_FLOOR)),
+        (float(residual.mean()), max(float(residual.std()), SCALE_FLOOR)),
+    )
+
+
 @dataclass
 class Data:
     """Everything the model reads, on one device. ``lines`` orders the line-level
@@ -873,7 +982,10 @@ class Data:
     ``paired`` (never in the loss), whose ``expression`` row is the bulk RNA;
     ``bulk_stop``, the bulk-only SL training lines with GeneEffect (``targets`` holds
     theirs too). ``training_lines`` (sorted CPU ``LongTensor``): the positions in
-    ``lines`` of the SL training lines (those with a row of ``training_rows``)."""
+    ``lines`` of the SL training lines (those with a row of ``training_rows``).
+    ``gene_means``: with the config's ``model.representation``, the statistics of
+    its targets (``GeneMeans``); then ``targets`` holds no value of a gene without
+    a vector or without a fit value."""
 
     genes: list[str]
     lines: list[str]
@@ -906,6 +1018,7 @@ class Data:
     bulk_stop: Tensor | None = None
     live: LiveCells | None = None
     tracker: Tracker | None = None
+    gene_means: GeneMeans | None = None
 
     @property
     def device(self) -> torch.device:
@@ -919,8 +1032,49 @@ class Data:
         return torch.tensor(lines, dtype=torch.long)
 
 
+def study_targets(data: Data, fit: pd.DataFrame) -> dict[str, int]:
+    """The targets of a config with ``model.representation``: sets
+    ``Data.gene_means`` from the fit lines' GeneEffect ``fit`` (lines x genes) and
+    removes the targets of each gene without a vector or without a fit value.
+    Returns the genes and the early-stop values that the GeneEffect comparison
+    loses."""
+    means = gene_means(fit)
+    data.gene_means = means._replace(mean=means.mean.to(data.device))
+    present = torch.stack([p for _, p in data.sources.values()]).any(dim=0)
+    supported = (means.support > 0).to(data.device)
+    valued = int(torch.isfinite(data.targets[data.stop]).sum())
+    data.targets[:, ~(present & supported)] = torch.nan
+    return {
+        "genes_without_a_vector": int((~present).sum()),
+        "genes_without_a_fit_value": int((~supported).sum()),
+        "stop_values": valued,
+        "stop_values_kept": int(torch.isfinite(data.targets[data.stop]).sum()),
+    }
+
+
+def compared(data: Data, gene_effect: pd.DataFrame) -> pd.DataFrame:
+    """The GeneEffect that a run's stage-one metrics read: ``gene_effect``; with
+    ``model.representation``, without the values of each gene that has no target
+    (``study_targets``), so every model of the studies is scored on the same genes."""
+    if data.gene_means is None:
+        return gene_effect
+    kept = torch.isfinite(data.targets[data.fit]).any(dim=0).tolist()
+    lost = {gene for gene, has in zip(data.genes, kept) if not has}
+    out = gene_effect.copy()
+    out.loc[:, out.columns.isin(lost)] = np.nan
+    return out
+
+
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
     term, knowledge = config["line_term"], config["model"]["knowledge_context"]
+    study = config["model"].get("representation")
+    options = {} if study is None else {
+        "fusion_hidden": study["fusion_hidden"],
+        "readout": "two_mlps" if study["target"] == "mean_residual"
+        else study["readout"],
+        "readout_hidden": study["readout_hidden"],
+        "own_seed": int(config["seed"]),
+    }  # fmt: skip
     model = GeneLineModel(
         data.sources,
         expression_dim=data.expression.shape[1],
@@ -962,6 +1116,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
             int(config["cells"]["subgroups"]["hidden"]),
             int(config["cells"]["subgroups"]["heads"]),
         ),
+        **options,
     ).to(data.device)  # fmt: skip
     encoder = config["encoder"]
     if encoder is not None:
@@ -1274,6 +1429,54 @@ def row_scores(
     )  # fmt: skip
 
 
+def target_form(config: Mapping[str, Any]) -> str:
+    """The ``target`` of ``model.representation``; ``full`` without the section."""
+    return (config["model"].get("representation") or {"target": "full"})["target"]
+
+
+def geneeffect(data: Data, form: str, genes: Tensor, out: Tensor) -> Tensor:
+    """The model's GeneEffect (lines, genes) on the scale of ``Data.targets`` from
+    the readout's outputs ``out`` (``GeneLineModel.readout``) of the gene positions
+    ``genes``, for the target ``form`` (``TARGETS``): each output is put back in
+    GeneEffect units before a sum."""
+    if form == "full":
+        return out[..., 0]
+    means = data.gene_means
+    (mean_centre, mean_sd), (centre, sd) = means.mean_scale, means.residual_scale
+    mean = means.mean[genes]
+    if form == "mean_residual":
+        mean = mean_centre + mean_sd * out[..., 0]
+    return (mean + centre + sd * out[..., -1] - data.centre) / data.scale
+
+
+def geneeffect_terms(
+    model: GeneLineModel,
+    data: Data,
+    form: str,
+    genes: Tensor,
+    lines: Tensor,
+    gene: Tensor,
+    v: Tensor,
+) -> dict[str, Tensor]:
+    """The terms of the GeneEffect loss of a block (``gene``, ``v``: ``read`` of the
+    block), by name, each a masked MSE on its own standardized target: ``full``; or
+    ``residual``, over the block's values; with ``mean_residual`` also ``mean``, over
+    the genes with a value in the block, each once."""
+    target, out = data.targets[lines][:, genes], model.readout(gene, v)
+    if form == "full":
+        return {"full": masked_mse(out[..., 0], target)}
+    means = data.gene_means
+    (mean_centre, mean_sd), (centre, sd) = means.mean_scale, means.residual_scale
+    mean = means.mean[genes]
+    residual = (target * data.scale + data.centre - mean - centre) / sd
+    terms = {"residual": masked_mse(out[..., -1], residual)}
+    if form == "mean_residual":
+        some = torch.isfinite(target).any(dim=0)
+        error = out[0, :, 0] - (mean - mean_centre) / mean_sd
+        terms["mean"] = (error.square() * some).sum() / some.sum()
+    return terms
+
+
 def dependency_loss(
     model: GeneLineModel,
     data: Data,
@@ -1281,17 +1484,22 @@ def dependency_loss(
     lines: Tensor,
     config: Mapping[str, Any],
     generator: torch.Generator,
+    parts: dict[str, list[Tensor]] | None = None,
 ) -> Tensor:
-    """The GeneEffect loss of a block of genes by fit lines (it has a label); with
-    ``Data.alignment``, plus the alignment loss of the block's lines with the two
-    inputs (the module docstring)."""
+    """The GeneEffect loss of a block of genes by fit lines (it has a label): the
+    sum of ``geneeffect_terms`` (``parts`` gets each term); with ``Data.alignment``,
+    plus the alignment loss of the block's lines with the two inputs (the module
+    docstring)."""
     cells = config["cells"]
     tokens = line_tokens(
         model, data, lines, int(cells["per_step"]), generator, float(cells["dropout"])
     )
     u = model.gene_vectors()[genes]
     gene, v = model.read(u, tokens, tokens.of(genes))
-    loss = masked_mse(v.sum(-1), data.targets[lines][:, genes])
+    terms = geneeffect_terms(model, data, target_form(config), genes, lines, gene, v)
+    loss = sum(terms.values())
+    for name, term in terms.items() if parts is not None else ():
+        parts.setdefault(name, []).append(term.detach())
     if not data.alignment:
         return loss
     both = torch.isin(lines, data.paired)
@@ -1341,7 +1549,7 @@ def alignment_telemetry(
     for bulk_read in (False, True):
         tokens = line_tokens(model, data, lines, None, None, bulk_read=bulk_read)
         gene, v = model.read(u, tokens, tokens.of(genes))
-        reads.append(((v - gene).flatten(1), v.sum(-1)))
+        reads.append(((v - gene).flatten(1), model.readout(gene, v).sum(-1)))
     (d_cells, z_cells), (d_bulk, z_bulk) = reads
 
     def centred(t: Tensor, dim: int = 0) -> Tensor:
@@ -1405,19 +1613,19 @@ def predict_dependency(
     config: Mapping[str, Any],
     context: bool = True,
 ) -> Tensor:
-    """``z`` (lines x genes, on the CPU) with every cell of each line; without the
-    context token of the knowledge context when ``context`` is false."""
+    """The model's GeneEffect on the scale of ``Data.targets`` (``geneeffect``;
+    lines x genes, on the CPU) with every cell of each line; without the context
+    token of the knowledge context when ``context`` is false."""
     u = model.gene_vectors()[:-1]
-    chunk = int(config["eval"]["genes_per_chunk"])
+    chunk, form = int(config["eval"]["genes_per_chunk"]), target_form(config)
     out = torch.empty(len(lines), len(u))
     for i, line in enumerate(lines.tolist()):
         tokens = line_tokens(model, data, torch.tensor([line]), None, None)
         if not context:
             tokens = tokens._replace(context=None)
         for part in torch.arange(len(u), device=u.device).split(chunk):
-            out[i, part.cpu()] = model.dependency(u[part], tokens, tokens.of(part))[
-                0
-            ].cpu()
+            read = model.readout(*model.read(u[part], tokens, tokens.of(part)))
+            out[i, part.cpu()] = geneeffect(data, form, part, read)[0].cpu()
     return out
 
 
@@ -1484,7 +1692,7 @@ def fit_dependency(
     history = [{"epoch": 0, "train_loss": None, "stop_loss": best}
                | stage_one_telemetry(model, data, config)]  # fmt: skip
     for epoch in range(1, int(train["max_epochs"]) + 1):
-        losses = []
+        losses, parts, began = [], {}, time.monotonic()
         lines = [data.fit[b] for b in blocks(len(data.fit), train["lines_per_step"],
                                             generator)]  # fmt: skip
         genes = blocks(len(data.genes), train["genes_per_step"], generator)
@@ -1494,7 +1702,9 @@ def fit_dependency(
             block = block.to(data.device)
             if not torch.isfinite(data.targets[fit_lines][:, block]).any():
                 continue
-            loss = dependency_loss(model, data, block, fit_lines, config, generator)
+            loss = dependency_loss(
+                model, data, block, fit_lines, config, generator, parts
+            )
             finite_loss(loss, f"stage one, epoch {epoch}")
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -1508,7 +1718,12 @@ def fit_dependency(
         held = stop_loss(model, data, config)
         history.append(
             {"epoch": epoch, "train_loss": float(torch.stack(losses).mean()),
-             "stop_loss": held} | stage_one_telemetry(model, data, config)
+             "stop_loss": held, "steps": len(losses),
+             "seconds": time.monotonic() - began,
+             # the terms of a loss with more than one
+             **{f"train_{name}_loss": float(torch.stack(terms).mean())
+                for name, terms in parts.items() if len(parts) > 1}}
+            | stage_one_telemetry(model, data, config)
         )  # fmt: skip
         log.info(
             "stage one, epoch %d: training loss %.4f, loss on the early-stop lines "
@@ -2569,11 +2784,13 @@ def fit_pairs(
         if joint:
             genes = torch.randperm(len(data.genes), generator=generator)
             lines = torch.randperm(len(data.fit), generator=generator)
-            loss = loss + geneeffect_weight * dependency_loss(
-                model, data, genes[: one["genes_per_step"]].to(data.device),
-                data.fit[lines[: one["lines_per_step"]].to(data.device)], config,
-                generator,
-            )  # fmt: skip
+            genes = genes[: one["genes_per_step"]].to(data.device)
+            lines = data.fit[lines[: one["lines_per_step"]].to(data.device)]
+            # a block without a value has no GeneEffect term: the SL step stays
+            if torch.isfinite(data.targets[lines][:, genes]).any():
+                loss = loss + geneeffect_weight * dependency_loss(
+                    model, data, genes, lines, config, generator
+                )
         return loss
 
     scores = line_term_scores if with_line_term else pair_scores
@@ -2954,6 +3171,7 @@ def train(
     data: Data,
     config: Mapping[str, Any],
     validation_only: bool = False,
+    states_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Stage one (in two parts with a knowledge context that trains after the
     backbone: the model without the form, then the context token map and the form
@@ -2963,11 +3181,23 @@ def train(
     left at its best epoch. With ``line_term.joint``, the line term trains in each
     whole-model phase instead (the frozen phase is as without it: the untrained line
     term is 0), and no line-term phase follows. With ``validation_only``, the scores
-    and the controls are of the rows of ``scored_rows`` alone (no line term)."""
+    and the controls are of the rows of ``scored_rows`` alone (no line term).
+    ``states_dir``: the run keeps there the model as built (``initial.pt``), after
+    stage one and before any SL update (``stage_one.pt``) and, when the frozen
+    phase is chosen, the best state of the first whole-model phase
+    (``whole_model.pt``), each as ``best.pt``."""
     seed = int(config["seed"])
 
     def generator(part: int) -> torch.Generator:
         return part_generator(seed, part)
+
+    def keep(name: str, weights: Mapping[str, Tensor]) -> None:
+        if states_dir is not None:
+            states_dir.mkdir(parents=True, exist_ok=True)
+            torch.save({"weights": weights, "config": jsonable(config)},
+                       states_dir / f"{name}.pt")  # fmt: skip
+
+    keep("initial", model.state_dict())
 
     term = config["line_term"]
     joint = term is not None and term["joint"]
@@ -3000,6 +3230,7 @@ def train(
     encoder = None if data.live is None else {"pretrained": live_record(model, data)}
     digest = weights_digest(model.backbone())
     log.info("stage-one weights: sha256 %s", digest)
+    keep("stage_one", model.state_dict())
     if data.tracker is not None:
         data.tracker.summary({"stage_one_digest": digest})
     phases, record = [], {}
@@ -3023,6 +3254,8 @@ def train(
                        **record})  # fmt: skip
         states.append(state)
     chosen = choose_phase(phases)
+    if chosen == 0 and len(states) > 1:
+        keep("whole_model", states[1])
     model.load_state_dict(states[chosen])
     if encoder is not None:
         # every row from the chosen encoder: the scores, the controls and the report
@@ -3940,6 +4173,8 @@ def load_data(
     }
     if channel_counts:
         counts_record["pair_channels"] = channel_counts
+    if config["model"].get("representation") is not None:
+        counts_record["geneeffect_mask"] = study_targets(data, labelled.loc[fit])
     if live_counts is not None:
         if len(data.cells) != len(token_lines):
             raise ValueError("encoder: a line does not have one row of cells")
@@ -4030,13 +4265,16 @@ def run(
     validation_only: bool = False,
     wandb: str | None = None,
     group: str | None = None,
+    keep_states: bool = False,
 ) -> Path:
     """One run. With ``validation_only`` (a run of a search) no test row is scored:
     the scores, controls and SL metrics are of the training and validation lines
     (``scored_rows``), the stage-one metrics of their lines, and ``metrics.json``
     holds ``validation_only`` and each validation line's metrics (``sl_lines``);
     ``score_test`` scores its ``best.pt`` on test later. The run's ``Tracker`` writes
-    ``telemetry/`` (and with ``wandb``, a W&B run of that project in ``group``)."""
+    ``telemetry/`` (and with ``wandb``, a W&B run of that project in ``group``). With
+    ``keep_states`` or the config's ``model.representation``, the run keeps its
+    states (``train``)."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
         raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
@@ -4049,9 +4287,20 @@ def run(
     data, base, counts = load_data(config, torch.device(device))
     log.info("inputs: %s", counts)
     model = build_model(config, data)
+    means = data.gene_means
+    if means is not None:
+        np.savez(
+            run_dir / "geneeffect_statistics.npz", genes=np.array(data.genes),
+            mean=means.mean.cpu().numpy(), support=means.support.numpy(),
+            mean_scale=means.mean_scale, residual_scale=means.residual_scale,
+            full_scale=(data.centre, data.scale),
+        )  # fmt: skip
+    kept = keep_states or means is not None
     data.tracker = Tracker(run_dir, run_id, config, wandb, group)
     try:
-        result = train(model, data, config, validation_only)
+        result = train(
+            model, data, config, validation_only, run_dir / "states" if kept else None
+        )
     except BaseException:
         data.tracker.close(failed=True)
         raise
@@ -4093,12 +4342,13 @@ def run(
                 if m in base.gene_effect.index]  # fmt: skip
     predicted = geneeffect_table(model, data, labelled, config)
     predicted.astype("float32").to_parquet(run_dir / "predictions.parquet")
+    truth = compared(data, base.gene_effect)
     # a per-gene form of the knowledge context: the same reading without the token
     no_context = None
     if model.knowledge_form not in (None, "pair_attention"):
         no_context = stage_one_metrics(
             geneeffect_table(model, data, labelled, config, context=False),
-            base.gene_effect, base.definitions, sides,
+            truth, base.definitions, sides,
         )  # fmt: skip
     # with the alignment: the two reads at the chosen model, and the stage-one numbers
     # of the SL training lines by the basal input they read
@@ -4107,7 +4357,7 @@ def run(
         some = (data.offsets[1:] > data.offsets[:-1]).tolist()
         cells = {m for m, has in zip(data.lines, some) if has}
         by_input = stage_one_metrics(
-            predicted, base.gene_effect, base.definitions,
+            predicted, truth, base.definitions,
             {"cells": [m for m in sides["train"] if m in cells],
              "bulk_only": [m for m in sides["train"] if m not in cells]},
         )  # fmt: skip
@@ -4117,12 +4367,10 @@ def run(
         "sl": sl_metrics(rows, result["scores"], top_k, measured),
         "sl_line_term": sl_line_term,
         "line_term": line_record,
-        "stage_one": stage_one_metrics(
-            predicted, base.gene_effect, base.definitions, sides
-        ),
+        "stage_one": stage_one_metrics(predicted, truth, base.definitions, sides),
         # the gene mean of the fit lines alone: the reference row of the report
         "stage_one_base": stage_one_metrics(
-            predicted * 0 + data.m_g, base.gene_effect, base.definitions, sides
+            predicted * 0 + data.m_g, truth, base.definitions, sides
         ),
         "stage_one_no_context": no_context,
         "line_dependence": line_dependence(
@@ -4153,6 +4401,7 @@ def run(
         "resources": resources(started, device),
         "provenance": provenance(config),
         "stage_one_digest": result["stage_one_digest"],
+        "parameters": parameter_counts(model),
     }
     metrics["provenance"]["best_pt_sha256"] = hashlib.sha256(
         (run_dir / "best.pt").read_bytes()
@@ -4170,6 +4419,23 @@ def run(
     if not validation_only:  # the report's tables read the test side
         write_text(run_dir / "results.md", results_markdown(metrics))
     return run_dir
+
+
+def parameter_counts(model: GeneLineModel) -> dict[str, int]:
+    """The number of weights of the model's parts: the GeneEffect readout and the
+    fusion (both in ``backbone``), the backbone, the pair head and what trains of
+    the encoder."""
+
+    def count(parameters: Any) -> int:
+        return sum(p.numel() for p in parameters)
+
+    return {
+        "geneeffect_readout": count(model.geneeffect_head.parameters()),
+        "fusion": count(model.fusion.parameters()),
+        "backbone": count(model.backbone()),
+        "pair_head": count(model.head_parameters()),
+        "encoder_trained": 0 if model.encoder is None else count(model.encoder.trained),
+    }
 
 
 def resources(started: float, device: str) -> dict[str, Any]:
@@ -4247,7 +4513,7 @@ def score_test(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "sl": sl,
         "sl_lines": line_table(rows, scores, top_k),
         "stage_one": stage_one_metrics(
-            predicted, base.gene_effect, base.definitions, sides
+            predicted, compared(data, base.gene_effect), base.definitions, sides
         ),
         "reproduced": reproduced,
         "test_without_geneeffect": [m for m in sides["test"] if m not in measured],
@@ -4532,6 +4798,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="also log the run to this W&B project (WANDB_MODE=offline: no network)",
     )  # fmt: skip
     parser.add_argument("--wandb-group", help="the W&B group of the run")
+    parser.add_argument(
+        "--keep-states", action="store_true",
+        help="keep the model as built, after stage one and the best whole-model state",
+    )  # fmt: skip
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
@@ -4544,7 +4814,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         out = run(
             config, args.run_id, args.device, args.validation_only, args.wandb,
-            args.wandb_group,
+            args.wandb_group, args.keep_states,
         )  # fmt: skip
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0

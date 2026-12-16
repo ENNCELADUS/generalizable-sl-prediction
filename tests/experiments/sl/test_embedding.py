@@ -3639,3 +3639,275 @@ def test_a_tracked_stratified_cm_mis_phase_checks_its_passes_and_logs(tmp_path):
         (tmp_path / "telemetry" / "cm_mis_whole_model_lines.json").read_text()
     )
     assert sum(r["positives"] for r in lines) == pairs.cm_mis.N
+
+
+STUDY = {"parent": "stack_lora", "readout": "mlp", "readout_hidden": 16,
+         "target": "full", "fusion_hidden": 16}  # fmt: skip
+
+
+def study_config(fusion: str = "adapter", **changes) -> dict:
+    """``CONFIG`` as a model of the representation studies."""
+    study = STUDY | changes | ({"fusion_hidden": None} if fusion == "film" else {})
+    model = CONFIG["model"] | {"head": "linear", "fusion": fusion}
+    return CONFIG | {"model": model | {"representation": study}}
+
+
+def study_world() -> tuple[embedding.Data, dict[str, int]]:
+    """``world`` with the targets of the studies; gene 7 has no vector and gene 3 no
+    fit value."""
+    data, *_ = world()
+    data.targets[data.fit, 3] = torch.nan
+    fit = data.targets[data.fit].double() * data.scale + data.centre
+    return data, embedding.study_targets(data, pd.DataFrame(fit.numpy()))
+
+
+def test_the_gene_means_read_the_fit_values_alone():
+    frame = pd.DataFrame(
+        [[1.0, 4.0, np.nan, 2.0], [3.0, np.nan, np.nan, 2.0], [5.0, 0.0, np.nan, 2.0]]
+    )
+    means = embedding.gene_means(frame)
+    assert means.support.tolist() == [3, 2, 0, 3]
+    # the gene without a value reads the mean of the other genes' means
+    assert means.mean.tolist() == pytest.approx([3.0, 2.0, 7 / 3, 2.0])
+    assert means.mean_scale == pytest.approx((7 / 3, np.std([3.0, 2.0, 2.0])))
+    residual = [-2.0, 0.0, 2.0, 2.0, -2.0, 0.0, 0.0, 0.0]
+    assert means.residual_scale == pytest.approx((0.0, np.std(residual)))
+    flat = embedding.gene_means(pd.DataFrame([[2.0, 2.0], [2.0, 2.0]]))
+    assert flat.mean_scale[1] == flat.residual_scale[1] == embedding.SCALE_FLOOR
+
+
+def test_the_study_targets_leave_out_a_gene_without_a_vector_or_a_fit_value():
+    data, counts = study_world()
+    assert counts["genes_without_a_vector"] == counts["genes_without_a_fit_value"] == 1
+    assert not torch.isfinite(data.targets[:, [3, 7]]).any()
+    lost = 2 * len(data.stop)
+    assert counts["stop_values"] - counts["stop_values_kept"] == lost
+    assert data.gene_means.support[3] == 0 and data.gene_means.support[7] > 0
+    # the stage-one metrics read no value of these two genes
+    truth = pd.DataFrame(1.0, index=data.lines[:2], columns=data.genes)
+    assert embedding.compared(data, truth).isna().sum().to_dict() == {
+        g: 2 * (g in ("G3", "G7")) for g in data.genes
+    }
+    data.gene_means = None
+    assert embedding.compared(data, truth) is truth
+
+
+@pytest.mark.parametrize("form", ["residual", "mean_residual"])
+def test_each_target_gives_geneeffect_back_and_its_loss_reads_the_values_alone(form):
+    """Outputs equal to the standardized targets give the GeneEffect itself and a
+    loss of 0. The mean term counts each gene with a value in the block once."""
+    from types import SimpleNamespace
+
+    data, _ = study_world()
+    means = data.gene_means
+    genes, lines = torch.arange(10), data.fit[:6]
+    data.targets[lines[:, None], genes[None, :2]] = torch.nan  # two more empty genes
+    data.targets[lines[0], 5] = torch.nan
+    target = data.targets[lines][:, genes]
+    raw = torch.nan_to_num(target) * data.scale + data.centre
+    (mean_centre, mean_sd), (centre, sd) = means.mean_scale, means.residual_scale
+    out = ((raw - means.mean[genes] - centre) / sd)[..., None]
+    if form == "mean_residual":
+        mean = ((means.mean[genes] - mean_centre) / mean_sd).expand(6, 10)
+        out = torch.cat([mean[..., None], out], dim=-1)
+    seen = torch.isfinite(target)
+    again = embedding.geneeffect(data, form, genes, out)
+    assert torch.allclose(again[seen], target[seen], atol=1e-5)
+    model = SimpleNamespace(readout=lambda gene, v: out)
+    terms = embedding.geneeffect_terms(model, data, form, genes, lines, None, None)
+    assert set(terms) == ({"residual", "mean"} if form == "mean_residual"
+                          else {"residual"})  # fmt: skip
+    assert all(float(term) < 1e-8 for term in terms.values())
+    out[..., 0] += 2.0  # every gene and every line off by 2
+    terms = embedding.geneeffect_terms(model, data, form, genes, lines, None, None)
+    # genes 0, 1, 3 and 7 have no value in the block: neither term reads them
+    assert float(terms["mean" if form == "mean_residual" else "residual"]) == (
+        pytest.approx(4.0, rel=1e-5)
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [study_config(), study_config(target="residual"),
+     study_config(target="mean_residual"), study_config("multiplicative"),
+     study_config("film", readout="linear", readout_hidden=None)],
+    ids=["mlp", "residual", "mean_residual", "multiplicative", "film_linear"],
+)  # fmt: skip
+def test_a_model_of_the_studies_trains_keeps_its_states_and_loads_again(
+    tmp_path, config
+):
+    data, _ = study_world()
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    result = embedding.train(model, data, config, states_dir=tmp_path)
+    history = result["stage_one"]
+    best = min(history, key=lambda r: r["stop_loss"])
+    assert best["epoch"] >= 1 and best["stop_loss"] < 0.8 * history[0]["stop_loss"]
+    assert history[1]["steps"] > 0 and history[1]["seconds"] > 0
+    two = config["model"]["representation"]["target"] == "mean_residual"
+    assert ("train_mean_loss" in history[1]) == two
+    assert np.isfinite(result["scores"]).all()
+    # the model as built, then stage one before any SL update
+    first, one = (
+        torch.load(tmp_path / f"{name}.pt")["weights"]
+        for name in ("initial", "stage_one")
+    )
+    readout = [k for k in one if k.startswith("geneeffect_head.")]
+    assert readout and any(not torch.equal(first[k], one[k]) for k in readout)
+    assert (tmp_path / "whole_model.pt").exists() == (result["chosen"] == 0)
+    # the frozen phase trains the pair head alone: the readout is the backbone's
+    again = embedding.build_model(config, data)
+    again.load_state_dict(one)
+    lines = data.stop[:3]
+    z = embedding.predict_dependency(again, data, lines, config)
+    assert torch.isfinite(z).all() and torch.all(z[:, 7] == z[0, 7])
+    pairs = embedding.pair_rows(data, config)
+    state, _, _ = embedding.fit_pairs(
+        again, data, pairs, config, torch.Generator().manual_seed(0), None
+    )
+    assert all(torch.equal(state[k], one[k]) for k in one if not k.startswith("head."))
+    groups = embedding.pair_groups(again, config, True, False)
+    backbone = {id(p) for g in groups if g.get("name") == "backbone"
+                for p in g["params"]}  # fmt: skip
+    assert backbone >= {id(p) for p in again.geneeffect_head.parameters()}
+    # a model of another readout does not take this state
+    other = embedding.build_model(
+        study_config(readout="sum", readout_hidden=None), data
+    )
+    with pytest.raises(RuntimeError, match="geneeffect_head"):
+        other.load_state_dict(one)
+
+
+def test_the_sum_readout_of_a_study_is_the_model_before_on_the_same_targets():
+    """With the same targets, the section with the sum readout and the adapter gives
+    the weights, the loss and the gradients of the model before the studies."""
+    data, _ = study_world()
+    model = CONFIG["model"] | {"head": "linear", "fusion": "adapter"}
+    before = CONFIG | {"model": model}
+    config = study_config(readout="sum", readout_hidden=None, fusion_hidden=None)
+    out = []
+    for each in (before, config):
+        torch.manual_seed(0)
+        model = embedding.build_model(each, data)
+        loss = embedding.dependency_loss(
+            model, data, torch.arange(30), data.fit[:8], each,
+            torch.Generator().manual_seed(0),
+        )  # fmt: skip
+        loss.backward()
+        out.append((loss, [p.grad for p in model.backbone() if p.grad is not None]))
+    (loss, grads), (same_loss, same_grads) = out
+    assert torch.equal(loss, same_loss) and len(grads) == len(same_grads) > 0
+    assert all(torch.equal(a, b) for a, b in zip(grads, same_grads))
+
+
+def test_a_whole_model_step_without_a_geneeffect_value_keeps_its_sl_step(monkeypatch):
+    data, _ = study_world()
+    data.targets[:] = torch.nan
+    config = study_config()
+    two = config["stage_two"] | {"max_epochs": 1, "steps_per_epoch": 2}
+    config = config | {"stage_two": two}
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    monkeypatch.setattr(
+        embedding, "dependency_loss", lambda *a, **k: pytest.fail("no value to fit")
+    )
+    _, best, history = embedding.fit_pairs(
+        model, data, embedding.pair_rows(data, config), config,
+        torch.Generator().manual_seed(0), 1.0,
+    )  # fmt: skip
+    assert np.isfinite(best) and np.isfinite(history[0]["train_loss"])
+
+
+def test_each_study_config_is_its_parent_with_the_stated_change(tmp_path: Path):
+    """The design ``docs/specs/2026-12-15-geneeffect-readout-design.md``: an arm
+    differs from the default model only in the keys its question names."""
+    base = embedding.load_config(Path("configs/sl/cm_mis.yaml"))
+    assert "representation" not in base["model"]
+    inner = {"readout": "mlp", "readout_hidden": 128, "target": "full",
+             "fusion_hidden": 128}  # fmt: skip
+    arms = {
+        "ge_linear": ({}, {"parent": "stack_lora", "readout": "linear",
+                           "readout_hidden": None}),
+        "ge_mlp": ({}, {"parent": "stack_lora"}),
+        "ge_mlp_multiplicative": ({"fusion": "multiplicative"},
+                                  {"parent": "ge_mlp", "fusion_hidden": 256}),
+        "ge_mlp_film": ({"fusion": "film"},
+                        {"parent": "ge_mlp", "fusion_hidden": None}),
+        "ge_mlp_residual": ({}, {"parent": "ge_mlp", "target": "residual"}),
+        "ge_mlp_mean_residual": ({}, {"parent": "ge_mlp", "target": "mean_residual"}),
+        "ge_mlp_width512": ({"width": 512}, {"parent": "ge_mlp"}),
+        "ge_mlp_width768": ({"width": 768}, {"parent": "ge_mlp"}),
+    }  # fmt: skip
+    for stem, (model, study) in arms.items():
+        arm = embedding.load_config(Path(f"configs/sl/{stem}.yaml"))
+        expected = base["model"] | model | {"representation": inner | study}
+        assert arm == base | {"model": expected}, stem
+    text = Path("configs/sl/ge_mlp_film.yaml").read_text()
+    for old, new, message in (
+        ("readout: mlp", "readout: tanh", "readout sum, linear or mlp"),
+        ("readout_hidden: 128", "readout_hidden: null", "readout_hidden"),
+        ("fusion_hidden: null", "fusion_hidden: 128", "fusion_hidden"),
+        ("fusion: film", "fusion: hadamard", "fusion_hidden"),
+        ("alignment: null", "alignment: {weight: 0.1, components: null}", "null"),
+        ("    target: full\n", "", "missing"),
+        ("  representation:\n    parent: ge_mlp\n    readout: mlp\n"
+         "    readout_hidden: 128\n    target: full\n    fusion_hidden: null\n",
+         "  representation: null\n", "leave the key out"),
+    ):  # fmt: skip
+        assert old in text
+        (tmp_path / "bad.yaml").write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match=message):
+            embedding.load_config(tmp_path / "bad.yaml")
+    linear = Path("configs/sl/ge_linear.yaml").read_text()
+    (tmp_path / "bad.yaml").write_text(
+        linear.replace("target: full", "target: residual")
+    )
+    with pytest.raises(ValueError, match="needs readout: mlp"):
+        embedding.load_config(tmp_path / "bad.yaml")
+
+
+def test_a_run_of_a_study_writes_its_statistics_states_and_parameter_counts(
+    tmp_path, monkeypatch
+):
+    data, _ = study_world()
+    data.rows = data.rows.assign(score=-data.rows["label"].astype(float))
+    base = dataclasses.make_dataclass("Base", ["gene_effect", "definitions"])(
+        pd.DataFrame(0.0, index=[m for m in data.lines if m.startswith("train")],
+                     columns=data.genes), None,
+    )  # fmt: skip
+    monkeypatch.setattr(
+        embedding, "load_data", lambda config, device: (copy.deepcopy(data), base, {})
+    )
+    monkeypatch.setattr(
+        embedding, "stage_one_metrics",
+        lambda predicted, truth, definitions, sides: {
+            s: {"lines": len(v)} for s, v in sides.items()
+        },
+    )  # fmt: skip
+    config = study_config(target="mean_residual")
+    config = config | {
+        "stage_one": config["stage_one"] | {"max_epochs": 1},
+        "stage_two": config["stage_two"] | {"max_epochs": 1, "steps_per_epoch": 2},
+        "output_root": str(tmp_path), "task": "embedding", "alignment": None,
+        "split": str(tmp_path / "split.json"),
+    }  # fmt: skip
+    (tmp_path / "split.json").write_text("{}")
+    run_dir = embedding.run(config, "study_run", "cpu", validation_only=True)
+    kept = np.load(run_dir / "geneeffect_statistics.npz")
+    assert kept["genes"].tolist() == data.genes and kept["support"][3] == 0
+    assert kept["residual_scale"].shape == kept["mean_scale"].shape == (2,)
+    assert {p.name for p in (run_dir / "states").iterdir()} >= {
+        "initial.pt",
+        "stage_one.pt",
+    }
+    counts = json.loads((run_dir / "metrics.json").read_text())["parameters"]
+    assert counts["geneeffect_readout"] == 2 * (32 * 16 + 16 + 16 + 1)
+    assert counts["backbone"] > counts["fusion"] > 0
+    # a run before the studies keeps no state unless it is asked to
+    plain = config | {"model": {k: v for k, v in config["model"].items()
+                                if k != "representation"}}  # fmt: skip
+    data.gene_means = None
+    run_dir = embedding.run(plain, "plain_run", "cpu", validation_only=True)
+    assert not (run_dir / "states").exists()
+    run_dir = embedding.run(plain, "kept_run", "cpu", True, keep_states=True)
+    assert (run_dir / "states" / "stage_one.pt").exists()

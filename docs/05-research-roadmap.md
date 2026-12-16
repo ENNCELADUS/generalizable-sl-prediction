@@ -23,6 +23,8 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 - [x] Audit V(g,c) of Stack-Large LoRA at the start, after stage one and after stage two ([representation audit](../src/experiments/sl/representation_audit.py)): geometry, gene and line parts, gradients, and frozen readers of GeneEffect, measured responses and SL.
 - [x] Compare the sum with ridge and MLP readers of frozen stage-one V. They read the lines equally, because the line part of V is in the sum direction only. The basal state h(c) holds more line information than V shows.
 
+- [x] Implement the readouts, fusions, targets and widths of the four comparisons as one config each ([HPC guide](../hpc/README.md#representation-studies-roadmap-12)). Each run keeps the model as built, after stage one and after stage two.
+
 Run the four comparisons in sequence. Reuse the reference in each row. Keep the SL pair head, CM-MIS and the ranking loss fixed. The matrix has nine distinct configurations including the baseline.
 
 | Question | Reference | Two new arms |
@@ -32,7 +34,7 @@ Run the four comparisons in sequence. Reuse the reference in each row. Keep the 
 | 1.2.3 Does predicting line deviations help? | C0 · Selected B fusion with full GE | C1 · Residual GE and C2 · separate mean and residual heads |
 | 1.2.4 Does more width help? | D0 · Selected C model at 256 dimensions | D1 · 512 and D2 · 768 dimensions |
 
-- [ ] Train each new arm on 974 GE fit lines. Train the SL head with the encoder frozen, then fine-tune jointly. Use validation for model choices.
+- [ ] Train each new arm on 974 GE fit lines. Train the SL head with the encoder frozen, then fine-tune jointly. Use validation for model choices. The runs of 1.2.1 and 1.2.2 started on 2026-12-16 at seeds 0–2. The arms of 1.2.3 and 1.2.4 wait for the choice of the fusion and of the target.
 - [ ] Report SL on unseen lines and unseen pairs, cross-line ordering and the effect of replacing the basal input. Compare gradient directions and the variance and effective rank of the gene, line and interaction terms at each saved state.
 - [ ] Retain A0 and A2 for §1.3. Use a matched GE-only control for any other backbone.
 
