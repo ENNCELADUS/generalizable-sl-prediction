@@ -26,6 +26,18 @@ INPUT = {
     "V_other_gene": "V of another gene",
 }
 PROTOCOL = {"pairs": "Held pairs", "genes": "Held genes", "lines": "Held lines"}
+#: the rows of the GeneEffect figure: (reader, input, cell) and its name
+LINE_READERS = {
+    ("sum", "V", "variable genes, early-stop lines"): "Sum readout (the model)",
+    ("ridge", "V", "fit genes, early-stop lines"): "Ridge reader of V",
+    ("mlp", "V", "fit genes, early-stop lines"): "MLP reader of V",
+    ("mlp", "V_other_line", "fit genes, early-stop lines"):
+        "MLP reader of V of another line",
+    ("ridge over lines", "h", "variable genes, early-stop lines"):
+        "Per-gene ridge over lines of the basal state h",
+}  # fmt: skip
+#: a legend above the plot, clear of the marks
+ABOVE = {"loc": "lower left", "bbox_to_anchor": (0, 1.1)}
 #: the first three categorical slots of the reference palette, and its text inks
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
@@ -208,10 +220,11 @@ def write_figures(out: Path, sl: pd.DataFrame | None) -> None:
 
     # how many directions hold the variance of each part
     spectrum = pd.read_csv(tables / "spectrum.csv")
-    named = {"all": "V", "gene": "Gene part", "interaction": "Interaction part"}
+    # the gene part has the curve of V: it is all of the variance but 1e-6 of it
+    named = {"all": "V", "interaction": "Gene-by-line interaction part of V"}
     figure, axes = plt.subplots(1, len(STATES), figsize=(11, 3.2), sharey=True)
     for axis, state in zip(axes, STATES):
-        for (part, label), color in zip(named.items(), (BLUE, ORANGE, AQUA)):
+        for (part, label), color in zip(named.items(), (BLUE, ORANGE)):
             mine = spectrum[(spectrum["state"] == state) & (spectrum["part"] == part)]
             share = mine.sort_values("index")["share"].clip(lower=0).cumsum()
             axis.plot(range(1, len(share) + 1), share, color=color, linewidth=2,
@@ -219,7 +232,7 @@ def write_figures(out: Path, sl: pd.DataFrame | None) -> None:
         axis.set_xscale("log")
         styled(axis, STATE[state], "Principal components")
     axes[0].set_ylabel("Cumulative share of variance", fontsize=9, color=MUTED)
-    axes[0].legend(frameon=False, fontsize=8)
+    axes[0].legend(frameon=False, fontsize=8, ncols=2, **ABOVE)
     save(figure, "spectrum.svg")
 
     # where the variance is: genes, lines or their interaction
@@ -234,37 +247,34 @@ def write_figures(out: Path, sl: pd.DataFrame | None) -> None:
                   linewidth=2, label=part.capitalize())  # fmt: skip
         left += shares[part]
     for y, value in enumerate(shares["interaction"]):
-        axis.annotate(f"interaction {value:.4f}", (1, y), xytext=(4, 0),
+        axis.annotate(f"interaction {max(value, 0):.4f}", (1, y), xytext=(4, 0),
                       textcoords="offset points", va="center", fontsize=7,
                       color=INK)  # fmt: skip
     axis.invert_yaxis()
     styled(axis, "Two-way parts of the variance", "Share of variance")
     axis.tick_params(axis="y", colors=INK)
-    axis.legend(frameon=False, fontsize=8, ncols=3, loc="lower left",
-                bbox_to_anchor=(0, 1.08))  # fmt: skip
+    axis.legend(frameon=False, fontsize=8, ncols=3, **ABOVE)
     save(figure, "variance_shares.svg")
 
     if (tables / "geneeffect.csv").exists():
-        effect = pd.read_csv(tables / "geneeffect.csv")
-        effect = effect[effect["cell"] == "fit genes, early-stop lines"]
-        effect = effect.assign(
-            row=effect["reader"] + ": " + effect["input"].map(INPUT),
-            state=effect["state"].map(STATE),
+        # what follows the lines: the model's readout, readers of all of V, and the
+        # basal state before the adapter
+        effect = pd.read_csv(tables / "geneeffect.csv").set_index(
+            ["reader", "input", "cell"]
         )
-        tall = 0.3 * effect["row"].nunique() + 1.5
-        figure, axes = plt.subplots(1, 2, figsize=(12, tall), sharey=True)
-        for axis, (value, title) in zip(axes, (
-            ("line_r", "Per-gene correlation across the early-stop lines"),
-            ("mse", "MSE on the early-stop lines"),
-        )):  # fmt: skip
-            # one order of rows in both panels: a pivot drops a row without a value
-            wide = effect.pivot_table(index="row", columns="state", values=value,
-                                      sort=False, dropna=False)  # fmt: skip
-            wide = wide.reindex(effect["row"].unique())
-            bars(axis, wide[[s for s in STATE.values() if s in wide]], state_colors)
-            styled(axis, title, "Fit genes; readers fit on the fit lines")
-        axes[1].set_xscale("log")
-        axes[0].legend(frameon=False, fontsize=8)
+        trained = [s for s in STATES[1:] if s in set(effect["state"])]
+        wide = pd.DataFrame({
+            STATE[state]: {
+                label: effect.loc[effect["state"] == state, "line_r"].get(key)
+                for key, label in LINE_READERS.items()
+            }
+            for state in trained
+        })  # fmt: skip
+        figure, axis = plt.subplots(figsize=(7.5, 0.5 * len(wide) + 1.4))
+        bars(axis, wide, state_colors)
+        styled(axis, "Per-gene correlation of GeneEffect across the early-stop lines",
+               "Mean over the 2,000 most variable genes")  # fmt: skip
+        axis.legend(frameon=False, fontsize=8, ncols=2, **ABOVE)
         save(figure, "geneeffect.svg")
 
     if sl is not None:
@@ -277,9 +287,10 @@ def write_figures(out: Path, sl: pd.DataFrame | None) -> None:
             wide = mine.assign(
                 arm=mine["arm"].map(INPUT), state=mine["state"].map(STATE)
             ).pivot_table(index="arm", columns="state", values=MEAN_OF_FOUR, sort=False)
+            wide = wide.reindex([name for name in INPUT.values() if name in wide.index])
             bars(axis, wide[[s for s in STATE.values() if s in wide]], state_colors)
             styled(axis, PROTOCOL[protocol], "Four-metric mean, training lines")
-        axes[0][0].legend(frameon=False, fontsize=8)
+        axes[0][0].legend(frameon=False, fontsize=8, ncols=3, **ABOVE)
         save(figure, "sl.svg")
 
 
