@@ -482,7 +482,9 @@ def load(
         if sha256(folder / name) != record["sha256"][name]:
             raise ValueError(f"{folder / name} is not the file of the manifest")
     profiles = pd.read_parquet(folder / "profiles.parquet")
-    line = pd.Index(data.lines).get_indexer(profiles["model_id"])
+    # a bulk-only line can be in ``data.lines`` twice: the last place, as the data
+    position = {m: i for i, m in enumerate(data.lines)}
+    line = profiles["model_id"].map(position).fillna(-1).to_numpy(dtype=np.int64)
     gene = pd.Index(data.genes).get_indexer(profiles["target"])
     allowed = {*data.fit.tolist(), *data.training_lines.tolist()}
     if (gene < 0).any() or not set(line.tolist()) <= allowed:
