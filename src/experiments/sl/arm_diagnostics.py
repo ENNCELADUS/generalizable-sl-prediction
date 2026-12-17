@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -604,6 +605,12 @@ def run(
         for state in STATES
         if state in spec["states"]
     }
+    # best.pt of a run that chose its frozen phase is the frozen state: the state
+    # after the whole-model phase is then the kept whole_model.pt
+    record = paths["joint"].with_name("metrics.json") if "joint" in paths else None
+    if record is not None and record.exists():
+        if json.loads(record.read_text(encoding="utf-8"))["chosen_phase"] == 0:
+            paths["joint"] = paths["joint"].parent / "states" / "whole_model.pt"
     missing = sorted(state for state, path in paths.items() if not path.exists())
     model_config = load_model_config(Path(spec["config"])) | {"seed": seed}
     torch.manual_seed(seed)

@@ -202,6 +202,7 @@ def report_world(tmp_path):
                 "phases": phases, "chosen_phase": len(phases) - 1,
                 "stage_one_history": [{"stop_loss": 1.0}, {"stop_loss": 0.4}],
                 "stage_one": {"val": {"lines": 2, "rmse": 0.2}},
+                        "provenance": {"split_sha256": "one"},
             }))  # fmt: skip
     base = tmp_path / "arm_diagnostics" / "one"
     folder = base / "good_seed0"
@@ -248,6 +249,18 @@ def test_the_report_reads_the_score_files_and_keeps_test_out_of_a_frozen_row(tmp
     assert (missing["state"] == "every state").sum() == 3
     gradients = pd.read_csv(out / "tables" / "gradients.csv")
     assert set(gradients["measure"]) == {"cosine", "norm_ratio"}
+    # an arm without the scores of every seed is not in the tables; runs of two
+    # splits are not compared
+    folder = tmp_path / "runs" / "noise_seed1"
+    (folder / "scores" / "embedding.parquet").rename(folder / "kept.parquet")
+    partial = pd.read_csv(report.run(config, "one", workers=1) / "tables" / "sl.csv")
+    assert set(partial["arm"]) == {"good", "good@frozen"}
+    (folder / "kept.parquet").rename(folder / "scores" / "embedding.parquet")
+    (folder / "metrics.json").write_text(
+        (folder / "metrics.json").read_text().replace('"one"', '"two"')
+    )
+    with pytest.raises(ValueError, match="more than one split"):
+        report.run(config, "one", workers=1)
     text = (out / "report.md").read_text()
     assert "Reads the label, frozen SL state" in text and "Table 1." in text
     assert (out / "figures" / "sl.svg").exists()

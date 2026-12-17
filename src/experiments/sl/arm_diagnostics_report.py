@@ -141,6 +141,8 @@ def run_lines(task: tuple[str, int, str, str]) -> tuple[pd.DataFrame, pd.DataFra
     rows = pd.read_parquet(rows_path)
     index = pd.MultiIndex.from_frame(rows[KEYS])
     masks = stratum_masks(rows)
+    # the rows that every run scores: a validation-only run scores no test row
+    held_out_of_test = (rows["split"] != "test").to_numpy()
     lines, ordering = [], []
     for name, files in INPUTS.items():
         for file in files:
@@ -148,6 +150,8 @@ def run_lines(task: tuple[str, int, str, str]) -> tuple[pd.DataFrame, pd.DataFra
             score = (
                 pd.read_parquet(path).set_index(KEYS)["score"].reindex(index)
             ).to_numpy(np.float64)
+            if file == "embedding" and not np.isfinite(score[held_out_of_test]).all():
+                raise ValueError(f"{path} does not score every row of the benchmark")
             for stratum, mask in masks.items():
                 key = {"arm": arm, "seed": seed, "input": name, "file": file}
                 lines.append(
@@ -222,7 +226,7 @@ def contrasts(per_line: pd.DataFrame, config: Mapping[str, Any]) -> pd.DataFrame
 
 
 def run_records(
-    config: Mapping[str, Any],
+    config: Mapping[str, Any], runs: Mapping[str, str]
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """From each run's ``metrics.json``: the phases of stage two (the validation
     metrics of the best epoch of each), the GeneEffect numbers (the least early-stop
@@ -230,11 +234,9 @@ def run_records(
     epoch of a frozen replay against the frozen phase of its arm's run."""
     root = Path(config["runs"])
     phases, effect, replay = [], [], []
-    for name, template in score_runs(config).items():
+    for name, template in runs.items():
         for seed in config["seeds"]:
             path = root / template.format(seed=seed) / "metrics.json"
-            if not path.exists():
-                continue
             metrics = json.loads(path.read_text(encoding="utf-8"))
             key = {"arm": name, "seed": seed}
             for phase in metrics["phases"]:
@@ -593,12 +595,22 @@ def run(config: Mapping[str, Any], run_id: str, workers: int) -> Path:
     (out / "tables").mkdir(parents=True, exist_ok=True)
     root = Path(config["runs"])
     rows_path = next(base.glob("*_seed*/rows.parquet"))
-    tasks = [
-        (name, seed, str(root / template.format(seed=seed)), str(rows_path))
-        for name, template in score_runs(config).items()
-        for seed in config["seeds"]
-        if (root / template.format(seed=seed) / "scores" / "embedding.parquet").exists()
-    ]
+    tasks, splits, runs = [], set(), {}
+    for name, template in score_runs(config).items():
+        folders = [root / template.format(seed=seed) for seed in config["seeds"]]
+        done = [(f / "scores" / "embedding.parquet").exists() for f in folders]
+        if not all(done):
+            # a row of the tables is the mean of every seed, or it is not there
+            if any(done):
+                log.warning("%s: not every seed has scores; left out", name)
+            continue
+        runs[name] = template
+        for seed, folder in zip(config["seeds"], folders):
+            tasks.append((name, seed, str(folder), str(rows_path)))
+            metrics = json.loads((folder / "metrics.json").read_text())
+            splits.add(metrics["provenance"]["split_sha256"])
+    if len(splits) > 1:
+        raise ValueError(f"the runs are of more than one split: {sorted(splits)}")
     with ProcessPoolExecutor(workers) as pool:
         results = list(pool.map(run_lines, tasks))
     lines = pd.concat([r[0] for r in results], ignore_index=True)
@@ -606,12 +618,12 @@ def run(config: Mapping[str, Any], run_id: str, workers: int) -> Path:
     split = pd.read_csv(Path(config["split"]).with_suffix(".csv"), dtype=str)
     without = set(split.loc[split["group"] == "without_geneeffect", "model_id"])
     per_line = by_line(lines, without)
-    phases, effect, replay = run_records(config)
+    phases, effect, replay = run_records(config, runs)
     histories = []
-    for name, template in score_runs(config).items():
+    for name, template in runs.items():
         for seed in config["seeds"]:
             path = root / template.format(seed=seed) / "metrics.json"
-            if not path.exists() or name.endswith(FROZEN):
+            if name.endswith(FROZEN):
                 continue
             for phase in json.loads(path.read_text())["phases"][1:]:
                 histories += [
