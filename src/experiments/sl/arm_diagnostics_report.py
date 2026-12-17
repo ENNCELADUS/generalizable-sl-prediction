@@ -77,7 +77,17 @@ TOP_K = 20
 #: the names of the figures
 SHOWN = {"seen": "Seen pairs", "new_pair": "New pairs", "matched": "matched line",
          "mean_input": "mean input", "other_line": "another line",
-         "train": "Training lines", "val": "Validation", "test": "Test"}  # fmt: skip
+         "train": "Training lines", "val": "Validation", "test": "Test",
+         "stage_one": "After stage one", "joint": "Selected joint state",
+         "line": "line part", "interaction": "gene-by-line part",
+         "all shared": "All shared weights", "gene_encoder": "Gene encoder",
+         "cell_token": "Cell token", "encoder": "LoRA in the basal encoder",
+         "cka": "CKA of V", "gene_part_cka": "CKA of the gene part",
+         "subspace_overlap_top16": "Top-16 subspace overlap",
+         "gene_part_subspace_overlap_top16": "Top-16 subspace overlap, gene part",
+         "pair_cosine_spearman": "Rank agreement of the pair cosine"}  # fmt: skip
+#: the modules of the gradient figures (a fusion has its layers in the table)
+MODULES = ("all shared", "gene_encoder", "cell_token", "encoder")
 #: the suffix of the row of an arm at its frozen state (``arms.<arm>.frozen_scores``)
 FROZEN = "@frozen"
 #: the key columns of each file of the diagnostics
@@ -557,33 +567,35 @@ def write_figures(
         save(figure, file)
 
     if "gradients" in tables:
-        joint = measure("gradients", state="joint", measure="cosine")
-        rows(joint, "group", "SL and GeneEffect gradients at the selected joint state",
-             "Cosine of the two gradients (mean over 32 steps; line: seeds)",
-             "gradient_cosine.svg")  # fmt: skip
-        ratio = measure("gradients", state="joint", measure="norm_ratio")
-        rows(ratio, "group", "GeneEffect gradient norm over SL gradient norm",
-             "Ratio at weight 1 (above 1: the GeneEffect loss leads the update)",
-             "gradient_norm_ratio.svg")  # fmt: skip
+        joint = measure("gradients", state="joint")
+        joint = joint[joint["group"].isin(MODULES)]
+        joint = joint.assign(group=joint["group"].map(SHOWN))
+        modules = [SHOWN[m] for m in MODULES]
+        rows(joint[joint["measure"] == "cosine_of_means"], "group",
+             "SL and GeneEffect gradients at the selected joint state",
+             "Cosine of the two mean gradients of 32 steps (line: seeds)",
+             "gradient_cosine.svg", modules)  # fmt: skip
+        rows(joint[joint["measure"] == "norm_ratio"], "group",
+             "GeneEffect gradient norm over SL gradient norm",
+             "Ratio at weight 1 (below 1: the SL loss sets the update)",
+             "gradient_norm_ratio.svg", modules)  # fmt: skip
     if "parts" in tables:
         parts = measure("parts", quantity="V", lines="train", measure="variance_share")
-        parts = parts[parts["part"].isin(["line", "interaction"])]
-        parts = parts.assign(cell=parts["state"] + ", " + parts["part"])
-        rows(
-            parts,
-            "cell",
-            "Share of the variance of V that changes with the line",
-            "Variance share (training lines)",
-            "line_share.svg",
-        )
+        parts = parts[parts["part"].isin(["line", "interaction"])
+                      & parts["state"].isin(["stage_one", "joint"])]  # fmt: skip
+        cell = parts["state"].map(SHOWN) + ", " + parts["part"].map(SHOWN)
+        rows(parts.assign(cell=cell), "cell",
+             "Share of the variance of V that changes with the line",
+             "Variance share (training lines)", "line_share.svg")  # fmt: skip
     if "between" in tables:
         drift = measure("between", lines="train", to="joint")
-        drift = drift[drift["measure"] == "value"]
         keep = ["cka", "gene_part_cka", "subspace_overlap_top16",
                 "gene_part_subspace_overlap_top16", "pair_cosine_spearman"]  # fmt: skip
-        rows(drift[drift["metric"].isin(keep)], "metric",
-             "V after joint training against V after stage one",
-             "Agreement (1: no change)", "drift.svg", keep)  # fmt: skip
+        drift = drift[drift["metric"].isin(keep)]
+        drift = drift.assign(metric=drift["metric"].map(SHOWN))
+        names_of = [SHOWN[k] for k in keep]
+        rows(drift, "metric", "V after joint training against V after stage one",
+             "Agreement (1: no change)", "drift.svg", names_of)  # fmt: skip
     if "fusion" in tables:
         fusion = measure("fusion", state="joint")
         fusion = fusion.assign(cell=fusion["quantity"] + ", " + fusion["lines"])
