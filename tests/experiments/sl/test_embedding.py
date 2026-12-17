@@ -3778,6 +3778,68 @@ def test_a_model_of_the_studies_trains_keeps_its_states_and_loads_again(
         other.load_state_dict(one)
 
 
+@pytest.mark.parametrize("state", ["stage_one", "frozen"])
+def test_a_run_from_a_kept_state_trains_the_later_phases_as_the_full_run(
+    tmp_path, state
+):
+    """The run trains nothing before the kept state, and what it trains has the
+    history of the full run: the same weights at its start and the same draws."""
+    data, _ = study_world()
+    config = study_config()
+    torch.manual_seed(0)
+    full = embedding.train(
+        embedding.build_model(config, data), data, config, states_dir=tmp_path / "full"
+    )
+    assert (tmp_path / "full" / "frozen.pt").exists()
+    start = {
+        "state": state,
+        "weights": torch.load(tmp_path / "full" / f"{state}.pt")["weights"],
+        "metrics": {"stage_one_history": full["stage_one"], "basal_history": None,
+                    "knowledge_history": None, "phases": full["phases"],
+                    "stage_one_digest": full["stage_one_digest"]},
+    }  # fmt: skip
+    torch.manual_seed(0)
+    again = embedding.train(
+        embedding.build_model(config, data), data, config,
+        states_dir=tmp_path / "again", start=start,
+    )  # fmt: skip
+
+    def read(phases):
+        return [[(e["train_loss"], e["val_auprc_corrected"]) for e in p["history"]]
+                for p in phases]  # fmt: skip
+
+    assert read(again["phases"]) == read(full["phases"])
+    assert again["chosen"] == full["chosen"]
+    np.testing.assert_array_equal(again["scores"], full["scores"])
+    kept = {p.name for p in (tmp_path / "again").glob("*.pt")} - {"whole_model.pt"}
+    assert kept == ({"frozen.pt"} if state == "stage_one" else set())
+    # the weight of the GeneEffect loss is the one value that may differ
+    other = config | {"stage_two": config["stage_two"] | {"geneeffect_weights": [0.0]}}
+    torch.manual_seed(0)
+    alone = embedding.train(embedding.build_model(other, data), data, other,
+                            start=start)  # fmt: skip
+    assert alone["phases"][1]["geneeffect_weight"] == 0.0
+    assert read(alone["phases"])[0] == read(full["phases"])[0]
+    assert read(alone["phases"])[1] != read(full["phases"])[1]
+    start["metrics"]["stage_one_digest"] = "another"
+    with pytest.raises(ValueError, match="stage-one weights"):
+        embedding.train(embedding.build_model(config, data), data, config, start=start)
+
+
+def test_the_kept_state_of_a_run_is_of_its_config_but_for_the_geneeffect_weight(
+    tmp_path,
+):
+    config = study_config()
+    (tmp_path / "states").mkdir()
+    torch.save({"weights": {}, "config": embedding.jsonable(config)},
+               tmp_path / "states" / "stage_one.pt")  # fmt: skip
+    (tmp_path / "metrics.json").write_text("{}")
+    other = config | {"stage_two": config["stage_two"] | {"geneeffect_weights": []}}
+    assert embedding.start_state(tmp_path, other)["state"] == "stage_one"
+    with pytest.raises(ValueError, match="another config"):
+        embedding.start_state(tmp_path, config | {"seed": 5})
+
+
 def test_the_sum_readout_of_a_study_is_the_model_before_on_the_same_targets():
     """With the same targets, the section with the sum readout and the adapter gives
     the weights, the loss and the gradients of the model before the studies."""

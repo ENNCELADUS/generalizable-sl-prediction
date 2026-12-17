@@ -1,0 +1,90 @@
+# Why the learned readouts and fusions of roadmap §1.2 lose SL ranking: the kept states and the score files of each
+# arm at seeds 0-2 (docs/specs/2026-12-17-representation-arm-diagnostics-design.md). No model trains here.
+#   PYTHONPATH=data/models/stack/site hpc/run.sh sl-arm-diagnostics configs/sl/arm_diagnostics.yaml \
+#     --run-id arm_diagnostics --arm ge_mlp --seed 0        (one GPU for each arm and seed)
+#   hpc/run.sh sl-arm-diagnostics-report configs/sl/arm_diagnostics.yaml --run-id arm_diagnostics   (CPU)
+output_root: outputs/sl
+# the folder of the runs: a state and a score folder below are paths in it, with {seed}
+runs: outputs/sl/embedding
+# the split of the runs: its table gives the test lines without measured GeneEffect
+split: configs/benchmarks/cell_line_sl_split.json
+seeds: [0, 1, 2]
+# the arm of the paired differences of every other arm (an arm also has its parent)
+reference: stack_lora
+# genes of the comparison between states; SL rows of each line of the pair geometry
+sample_genes: 2048
+rows_per_line: 2000
+# steps of the whole-model phase in the gradient comparison; training rows of each line in the SL score gradient
+gradient_steps: 32
+gradient_rows_per_line: 512
+subspace_ranks: [16, 64]
+bootstrap:
+  repeats: 2000
+  seed: 0
+arms:
+  stack_lora:
+    label: Stack-Large LoRA (sum readout, adapter)
+    parent: null
+    config: configs/sl/cm_mis.yaml
+    scores: cm_mis_seed{seed}_trial17
+    states:
+      initial: stack_lora_seed{seed}_replay/states/initial.pt
+      stage_one: stack_lora_seed{seed}_replay/states/stage_one.pt
+      joint: cm_mis_seed{seed}_trial17/best.pt
+  ge_linear:
+    label: Linear readout, adapter
+    parent: stack_lora
+    config: configs/sl/ge_linear.yaml
+    scores: ge_linear_seed{seed}
+    states:
+      initial: ge_linear_seed{seed}/states/initial.pt
+      stage_one: ge_linear_seed{seed}/states/stage_one.pt
+      joint: ge_linear_seed{seed}/best.pt
+  ge_mlp:
+    label: MLP readout, adapter
+    parent: stack_lora
+    config: configs/sl/ge_mlp.yaml
+    scores: ge_mlp_seed{seed}
+    # the run of the frozen state: its validation scores are the frozen row of the report
+    frozen_scores: ge_mlp_frozen_seed{seed}
+    states:
+      initial: ge_mlp_seed{seed}/states/initial.pt
+      stage_one: ge_mlp_seed{seed}/states/stage_one.pt
+      frozen: ge_mlp_frozen_seed{seed}/states/frozen.pt
+      joint: ge_mlp_seed{seed}/best.pt
+  ge_mlp_multiplicative:
+    label: MLP readout, multiplicative fusion
+    parent: ge_mlp
+    config: configs/sl/ge_mlp_multiplicative.yaml
+    scores: ge_mlp_multiplicative_seed{seed}
+    states:
+      initial: ge_mlp_multiplicative_seed{seed}/states/initial.pt
+      stage_one: ge_mlp_multiplicative_seed{seed}/states/stage_one.pt
+      joint: ge_mlp_multiplicative_seed{seed}/best.pt
+  ge_mlp_film:
+    label: MLP readout, FiLM
+    parent: ge_mlp
+    config: configs/sl/ge_mlp_film.yaml
+    scores: ge_mlp_film_seed{seed}
+    states:
+      initial: ge_mlp_film_seed{seed}/states/initial.pt
+      stage_one: ge_mlp_film_seed{seed}/states/stage_one.pt
+      joint: ge_mlp_film_seed{seed}/best.pt
+  ge_mlp_joint_sl_only:
+    label: MLP readout, adapter, SL loss alone in joint training
+    parent: ge_mlp
+    config: configs/sl/ge_mlp_joint_sl_only.yaml
+    scores: ge_mlp_joint_sl_only_seed{seed}
+    states:
+      stage_one: ge_mlp_seed{seed}/states/stage_one.pt
+      frozen: ge_mlp_frozen_seed{seed}/states/frozen.pt
+      joint: ge_mlp_joint_sl_only_seed{seed}/best.pt
+  ge_mlp_joint_ge_0p1:
+    label: MLP readout, adapter, GeneEffect weight 0.1 in joint training
+    parent: ge_mlp
+    config: configs/sl/ge_mlp_joint_ge_0p1.yaml
+    scores: ge_mlp_joint_ge_0p1_seed{seed}
+    states:
+      stage_one: ge_mlp_seed{seed}/states/stage_one.pt
+      frozen: ge_mlp_frozen_seed{seed}/states/frozen.pt
+      joint: ge_mlp_joint_ge_0p1_seed{seed}/best.pt

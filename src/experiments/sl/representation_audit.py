@@ -450,13 +450,11 @@ def geneeffect_gradients(
     return table.mean().assign(loss="GeneEffect").to_dict("records")
 
 
-def sl_score_gradients(
+def sl_score_gradient_rows(
     model: GeneLineModel, data: Data, model_config: Mapping[str, Any], per_line: int
-) -> list[dict[str, Any]]:
+) -> tuple[Tensor, Tensor]:
     """The gradient of the SL score at ``V_A`` and ``V_B`` on ``per_line`` training
-    rows of each SL training line: ``direction_stats``, and ``variance_overlap``, the
-    mean variance of ``V`` (these rows) along the gradient over its mean along a
-    random direction (1: the head reads directions of average variance)."""
+    rows of each SL training line, and those ``V`` (each 2 x rows x width)."""
     pairs = pair_rows(data, model_config)
     rows = data.rows
     keep = np.flatnonzero(training_rows(rows) & (rows["a"].to_numpy() >= 0))
@@ -495,7 +493,16 @@ def sl_score_gradients(
     finally:
         del model.fuse
         model.zero_grad(set_to_none=True)
-    gradient, value = torch.cat(gradients).double(), torch.cat(values).double()
+    return torch.cat(gradients).double(), torch.cat(values).double()
+
+
+def sl_score_gradients(
+    model: GeneLineModel, data: Data, model_config: Mapping[str, Any], per_line: int
+) -> list[dict[str, Any]]:
+    """Of ``sl_score_gradient_rows``: ``direction_stats``, and ``variance_overlap``,
+    the mean variance of ``V`` (these rows) along the gradient over its mean along a
+    random direction (1: the head reads directions of average variance)."""
+    gradient, value = sl_score_gradient_rows(model, data, model_config, per_line)
     value = value - value.mean(dim=0)
     covariance = value.T @ value / len(value)
     along = ((gradient @ covariance) * gradient).sum()

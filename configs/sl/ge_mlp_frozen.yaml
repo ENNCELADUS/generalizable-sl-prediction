@@ -1,0 +1,122 @@
+# Diagnostics of the representation arms (docs/specs/2026-12-17-representation-arm-diagnostics-design.md): the frozen phase of
+# configs/sl/ge_mlp.yaml again, from the kept stage-one state of its run. No whole-model phase and no test row.
+# No other value differs from ge_mlp.
+# hpc/run.sh sl-embedding configs/sl/ge_mlp_frozen.yaml --seed 0 --run-id ge_mlp_frozen_seed0 \
+#   --start outputs/sl/embedding/ge_mlp_seed0 --validation-only
+kind: sl_embedding
+seed: 0
+output_root: outputs/sl
+task: embedding
+linear_model: configs/linear_model/default_linear_model.yaml
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+space_measured_share: null
+bulk_training_lines: true
+gene_sources:
+  gene_text: data/geneeffect_joint/v2/ladder/gene_sources/gene_text.npz
+  esmc_600m: data/geneeffect_joint/v2/ladder/gene_sources/esmc_600m.npz
+  string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
+cell_embeddings: data/stack_basal_embeddings/v1/real
+bulk_cell_embeddings: data/stack_basal_embeddings/v1/bulk
+encoder:
+  weights: data/models/stack
+  counts: data/stack_basal_counts/v1
+  train: lora
+  rank: 8
+  learning_rate: 0.0001
+alignment: null
+top_k: 20
+model:
+  width: 256
+  hidden: 256
+  head_hidden: 64
+  head: decoupled
+  fusion: adapter
+  mean_token_fusion: null
+  input_norm: false
+  state_norm: false
+  cell_token_zero_start: true
+  pair_features: null
+  pair_lookup: null
+  pair_channels: {}
+  gene_context_inputs: {}
+  context_inputs: {}
+  knowledge_context: null
+  representation:
+    parent: stack_lora
+    readout: mlp
+    readout_hidden: 128
+    target: full
+    fusion_hidden: 128
+cells:
+  per_step: 256
+  dropout: 0.0
+  mean_token_dropout: 1.0
+  subgroups:
+    count: 1
+    hidden: 1024
+    heads: 4
+  components: null
+stage_one:
+  max_epochs: 30
+  patience: 3
+  learning_rate: 0.0008607761856093367
+  weight_decay: 0.01
+  clip_norm: null
+  warmup_steps: 0
+  basal_weight_decay: null
+  basal_part: null
+  lines_per_step: 32
+  genes_per_step: 512
+stage_two:
+  max_epochs: 30
+  patience: 5
+  steps_per_epoch: 200
+  lines_per_step: 4
+  rows_per_line: 1024
+  learning_rate: 0.0006057849511800423
+  backbone_learning_rate: 4.5484432139490804e-05
+  weight_decay: 0.01
+  clip_norm: null
+  ema_decay: null
+  cross_line: null
+  soft_target: null
+  mining: null
+  line_draw: line
+  row_draw: distinct_root
+  focal_gamma: null
+  # evidence-weighted binary cross-entropy (in code: score_loss form weighted, the
+  # confidence-weighted cross-entropy of SL protocol §25): the 0/1 labels stay; a not-SL
+  # row with percentile q of its oriented screen score inside (screen, class) has the
+  # weight 1 - 2 * scale * t(q), with t the knots below (the full soft target's
+  # not-called knots); every other row has the weight 1; the loss is the weighted mean
+  score_loss:
+    form: weighted
+    scale: 1.9593532842199926
+    not_called:
+    - - 0.25
+      - 0.0
+    - - 0.65
+      - 0.015
+    - - 0.875
+      - 0.11
+    - - 0.975
+      - 0.21
+  cm_mis:
+    b_cov: 168
+    b_mac: 88
+    b_blk: 32
+    l_cov: 4
+    l_mac: 4
+    l_max: 8
+    k_blk: 104
+    k_total: 1024
+    tau: 0.0
+    stratified_negatives: true
+    confidence_weighted: true
+  geneeffect_weights: []
+eval:
+  rows_per_chunk: 1024
+  genes_per_chunk: 2048
+  other_lines: 4
+line_term: null
