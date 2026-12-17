@@ -308,9 +308,11 @@ def diagnostics(config: Mapping[str, Any], out: Path) -> dict[str, pd.DataFrame]
         keys = ["arm", *DIAGNOSTICS[table]]
         values = [c for c in frame.columns if c not in (*keys, "seed")
                   and pd.api.types.is_numeric_dtype(frame[c])]  # fmt: skip
-        long = frame.melt([*keys, "seed"], values, "measure").dropna(subset=["value"])
+        long = frame.melt([*keys, "seed"], values, "measure", "one").dropna(
+            subset=["one"]
+        )
         result[table] = long.groupby([*keys, "measure"], as_index=False, sort=False)[
-            "value"
+            "one"
         ].agg(mean="mean", least="min", most="max", seeds="count")
     return result
 
@@ -572,6 +574,29 @@ def write_figures(
         rows(drift[drift["metric"].isin(keep)], "metric",
              "V after joint training against V after stage one",
              "Agreement (1: no change)", "drift.svg", keep)  # fmt: skip
+    if "fusion" in tables:
+        fusion = measure("fusion", state="joint")
+        fusion = fusion.assign(cell=fusion["quantity"] + ", " + fusion["lines"])
+        for metric, title, x in (
+            ("term_over_u", "Size of each fusion term against the gene vector u",
+             "Norm of the term over the norm of u"),
+            ("line_share", "Share of each fusion term that changes with the line",
+             "Variance share between lines"),
+            ("distance_from_training_mean",
+             "Distance of a line's fusion term from the mean of the training lines",
+             "Relative distance (mean over the lines)"),
+        ):  # fmt: skip
+            rows(fusion[fusion["metric"] == metric], "cell", title, x,
+                 f"fusion_{metric}.svg")  # fmt: skip
+    if "ablations" in tables:
+        zero = measure("ablations", state="joint", measure=MEAN_OF_FOUR)
+        rows(
+            zero,
+            "zero",
+            "Validation SL with one fusion layer set to zero",
+            "Mean of the four metrics, selected joint state",
+            "ablations.svg",
+        )
     cross = tables["cross_line"]
     cross = cross[(cross["input"] == "matched") & (cross["stratum"] == "all")]
     cross = cross.rename(columns={"ordering": "mean", "ordering_least": "least",

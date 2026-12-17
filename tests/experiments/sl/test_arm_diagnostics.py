@@ -74,7 +74,7 @@ def test_the_parts_of_a_state_and_its_fusion_are_read_on_both_line_sets(fusion):
     assert 0 < share["V - u", "share of the squared norm of V"] < 1
     assert read["sample"].shape == (len(sets["train"]), len(genes), model.width)
     pairs = diagnostics.pair_record(data, read, draw)
-    assert pairs["lines"] > 0 and 0 <= pairs["cosine_auroc"] <= 1
+    assert pairs["scored_lines"] > 0 and 0 <= pairs["cosine_auroc"] <= 1
     # the fusion's own layers give V again
     u = model.gene_vectors()[genes].detach()
     v = read["sample"]
@@ -214,6 +214,9 @@ def report_world(tmp_path):
     pd.DataFrame({"state": ["joint"] * 2, "group": ["fusion.scale", "all shared"],
                   "cosine": [-0.2, 0.1], "norm_ratio": [3.0, 2.0]}).to_csv(
         folder / "gradients.csv", index=False)  # fmt: skip
+    pd.DataFrame({"from": "stage_one", "to": "joint", "lines": "train",
+                  "metric": ["cka", "relative_change"], "value": [0.9, 0.2]}).to_csv(
+        folder / "between.csv", index=False)  # fmt: skip
     return config, rows
 
 
@@ -249,6 +252,10 @@ def test_the_report_reads_the_score_files_and_keeps_test_out_of_a_frozen_row(tmp
     assert (missing["state"] == "every state").sum() == 3
     gradients = pd.read_csv(out / "tables" / "gradients.csv")
     assert set(gradients["measure"]) == {"cosine", "norm_ratio"}
+    between = pd.read_csv(out / "tables" / "between.csv").set_index("metric")
+    assert (
+        between.loc["cka", "mean"] == 0.9 and (out / "figures" / "drift.svg").exists()
+    )
     # an arm without the scores of every seed is not in the tables; runs of two
     # splits are not compared
     folder = tmp_path / "runs" / "noise_seed1"

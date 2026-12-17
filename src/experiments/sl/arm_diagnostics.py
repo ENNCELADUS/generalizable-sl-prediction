@@ -278,7 +278,7 @@ def pair_record(
         for line, cosine in read["cosine"].items()
         if len(set(label[draw[line]].tolist())) == 2
     ]
-    return {"lines": len(values), "cosine_auroc": float(np.mean(values)),
+    return {"scored_lines": len(values), "cosine_auroc": float(np.mean(values)),
             "rows": int(sum(len(c) for c in read["cosine"].values()))}  # fmt: skip
 
 
