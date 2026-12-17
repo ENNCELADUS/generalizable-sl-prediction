@@ -205,6 +205,13 @@ def prepare(
             "genes with a dispersion"
         )
     basis = PCA(rank, svd_solver="randomized", random_state=0).fit(shrunk[fit])
+    sizes = basis.singular_values_
+    if sizes[-1] <= sizes[0] * max(shrunk[fit].shape) * np.finfo(np.float32).eps:
+        raise ValueError(
+            f"the cohort does not support {rank} components: the shrunk responses "
+            f"of the fit profiles have a lower rank (singular values {sizes[0]:.3g} "
+            f"to {sizes[-1]:.3g})"
+        )
     columns = np.sort(order[:panel])
     spaces, scales = {}, {}
     for name, values in (

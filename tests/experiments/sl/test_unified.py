@@ -429,18 +429,43 @@ def test_the_scoring_writes_every_control_and_scores_without_each_branch(tmp_pat
     control = scored["sl_controls"]["mean_input"]["val"]["auroc"]
     assert difference["auroc"] == pytest.approx(scored["sl"]["val"]["auroc"] - control)
     assert not model.ablated and model.trace is None
-    # a finished run is passed over only with the files of its metrics
-    run_dir = tmp_path
+    # a finished run is passed over only with its files and the inputs of its start
+    run_dir, labels = tmp_path, tmp_path / "labels.parquet"
+    config = config | {"labels": str(labels), "split": str(labels), "encoder": None}
+    labels.write_text("labels")
     embedding.bind(run_dir, config)
-    torch.save({"weights": unified.trainable(model)}, run_dir / "best.pt")
-    digests = {
-        "best_pt_sha256": unified.sha256(run_dir / "best.pt"),
-        "scores_sha256": unified.sha256(run_dir / "scores" / "embedding.parquet"),
+    (run_dir / "states").mkdir()
+    for name in ("best.pt", "resume.pt", "states/initial.pt"):
+        torch.save({"weights": unified.trainable(model)}, run_dir / name)
+    files = {
+        str(p.relative_to(run_dir)): unified.sha256(p)
+        for p in unified.run_files(run_dir)
     }
-    unified.write_json(run_dir / "metrics.json", {"provenance": digests})
+    assert {"best.pt", "resume.pt", "scores/embedding_mean_input.parquet"} <= set(files)
+    unified.write_json(run_dir / "metrics.json", {"provenance": {"files": files}})
+    manifest = unified.file_digests(config) | {"response": None}
+    unified.write_json(run_dir / "run_manifest.json", manifest)
     unified.verify(run_dir, config)
     with pytest.raises(ValueError, match="another config"):
         unified.verify(run_dir, config | {"seed": 1})
-    torch.save({"weights": {}}, run_dir / "best.pt")
-    with pytest.raises(ValueError, match="not those"):
+    (run_dir / "scores" / "embedding_mean_input.parquet").unlink()
+    with pytest.raises(ValueError, match="embedding_mean_input"):
         unified.verify(run_dir, config)
+    unified.write_json(run_dir / "metrics.json", {"provenance": {"files": {}}})
+    unified.verify(run_dir, config)
+    labels.write_text("other labels")
+    with pytest.raises(ValueError, match="labels_sha256"):
+        unified.verify(run_dir, config)
+
+
+def test_a_changed_fixed_value_shows_in_its_marks_and_a_run_reads_one_data():
+    _, data, model, _, _ = built("u0")
+    first, digest = unified.fixed_marks(model), unified.data_digest(data)
+    assert len(first) and torch.equal(first, unified.fixed_marks(model))
+    buffer = next(model.buffers())
+    with torch.no_grad():
+        buffer.copy_(buffer.flip(0))  # the same values in another order
+    assert not torch.equal(first, unified.fixed_marks(model))
+    assert digest == unified.data_digest(distinct_world())
+    data.targets[0, 0] += 1.0
+    assert digest != unified.data_digest(data)

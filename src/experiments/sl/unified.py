@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import functools
 import hashlib
 import itertools
 import json
@@ -60,6 +61,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import torch
 from torch import Tensor
 from torch.nn import functional as F
@@ -76,6 +78,7 @@ from src.experiments.sl.representation_audit import spectrum_stats
 from src.experiments.sl.tracking import Tracker
 from src.model.sl_embedding import ADAPTER_HIDDEN, STREAM
 from src.model.sl_unified import BRANCHES, FORMS, TASKS, UnifiedModel
+from src.model.stack_encoder import CHECKPOINT
 
 log = logging.getLogger(__name__)
 
@@ -242,10 +245,16 @@ def restore(model: torch.nn.Module, state: Mapping[str, Tensor]) -> None:
             parameter.copy_(state[name])
 
 
-def fixed_sum(model: torch.nn.Module) -> float:
-    """The sum of every value of the model that does not train."""
+def fixed_marks(model: torch.nn.Module) -> Tensor:
+    """Two sums of each tensor of the model that does not train: of its values, and
+    of its values times a ramp over their places (a change of the order shows)."""
     fixed = [p for p in model.parameters() if not p.requires_grad]
-    return float(sum(v.double().sum() for v in [*fixed, *model.buffers()]))
+    marks = []
+    for values in [*fixed, *model.buffers()]:
+        flat = values.detach().double().flatten()
+        ramp = torch.linspace(1, 2, len(flat), dtype=flat.dtype, device=flat.device)
+        marks += [flat.sum(), (flat * ramp).sum()]
+    return torch.stack(marks) if marks else torch.zeros(0)
 
 
 def parameter_counts(model: UnifiedModel) -> dict[str, int]:
@@ -621,7 +630,7 @@ def fit(
     else:
         state = {"check": 0, "bad": 0, "done": False, "best": None, "history": [],
                  **start()}  # fmt: skip
-    fixed = fixed_sum(model)
+    fixed = fixed_marks(model)
     if data.live is not None:
         data.live.active = True
     try:
@@ -642,14 +651,14 @@ def fit(
                     )
                 )  # fmt: skip
                 ends.append(trainable(model))
+                if not torch.equal(fixed_marks(model), fixed):
+                    raise RuntimeError("a weight that does not train has changed")
                 after = draw_state(generators, response)
                 for task in active:
                     if task in end and not same(end[task], after[task]):
                         raise RuntimeError(f"two branches drew other {task} batches")
                     end[task] = after[task]
             load_draws(generators, response, mark | end)
-            if fixed_sum(model) != fixed:
-                raise RuntimeError("a weight that does not train has changed")
             trained = time.monotonic() - began
             candidates = []
             for coefficients in simplex(len(branches)):
@@ -848,30 +857,85 @@ def evaluate(
     }  # fmt: skip
 
 
+@functools.lru_cache(maxsize=None)
+def _sha256(path: str, modified: int, size: int) -> str:
+    return unified_response.sha256(Path(path))
+
+
 def sha256(path: Path) -> str:
-    return unified_response.sha256(path)
+    """The SHA-256 of a file; a file is read once for each of its states."""
+    stat = Path(path).stat()
+    return _sha256(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def file_digests(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The digests of the input files of a run that are read whole: the labels, the
+    split and the encoder's pretrained weights."""
+    encoder = config["encoder"]
+    return {
+        "labels_sha256": sha256(Path(config["labels"])),
+        "split_sha256": sha256(Path(config["split"])),
+        "encoder_sha256": None if encoder is None
+        else sha256(Path(encoder["weights"]) / CHECKPOINT),
+    }  # fmt: skip
+
+
+def data_digest(data: embedding.Data) -> str:
+    """The SHA-256 of what a run reads as loaded: the genes, the lines, the
+    GeneEffect targets, the expression, the cells of the frozen cache, the gene
+    sources and the benchmark rows; with an encoder, the number and the sum of its
+    counts."""
+    digest = hashlib.sha256("\n".join([*data.genes, *data.lines]).encode())
+    sources = [t for pair in data.sources.values() for t in pair]
+    for values in (data.targets, data.expression, data.cells, *sources):
+        digest.update(values.detach().cpu().numpy().tobytes())
+    rows = data.rows[[*KEYS, "split", "label"]]
+    digest.update(pd.util.hash_pandas_object(rows, index=False).to_numpy().tobytes())
+    if data.live is not None:
+        counts = data.live.values
+        total = float(counts.sum(dtype=torch.float64))  # no second copy on the GPU
+        digest.update(f"{len(counts)} {total!r}".encode())
+    return digest.hexdigest()
+
+
+def run_files(run_dir: Path) -> list[Path]:
+    """The files of a finished run that a later reading needs."""
+    files = [run_dir / name for name in ("best.pt", "resume.pt", "states/initial.pt")]
+    files += sorted((run_dir / "scores").glob("*.parquet"))
+    return files + [p for p in [run_dir / "predictions.parquet"] if p.exists()]
 
 
 def verify(run_dir: Path, config: Mapping[str, Any]) -> None:
-    """Before a finished run is passed over: it is of ``config``, and its selected
-    weights and its scores are the files that its metrics name."""
+    """Before a finished run is passed over: it is of ``config``, each of its files
+    is the file that its metrics name, and the input files are those of its
+    manifest."""
     assert_bound(run_dir, config)
-    metrics = read_json(run_dir / "metrics.json")
-    scores = run_dir / "scores" / f"{SCORER}.parquet"
-    if (
-        not scores.is_file()
-        or sha256(run_dir / "best.pt") != metrics["provenance"]["best_pt_sha256"]
-        or sha256(scores) != metrics["provenance"]["scores_sha256"]
-    ):
-        raise ValueError(f"{run_dir}: its files are not those of its metrics.json")
+    files = read_json(run_dir / "metrics.json")["provenance"]["files"]
+    first = read_json(run_dir / "run_manifest.json")
+    stale = [
+        name for name, digest in files.items()
+        if not (run_dir / name).is_file() or sha256(run_dir / name) != digest
+    ]  # fmt: skip
+    stale += [k for k, v in file_digests(config).items() if first[k] != v]
+    if first["response"] is not None:
+        folder = Path(first["response"]["folder"])
+        stale += [
+            name for name, digest in first["response"]["sha256"].items()
+            if sha256(folder / name) != digest
+        ]  # fmt: skip
+    if stale:
+        raise ValueError(
+            f"{run_dir}: not the files of its metrics.json and its manifest: {stale}"
+        )
 
 
 def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
     """One run, or the rest of a run that stopped (``resume.pt``). Writes
-    ``run_manifest.json`` (the digests of the config, the inputs and the weights as
-    built, and the code revision of the first start; a run goes on only under the
-    same digests), ``states/initial.pt`` and ``best.pt`` (the weights that
-    train, as built and as selected), the scores and ``metrics.json``."""
+    ``run_manifest.json`` (the digests of the config, of the inputs as files and as
+    loaded and of the weights as built, and the code revision of the first start; a
+    run goes on only under the same digests), ``states/initial.pt`` and ``best.pt``
+    (the weights that train, as built and as selected), the scores and
+    ``metrics.json``."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
         raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
@@ -895,12 +959,12 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "config_sha256": hashlib.sha256(
             json.dumps(jsonable(config), sort_keys=True).encode()
         ).hexdigest(),
-        "labels_sha256": sha256(Path(config["labels"])),
+        **file_digests(config),
+        "data_sha256": data_digest(data),
         "response": None if response is None else response.record,
         "initial_sha256": embedding.weights_digest(
             [p for p in model.parameters() if p.requires_grad]
         ),
-        "split_sha256": sha256(Path(config["split"])),
     })  # fmt: skip
     path = run_dir / "run_manifest.json"
     if not path.exists():
@@ -996,8 +1060,10 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "provenance": manifest | {
             "git_revision": git_revision(),
             "first_git_revision": first["git_revision"],
-            "best_pt_sha256": sha256(run_dir / "best.pt"),
-            "scores_sha256": sha256(run_dir / "scores" / f"{SCORER}.parquet"),
+            "files": {
+                str(path.relative_to(run_dir)): sha256(path)
+                for path in run_files(run_dir)
+            },
         },
     }  # fmt: skip
     write_json(run_dir / "metrics.json", jsonable(metrics))
