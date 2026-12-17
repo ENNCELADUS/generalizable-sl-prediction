@@ -240,7 +240,7 @@ def test_the_report_reads_the_score_files_and_keeps_test_out_of_a_frozen_row(tmp
     gaps = pd.read_csv(out / "tables" / "sl_contrasts.csv")
     one = gaps[(gaps["arm"] == "noise") & (gaps["minus_arm"] == "good")
                & (gaps["side"] == "test") & (gaps["stratum"] == "all")
-               & (gaps["minus_input"] == "matched")].iloc[0]  # fmt: skip
+               & (gaps["input"] == "matched")].iloc[0]  # fmt: skip
     assert one["high"] < 0 and one["low"] <= one["difference"] <= one["high"]
     cross = pd.read_csv(out / "tables" / "cross_line.csv")
     assert set(cross["split"]) <= {"train", "val", "test"} and len(cross)

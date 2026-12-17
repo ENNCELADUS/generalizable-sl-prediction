@@ -190,8 +190,8 @@ def sl_table(per_line: pd.DataFrame) -> pd.DataFrame:
 
 def contrasts(per_line: pd.DataFrame, config: Mapping[str, Any]) -> pd.DataFrame:
     """Paired differences of the four-metric mean with line bootstrap intervals: an
-    arm less the reference and less its parent (matched input, each stratum), and
-    in each arm the matched input less each other input."""
+    arm less the reference and less its parent (each input, each stratum), and in
+    each arm the matched input less each other input."""
     spec = {k: int(v) for k, v in config["bootstrap"].items()}
     wide = per_line.pivot(
         index="model_id", columns=["arm", "input", "stratum", "side"],
@@ -204,10 +204,15 @@ def contrasts(per_line: pd.DataFrame, config: Mapping[str, Any]) -> pd.DataFrame
         if name.endswith(FROZEN):
             controls = {name.removesuffix(FROZEN)}
         for stratum in STRATA:
-            pairs += [((name, "matched", stratum), (c, "matched", stratum))
-                      for c in sorted(controls)]  # fmt: skip
-            pairs += [((name, "matched", stratum), (name, other, stratum))
-                      for other in ("mean_input", "other_line")]  # fmt: skip
+            pairs += [
+                ((name, kind, stratum), (control, kind, stratum))
+                for control in sorted(controls)
+                for kind in INPUTS
+            ]
+            pairs += [
+                ((name, "matched", stratum), (name, other, stratum))
+                for other in ("mean_input", "other_line")
+            ]
     out = []
     for first, second in pairs:
         for side in SIDES:
@@ -358,13 +363,14 @@ def sections(
             arms(main.loc[main["side"] == side, ["arm", "lines", *METRICS]]),
         ))  # fmt: skip
     gaps = tables["sl_contrasts"]
-    between = gaps[(gaps["minus_input"] == "matched") & (gaps["stratum"] == "all")
+    between = gaps[(gaps["arm"] != gaps["minus_arm"]) & (gaps["stratum"] == "all")
                    & gaps["side"].isin(["val", "test"])]  # fmt: skip
     between = arms(between).assign(minus_arm=between["minus_arm"].map(names))
     out.append((
-        "Paired differences of the four-metric mean between models (matched input, "
-        "all pairs), with 95% line bootstrap intervals.",
-        between[["model", "minus_arm", "side", "lines", "difference", "low", "high"]],
+        "Paired differences of the four-metric mean between models on one input "
+        "(all pairs), with 95% line bootstrap intervals.",
+        between[["model", "minus_arm", "input", "side", "lines", "difference", "low",
+                 "high"]],
     ))  # fmt: skip
     out.append((
         "The four-metric mean on the training, validation and test lines (matched "
@@ -380,7 +386,7 @@ def sections(
             ["arm", "input"], "cell", MEAN_OF_FOUR,
         )),
     ))  # fmt: skip
-    inputs = gaps[(gaps["minus_input"] != "matched") & (gaps["stratum"] == "all")]
+    inputs = gaps[(gaps["arm"] == gaps["minus_arm"]) & (gaps["stratum"] == "all")]
     out.append((
         "The matched input less another input of the same model (four-metric mean, "
         "all pairs), with 95% line bootstrap intervals.",
