@@ -60,6 +60,43 @@ on the training side; do not compare validation or test scores across it or acro
   - *Cross-line ordering* (`cross_line_ordering`): over pairs $(c^+, c^-)$ of held-out lines in the same study where one
     called the pair SL and the other did not, the share with $s(c^+) > s(c^-)$ (0.5 for any line-invariant score).
 
+### Table II. Pooled pair diagnostic
+
+The preceding hierarchical metrics and the selection rules in §3 apply to Table I.
+For [Table II](../src/experiments/sl/pooled_pairs.py), use the original split and saved
+matched scores. Keep the basal input of each line. Use the exact Table I training
+rows, including the extra bulk training lines, to determine SL label exposure.
+For validation, test and the descriptive test subset without measured GE, rank
+all genetic observations together within each of five pools.
+
+| Pool | Membership |
+|---|---|
+| All | Every genetic observation with a label in the archived model rows |
+| Study seen | Same study, gene A and gene B in a training row |
+| Study new | No such row and the genes meet the coverage rule below |
+| Global seen | Same unordered pair in any training study |
+| Global new | No such pair and the genes meet the coverage rule below |
+
+For new pairs require both genes in the training rows. In an anchor screen
+require only the partner, as in the earlier diagnostic. The two new pools overlap.
+A study-new pair can be globally seen. The same pair can occur in validation and
+test. This diagnostic measures exposure to SL labels. It does not enforce a new
+pair split or exclude pairs from auxiliary sources.
+
+Keep single-class screens and repeated observations. Join by line, design and
+the two gene columns. Reject missing or duplicate score keys. Compute AP and the
+four §2 metrics on each pooled list at each seed. Normalize AP by the pooled
+positive fraction. Keep the tie and fractional top-10% rules of Table I. Report
+the mean and sample SD across seeds 0–2. Only the four original metrics enter
+the four-metric mean. Record line coverage, prevalence and the largest line share.
+For paired AUROC differences from the default, resample whole lines 2,000 times
+with replacement and recompute pooled AUROC, including comparisons between lines.
+Discard draws missing either class and report the number retained.
+
+Large screens can dominate. Score scales can differ across screens. Pooled
+performance alone cannot establish cell-line specificity. Never use Table II
+to select a model, epoch, phase or hyperparameter.
+
 ## 3. Rules
 
 Follows the [GeneEffect protocol rules](03-geneeffect-protocol.md#5-rules) plus these SL-specific rules:

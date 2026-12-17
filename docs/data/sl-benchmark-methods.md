@@ -264,6 +264,17 @@ metrics across the three runs before aggregating over lines. Test lines are scor
 the 3 test lines without measured gene effect are reported for context without deciding model choice. Pairwise model
 comparisons use per-line differences with a 95% confidence interval from 1,000 paired bootstrap resamples of cell lines.
 
+### 6.5 Pooled diagnostic on held-out lines
+
+Table II ranks saved scores across lines and screens separately for each split,
+seed and pair subset. Each genetic observation has unit weight and retains its
+cell-line input. A screen with a single class can contribute. We report raw AP
+and the metrics in §6.2 with each pooled list as the candidate set. Training
+labels define pair exposure within a study and across all studies. See the
+[pool definitions](../04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
+Differences in score scales and library sizes affect the pooled results.
+Only the hierarchical validation metrics select models.
+
 ## Supplementary tables
 
 <details>

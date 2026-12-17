@@ -391,6 +391,8 @@ Validation selects the model, and test is scored once (SL protocol §3; metrics 
 [model status page](../../model-status.html)). The metric rules (per screen, then study, line and set) are in
 [the methods text, Section 6](sl-benchmark-methods.md#6-evaluation-metrics).
 
+Table II uses the same model rows and training split. Its [pooled diagnostic](sl-benchmark-methods.md#65-pooled-diagnostic-on-held-out-lines) includes single-class genetic screens. Its counts can differ from Table I and from the label file before gene mapping.
+
 *Worked example.* Hayward's MCF10A screen adds 26,611 validation pairs. A negative integrated interaction z-score and
 a negative-tail FDR below 0.10 give 974 SL pairs; the other 25,637 pairs are non-SL pairs.
 
