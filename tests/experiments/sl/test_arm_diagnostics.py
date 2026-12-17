@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from src.experiments.sl import arm_diagnostics as diagnostics
+from src.experiments.sl import arm_diagnostics_report as report
 from src.experiments.sl import embedding
 from tests.experiments.sl.test_embedding import CM_MIS, distinct_world, study_config
 
@@ -146,3 +147,108 @@ def test_the_gradients_and_the_ablations_of_a_state_with_a_pair_head(fusion):
     # no call changes the model
     assert all(torch.equal(v, before[k]) for k, v in model.state_dict().items())
     assert not model.fusion[names[1]]._forward_hooks
+
+
+def report_world(tmp_path):
+    """Two arms at two seeds with score files in which the first arm ranks every
+    line by its labels and the second by noise, and the diagnostics of one seed."""
+    import json
+
+    import pandas as pd
+
+    from src.experiments.sl.conditional import KEYS
+
+    data = distinct_world()
+    rows = data.rows[[*diagnostics.LIST_KEYS, "gene_a", "gene_b", "label"]]
+    rows = rows.reset_index(drop=True)
+    rng = np.random.default_rng(0)
+    arms = {
+        name: {"label": label, "parent": parent, "config": "", "states": {},
+               "scores": name + "_seed{seed}"}
+        for name, label, parent in (("good", "Reads the label", None),
+                                    ("noise", "Reads nothing", "good"))
+    }  # fmt: skip
+    arms["good"]["frozen_scores"] = "good_frozen_seed{seed}"
+    config = {
+        "output_root": str(tmp_path), "runs": str(tmp_path / "runs"), "seeds": [0, 1],
+        "arms": arms, "reference": "good", "bootstrap": {"repeats": 50, "seed": 0},
+        "split": str(tmp_path / "split.json"),
+    }  # fmt: skip
+    lines = sorted(set(rows["model_id"]))
+    pd.DataFrame({"model_id": lines, "group": [
+        "without_geneeffect" if m == "test0" else "with_geneeffect" for m in lines
+    ]}).to_csv(tmp_path / "split.csv", index=False)  # fmt: skip
+    history = [{"epoch": e, "train_loss": 1.0 / e, "val_four_metric_mean": 0.1 * e,
+                **{f"val_{m}": 0.1 * e for m in diagnostics.METRICS}}
+               for e in (1, 2)]  # fmt: skip
+    for run in ("good", "noise", "good_frozen"):
+        for seed in (0, 1):
+            folder = tmp_path / "runs" / f"{run}_seed{seed}"
+            (folder / "scores").mkdir(parents=True)
+            base = rows["label"] if run.startswith("good") else 0 * rows["label"]
+            for file in (f for files in report.INPUTS.values() for f in files):
+                own = file == "embedding"
+                score = base * own + 0.01 * rng.normal(size=len(rows))
+                table = rows[KEYS].assign(score=score).drop_duplicates(KEYS)
+                if run == "good_frozen":  # a validation-only run scores no test row
+                    table = table[~table["model_id"].str.startswith("test")]
+                table.to_parquet(folder / "scores" / f"{file}.parquet", index=False)
+            phases = [{"phase": "frozen", "geneeffect_weight": None, "history": history,
+                       "seconds": 60.0}]  # fmt: skip
+            if run != "good_frozen":
+                phases.append(phases[0] | {"phase": "trained further",
+                                           "geneeffect_weight": 1.0})  # fmt: skip
+            (folder / "metrics.json").write_text(json.dumps({
+                "phases": phases, "chosen_phase": len(phases) - 1,
+                "stage_one_history": [{"stop_loss": 1.0}, {"stop_loss": 0.4}],
+                "stage_one": {"val": {"lines": 2, "rmse": 0.2}},
+            }))  # fmt: skip
+    base = tmp_path / "arm_diagnostics" / "one"
+    folder = base / "good_seed0"
+    folder.mkdir(parents=True)
+    rows.to_parquet(folder / "rows.parquet", index=False)
+    (folder / "record.json").write_text(json.dumps({"missing": {"frozen": "f.pt"}}))
+    for name in report.DIAGNOSTICS:
+        (folder / f"{name}.csv").write_text("\n")
+    pd.DataFrame({"state": ["joint"] * 2, "group": ["fusion.scale", "all shared"],
+                  "cosine": [-0.2, 0.1], "norm_ratio": [3.0, 2.0]}).to_csv(
+        folder / "gradients.csv", index=False)  # fmt: skip
+    return config, rows
+
+
+def test_the_report_reads_the_score_files_and_keeps_test_out_of_a_frozen_row(tmp_path):
+    import pandas as pd
+
+    config, rows = report_world(tmp_path)
+    out = report.run(config, "one", workers=1)
+    sl = pd.read_csv(out / "tables" / "sl.csv")
+    value = sl.set_index(["arm", "input", "stratum", "side"])[report.MEAN_OF_FOUR]
+    # the arm that reads the label is right on its own input alone
+    assert value["good", "matched", "all", "test"] > 0.95
+    assert value["good", "mean_input", "all", "test"] < 0.7
+    assert value["good", "matched", "all", "test"] > value["noise", "matched", "all",
+                                                           "test"] + 0.2  # fmt: skip
+    # the frozen row has the lines that its run scored: no test line
+    sides = set(sl.loc[sl["arm"] == "good@frozen", "side"])
+    assert sides == {"train", "val"}
+    lines = sl.set_index(["arm", "input", "stratum", "side"])["lines"]
+    assert lines["good", "matched", "all", "test_without_geneeffect"] == 1
+    gaps = pd.read_csv(out / "tables" / "sl_contrasts.csv")
+    one = gaps[(gaps["arm"] == "noise") & (gaps["minus_arm"] == "good")
+               & (gaps["side"] == "test") & (gaps["stratum"] == "all")
+               & (gaps["minus_input"] == "matched")].iloc[0]  # fmt: skip
+    assert one["high"] < 0 and one["low"] <= one["difference"] <= one["high"]
+    cross = pd.read_csv(out / "tables" / "cross_line.csv")
+    assert set(cross["split"]) <= {"train", "val", "test"} and len(cross)
+    replay = pd.read_csv(out / "tables" / "replay.csv")
+    assert (replay["largest_difference"] == 0).all() and len(replay) == 4
+    missing = pd.read_csv(out / "tables" / "missing.csv")
+    assert ("good", 0, "frozen") in set(zip(missing["arm"], missing["seed"],
+                                           missing["state"]))  # fmt: skip
+    assert (missing["state"] == "every state").sum() == 3
+    gradients = pd.read_csv(out / "tables" / "gradients.csv")
+    assert set(gradients["measure"]) == {"cosine", "norm_ratio"}
+    text = (out / "report.md").read_text()
+    assert "Reads the label, frozen SL state" in text and "Table 1." in text
+    assert (out / "figures" / "sl.svg").exists()
+    assert (out / "figures" / "gradient_cosine.svg").exists()
