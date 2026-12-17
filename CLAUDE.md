@@ -11,8 +11,10 @@ other line data **context inputs**. Name models by function, with code labels on
 - Research decisions follow `docs/01-blueprint.md` §3, `docs/03-geneeffect-protocol.md`
   §5 or `docs/04-sl-ranking-protocol.md` §3. Read the relevant `docs/data/` card before
   using a dataset. Check the split revision before comparing results.
-- See README for the default and CM-MIS status. For prior decisions, use
-  `uv run python -m src.experiments.registry show §25` or `search`. Results and
+- See README for the default and CM-MIS status. Before you plan or run an experiment,
+  search the registry (`results/registry.sqlite`):
+  `uv run python -m src.experiments.registry search "<topic>" --json`,
+  then `show` or `compare §N`. Results and
   `docs/specs/` are local. Keep decisions with people. Never gate runs on model quality.
 - One null run does not close a route. Diagnose it first. Choose losses by rationale.
   Limit a new objective question to two arms at three seeds. No new mining or OHEM.
