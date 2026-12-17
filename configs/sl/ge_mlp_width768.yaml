@@ -1,7 +1,7 @@
 # Representation studies, §1.2.4 (docs/specs/2026-12-15-geneeffect-readout-design.md):
 # Stack-Large LoRA (configs/sl/cm_mis.yaml) in which the shared width of u, h and V is 768; every inner width stays.
 # Direct comparison: ge_mlp. No other value differs from its config.
-# Before a launch, set `fusion`, `fusion_hidden`, `target` and `parent` to the model chosen in §1.2.3.
+# The parent has the adapter and the full target. The §1.2.3 runs started at the same time; if they select another target, set `target` and `parent` and run again.
 # hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 configs/sl/ge_mlp_width768.yaml
 kind: sl_embedding
 seed: 0

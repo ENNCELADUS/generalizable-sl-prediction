@@ -1207,12 +1207,12 @@ run id is `<config stem>_seed<N>`. A run takes one GPU and keeps its states in `
 | §1.2.1 | `ge_mlp` | MLP GeneEffect readout | `stack_lora` |
 | §1.2.2 | `ge_mlp_multiplicative` | Multiplicative fusion | `ge_mlp` |
 | §1.2.2 | `ge_mlp_film` | FiLM fusion | `ge_mlp` |
-| §1.2.3 | `ge_mlp_residual` | Residual GeneEffect target | The fusion chosen in §1.2.2 |
-| §1.2.3 | `ge_mlp_mean_residual` | Mean and residual readouts | The fusion chosen in §1.2.2 |
+| §1.2.3 | `ge_mlp_residual` | Residual GeneEffect target | `ge_mlp` (the adapter, chosen in §1.2.2) |
+| §1.2.3 | `ge_mlp_mean_residual` | Mean and residual readouts | `ge_mlp` (the adapter, chosen in §1.2.2) |
 | §1.2.4 | `ge_mlp_width512` | Shared width 512 | The model chosen in §1.2.3 |
 | §1.2.4 | `ge_mlp_width768` | Shared width 768 | The model chosen in §1.2.3 |
 
-Set the chosen fusion and target in the configs of §1.2.3 and §1.2.4 before their launch. Run the two halves of a
+The configs of §1.2.4 have the full target. If §1.2.3 selects another target, set `target` and `parent` in them and run them again. Run the two halves of a
 question on the two containers. The same list with `--shard 0/2` and `--shard 1/2` gives each container half of the
 runs.
 

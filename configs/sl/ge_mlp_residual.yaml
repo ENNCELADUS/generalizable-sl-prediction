@@ -1,7 +1,7 @@
 # Representation studies, §1.2.3 (docs/specs/2026-12-15-geneeffect-readout-design.md):
 # Stack-Large LoRA (configs/sl/cm_mis.yaml) in which the readout is trained on GeneEffect less the gene's fit mean.
 # Direct comparison: ge_mlp. No other value differs from its config.
-# Before a launch, set `fusion`, `fusion_hidden` and `parent` to the fusion chosen in §1.2.2.
+# The fusion is the adapter: on validation it was above the multiplicative fusion and FiLM at each of three seeds (§1.2.2).
 # hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 configs/sl/ge_mlp_residual.yaml
 kind: sl_embedding
 seed: 0
