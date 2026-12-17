@@ -74,6 +74,10 @@ STRATA = ("all", "seen", "new_pair")
 SIDES = ("train", "val", "test", "test_without_geneeffect")
 VALUES = [*METRICS, MEAN_OF_FOUR]
 TOP_K = 20
+#: the names of the figures
+SHOWN = {"seen": "Seen pairs", "new_pair": "New pairs", "matched": "matched line",
+         "mean_input": "mean input", "other_line": "another line",
+         "train": "Training lines", "val": "Validation", "test": "Test"}  # fmt: skip
 #: the suffix of the row of an arm at its frozen state (``arms.<arm>.frozen_scores``)
 FROZEN = "@frozen"
 #: the key columns of each file of the diagnostics
@@ -607,13 +611,15 @@ def write_figures(
     cross = cross[(cross["input"] == "matched") & (cross["stratum"] == "all")]
     cross = cross.rename(columns={"ordering": "mean", "ordering_least": "least",
                                   "ordering_most": "most"})  # fmt: skip
+    cross = cross.assign(split=cross["split"].map(SHOWN))
     rows(cross, "split", "Cross-line ordering of pairs with different labels",
          "Share ordered right (0.5: no information)", "cross_line.svg",
-         ["train", "val", "test"])  # fmt: skip
+         [SHOWN[k] for k in ("train", "val", "test")])  # fmt: skip
     sl = tables["sl"]
     for side in ("val", "test"):
         part = sl[(sl["side"] == side) & (sl["stratum"] != "all")]
-        part = part.assign(cell=part["stratum"] + ", " + part["input"],
+        cell = part["stratum"].map(SHOWN) + ", " + part["input"].map(SHOWN)
+        part = part.assign(cell=cell,
                            mean=part[MEAN_OF_FOUR], least=part[MEAN_OF_FOUR],
                            most=part[MEAN_OF_FOUR])  # fmt: skip
         rows(part, "cell", f"SL on seen and new pairs by input, {side}",
