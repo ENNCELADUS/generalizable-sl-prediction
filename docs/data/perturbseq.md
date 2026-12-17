@@ -5,8 +5,10 @@
 `src/data/builders/perturbseq_readers.py`. **Output (H20 only):** `data/perturbseq/v1/`. Commands: `hpc/README.md`
 ("Perturb-seq collection").
 
-Public genetic Perturb-seq data (CRISPRi, CRISPRa, CRISPR cutting, Cas13d) in one form, for the SL work. No
-training code reads it. The Perturb-seq probe (`src/experiments/sl/perturbseq_probe.py`) reads `responses/`.
+Public genetic Perturb-seq data (CRISPRi, CRISPRa, CRISPR cutting, Cas13d) in one form, for the SL work. The
+Perturb-seq probe (`src/experiments/sl/perturbseq_probe.py`) reads `responses/`. The unified SL multitask study
+(`src/experiments/sl/unified_response.py`) reads the single-gene loss-of-function responses of `responses/` as a
+training target, from the manifest `unified_response/` that it builds once. The manifest of 2026-12-17 holds 54,244 profiles (48,885 for the fit, 5,359 of the held targets) of 17,323 targets in 22 lines and 17 source groups; the 64 components hold 73.6% of the variance of the shrunk fit responses.
 
 ## Layout
 

@@ -1230,6 +1230,67 @@ PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding
   --seed 0 --run-id stack_lora_seed0_replay --validation-only --keep-states
 ```
 
+### Unified SL multitask study (roadmap §1.3.1)
+
+`sl-unified` trains SL ranking with GeneEffect and the measured Perturb-seq response from the first update
+(`src/experiments/sl/unified.py`; no frozen phase and no checkpoint of another run). Each of the 24 configs
+`configs/sl/unified_<arm>.yaml` is the default model (`base: configs/sl/cm_mis.yaml`) with one arm. P is the target of
+64 response components and H the response on 2,000 variable genes.
+
+| Arms | Model | Losses |
+|---|---|---|
+| `u0`, `u1`, `u2p`, `u2h` | One shared adapter | SL; SL and GeneEffect; the three tasks |
+| `u3`, `u4p`, `u4h` | A private adapter for each task | SL and GeneEffect; the three tasks |
+| `g0` | The score of the gene vectors alone (no encoder) | SL |
+| `g1`, `g3p`, `g3h` | The gene-vector score plus a bounded change from each branch | SL and GeneEffect; the three tasks |
+| `g2`, `g4p`, `g4h` | The same with a gate on each branch | SL and GeneEffect; the three tasks |
+| `g5p`, `g5h` | `g4` with the branches read without a gradient from SL | The three tasks |
+| `gc` | The model of `g4` | SL alone: no decoder and no auxiliary batch |
+| `gnp`, `gnh` | `u2` with GradNorm task weights | The three tasks |
+| `fm1`, `fm2p`, `fm2h`, `fm3p`, `fm3h` | `u1` or `u2` with ForkMerge | Two or three branches of 200 updates, merged on validation |
+
+The response targets are built once on a CPU and never written again. Every run with a response loss checks their
+digests (`record.json`), and their split must be the run's split. The manifest of 2026-12-17 holds 54,244 profiles (48,885 for the fit, 5,359 of the held targets) of 17,323 targets in 22 lines and 17 source groups; the 64 components hold 73.6% of the variance of the shrunk fit responses. The build took 28 minutes and 155 GiB of host memory at most.
+
+```bash
+hpc/run.sh sl-unified-response configs/sl/cm_mis.yaml --out data/perturbseq/v1/unified_response
+```
+
+A run writes `outputs/sl/unified/<run id>/`: `run_manifest.json` (the digests of the config, the inputs and the
+weights as built, with the code revision of the first start), `states/initial.pt`, `resume.pt` (the state after each check of 200 updates), `best.pt`, `scores/`,
+`predictions.parquet` (an arm with GeneEffect) and `metrics.json`. A run that stopped goes on from `resume.pt` under
+the same digests. `--smoke N` checks the code path with two checks of `N` updates under `outputs/sl/unified_smoke/`.
+
+```bash
+PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-unified configs/sl/unified_fm3h.yaml \
+  --run-id unified_fm3h_smoke --smoke 10
+```
+
+`configs/sl/unified_queue.txt` holds the 24 configs in the launch order. The same list with `--shard 0/2` on one
+container and `--shard 1/2` on the other gives each 12 runs for a seed, four at a time. A failed run does not stop
+the queue; the same command again passes over the finished runs and goes on with the others.
+
+Measured on the H20 with four runs in each container (2026-12-17, 20 updates in each check): a run takes 56 GiB of
+GPU memory and 23 GiB of host memory at most (19 GiB of GPU memory with SL alone), and 9 minutes for the load and the
+scoring.
+
+| Run | Updates in a second | Time of 30 checks |
+|---|---|---|
+| SL alone with the encoder (`u0`, `gc`) | 5.0 | 0.5 h |
+| SL and GeneEffect | 1.4 | 1.4 h |
+| The three tasks | 1.2 | 1.6 h |
+| ForkMerge with three branches (`fm3p`, `fm3h`) | 2.6 (branch updates) | 2.5 h |
+
+`g0` takes 10 minutes. A run stops before 30 checks after five checks without a better validation score. The 12 runs
+of a seed in one container are at most 20 GPU hours, so a seed takes 5 hours at most and the three seeds 15 hours.
+
+```bash
+for s in 0 1 2; do
+  PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --shard 0/2 --seed "$s" \
+    $(cat configs/sl/unified_queue.txt)
+done
+```
+
 ### Perturb-seq probe
 
 `sl-stage-one-vectors` runs stage one alone of an `sl-embedding` config (the same seed and draws as a full run) and
