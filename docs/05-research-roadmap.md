@@ -24,9 +24,12 @@ fixed during SL training. The split has 76 training, 17 validation and 20 test l
 - [x] Compare the sum with ridge and MLP readers of frozen stage-one V. They read the lines equally, because the line part of V is in the sum direction only. The basal state h(c) holds more line information than V shows.
 
 - [x] Implement the readouts, fusions, targets and widths of the four comparisons as one config each ([HPC guide](../hpc/README.md#representation-studies-roadmap-12)). Each run keeps the model as built, after stage one and after stage two.
-- [x] Diagnose why the MLP readout, the multiplicative fusion and FiLM rank SL below the default ([arm diagnostics](../src/experiments/sl/arm_diagnostics.py), seeds 0–2): SL on seen and new pairs, cross-line ordering, replacement of the basal input, gradient directions, and the gene, line and interaction parts of V. The two fusions overfit to the 76 SL training lines: with the modulation layer set to zero their validation SL returns to the level of the adapter. The MLP readout changes V in stage one (lower rank and pair geometry); this is supported, not verified. Two joint-training arms of the MLP readout with the adapter (SL loss alone, and GE weight 0.1) give the same SL as the weight 1, thus gradient interference is not the cause. No model orders a pair correctly across held-out lines.
+- [x] **1.2.1 Readout.** Compare sum, linear and shared MLP on 974 GeneEffect (GE) fit lines at seeds 0–2. The MLP leads sum on frozen validation SL but trails after joint training. Its lower stage-one effective rank and changed pair geometry do not establish a loss of transferable information.
+- [x] **1.2.2 Fusion.** Compare the adapter, multiplicative fusion and FiLM with the shared MLP. Keep the adapter for the target comparison. The default remains sum with the adapter. Validation four-metric means across seeds 0–2 were 0.534 for sum, 0.533 for linear and 0.514, 0.495 and 0.476 for the MLP with the adapter, multiplicative fusion and FiLM respectively.
+- [x] **Joint training and modulation.** [Checkpoint and score diagnostics](../src/experiments/sl/arm_diagnostics.py) show no clear recovery when the adapter MLP uses SL alone or GE weight 0.1. The other fusions gain from basal data on training lines and lose on held-out lines. Removing FiLM scale recovers most of the validation loss. Cross-line ordering stays near chance on held-out lines.
+- [x] **Pair transfer.** All three MLP variants trail the default on seen test pairs. On study-specific new pairs they trail on validation (6 lines) and lead on test (7 lines). Omitting one validation line changes the sign for the adapter MLP. On the 7 eligible test lines this MLP also leads sum slightly on all pairs, so line coverage matters. See registry record `sl_representation_arm_diagnostics`. Only validation informs selection.
 
-Run the four comparisons in sequence. Reuse the reference in each row. Keep the SL pair head, CM-MIS and the ranking loss fixed. The matrix has nine distinct configurations including the baseline.
+Keep the SL pair head, CM-MIS and the ranking loss fixed. Train the SL head on frozen representations, then fine-tune jointly. The four comparisons share references and cover nine distinct configurations before the two joint loss controls.
 
 | Question | Reference | Two new arms |
 |---|---|---|
@@ -35,9 +38,13 @@ Run the four comparisons in sequence. Reuse the reference in each row. Keep the 
 | 1.2.3 Does predicting line deviations help? | C0 · Selected B fusion with full GE | C1 · Residual GE and C2 · separate mean and residual heads |
 | 1.2.4 Does more width help? | D0 · Selected C model at 256 dimensions | D1 · 512 and D2 · 768 dimensions |
 
-- [ ] Train each new arm on 974 GE fit lines. Train the SL head with the encoder frozen, then fine-tune jointly. Use validation for model choices. The runs of 1.2.1 and 1.2.2 are finished at seeds 0–2. On validation (four-metric mean of three seeds) the default is 0.534, the linear readout 0.533, the MLP readout with the adapter 0.514, with the multiplicative fusion 0.495 and with FiLM 0.476. The fusion for 1.2.3 is the adapter. The runs of 1.2.3 and 1.2.4 started on 2026-12-17 at seeds 0–2; the 1.2.4 runs use the full GE target.
-- [ ] For the arms of 1.2.3 and 1.2.4, report SL on unseen lines and unseen pairs, cross-line ordering and the effect of replacing the basal input. Compare gradient directions and the variance and effective rank of the gene, line and interaction terms at each saved state. Add one entry for each arm to `configs/sl/arm_diagnostics.yaml`.
-- [ ] Retain A0 and A2 for §1.3. Use a matched GE-only control for any other backbone.
+- [x] Launch the §1.2.3 and §1.2.4 comparisons for seeds 0–2 on 2026-12-17.
+- [ ] **1.2.3 GE targets.** Compare full GE with residual GE and separate mean and residual heads on the adapter MLP. Record the validation choice.
+- [ ] **1.2.4 Width.** Compare 256, 512 and 768 dimensions at the same GE target. The initial width runs use full GE. If §1.2.3 selects a different target, keep the full GE comparison separate and match the selected target across widths.
+- [ ] Apply the same diagnostics to §1.2.3 and §1.2.4. Report SL on all pairs and study-specific new pairs, input controls, cross-line ordering, gradient directions, variance and effective rank. Compare the same saved states on the same rows.
+- [ ] Check pair transfer within the training data. Separate pairs unseen in the same study from pairs unseen across all studies. Report eligible lines, studies, screens and positives. Check sensitivity to each line and study. Keep the [selection rules](04-sl-ranking-protocol.md#3-rules) fixed.
+- [ ] **Proposed follow-up on gene representations.** Compare the adapter MLP at the sum model’s selected stage-one epoch for each seed. Separately test freezing the gene encoder during GE training. Check both frozen and joint SL before attributing the gap to rank.
+- [ ] Retain sum and MLP with the adapter for §1.3. Use a matched GE-only control for any other backbone.
 
 ### 1.3 Does dual-task learning improve SL ranking?
 
@@ -46,7 +53,7 @@ Run the four comparisons in sequence. Reuse the reference in each row. Keep the 
 - [ ] Train separate GeneEffect and response heads on V(g,c). Retain all GeneEffect fit lines.
 - [ ] Train the SL head on the frozen encoder, then fine-tune with all three tasks.
 - [ ] Compare the sum and MLP with and without response supervision on held-out lines and unseen pairs.
-- [ ] Compare fixed loss weights, GradNorm and ForkMerge. Report SL ranking and training cost for each. On the MLP readout with the adapter, the GE weights 0, 0.1 and 1 of joint training give the same SL; the SL and GE gradients oppose each other only in the LoRA weights of the sum and linear readouts.
+- [ ] Compare fixed loss weights, GradNorm and ForkMerge. Report SL ranking and training cost for each. Measure the response gradients directly. The opposing GE and SL gradients in the sum and linear LoRA weights do not establish harmful interference with response supervision.
 - [ ] Search the ForkMerge merge weight on the validation lines at each merge, as the paper does. Test lines choose nothing.
 - [ ] Compare the 64 denoised PCs with the 2,000 HVGs on the same profiles. Compare the global and PertAdapt adaptive losses on the same HVG panel.
 - [ ] Test shared response embeddings as gene inputs in a separate comparison.
