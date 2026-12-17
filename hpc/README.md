@@ -1371,7 +1371,24 @@ CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-arm-diagnostics configs/sl/arm_diagnostics.
 hpc/run.sh sl-arm-diagnostics-report configs/sl/arm_diagnostics.yaml --run-id arm_diagnostics
 ```
 
-### Feasibility of the unseen-pair benchmark
+### Pooled SL scores (Table II)
+
+Run on CPU from a clean checkout. Use a new output directory. The scorer checks
+the archived row digest under `arm_diagnostics/arm_diagnostics/stack_lora_seed0`,
+the split and each run identity. It needs the original `embedding` folders for
+the 11 models in [the scorer](../src/experiments/sl/pooled_pairs.py) at seeds 0–2.
+Use the original line-specific predictions. Training and Table I selection do not change.
+
+```bash
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.pooled_pairs \
+    --root outputs/sl --out outputs/sl/pooled_pairs/v1
+```
+
+Check `manifest.json` for completion. The run writes the observation masks,
+coverage by pool and screen, seed scores, means, sample SDs and paired AUROC
+intervals. See [pool definitions](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
+
+### Deferred pair-holdout feasibility study
 
 CPU only, about 18 minutes. It reads the labels and the SL split and changes neither. It writes the pair overlap of
 studies and lines, the line-reassignment paths, the pair-holdout counts for seeds 0 to 9 and the random-score spread
