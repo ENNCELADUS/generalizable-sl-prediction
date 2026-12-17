@@ -50,7 +50,7 @@ Keep the SL pair head, CM-MIS and the ranking loss fixed. Train the SL head on f
 ### 1.3 Does dual-task learning improve SL ranking?
 
 - [x] Select two initial response targets for separate runs. Use 64 denoised response PCs or expression changes for 2,000 highly variable genes (HVGs).
-- [ ] Check coverage on the shared training profiles. The probe supported 64 PCs in 11 of 30 strata and 128 PCs in 6. It did not test 256 PCs.
+- [x] Check coverage on the shared training profiles. The pooled fit profiles of the unified study (48,885 profiles in 22 lines) support 64 PCs and 2,000 HVGs. The probe supported 64 PCs in 11 of 30 strata and 128 PCs in 6. It did not test 256 PCs.
 #### 1.3.1 Can SL use auxiliary supervision from the first update?
 
 The unified training design (`docs/specs/2026-12-17-unified-sl-multitask-design.md`, local) fixes the comparisons before launch. No arm waits for another model to win. P and H denote the PC and HVG targets above.
