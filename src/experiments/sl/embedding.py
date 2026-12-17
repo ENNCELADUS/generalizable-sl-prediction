@@ -285,9 +285,10 @@ With the section, a gene without a vector or without a fit value has no target, 
 readout and a fusion other than the adapter start from streams of their own (every
 other layer starts as in the adapter model with the sum readout under the same seed),
 and the run keeps its states (``states/``: ``initial.pt``, ``stage_one.pt`` before any
-SL update, and ``whole_model.pt``, the best whole-model state, when the frozen phase
-is chosen) and ``geneeffect_statistics.npz`` (the genes, ``m_g``, the number of fit
-values of each gene and the four scales). ``--keep-states`` keeps the states of a
+SL update, ``frozen.pt``, the best state of the frozen phase, and ``whole_model.pt``,
+the best whole-model state, when the frozen phase is chosen) and
+``geneeffect_statistics.npz`` (the genes, ``m_g``, the number of fit values of each
+gene and the four scales). ``--keep-states`` keeps the states of a
 run without the section. The section needs ``line_term``, ``alignment``,
 ``model.pair_features``, ``model.knowledge_context``, ``model.mean_token_fusion``
 and ``stage_one.basal_part`` null.
@@ -3166,12 +3167,33 @@ def part_generator(seed: int, part: int) -> torch.Generator:
     return torch.Generator().manual_seed(seed + 1_000_003 * part)
 
 
+def start_state(run_dir: Path, config: Mapping[str, Any]) -> dict[str, Any]:
+    """The kept state of the finished run ``run_dir`` that a run starts from
+    (``train``): ``state`` and ``weights`` of its ``states/frozen.pt`` (the run trains
+    its whole-model phases alone) or, without that file, of its ``states/stage_one.pt``
+    (the run trains stage two alone), and that run's ``metrics``, which hold the
+    histories of the parts the run does not train. The two configs may differ in
+    ``stage_two.geneeffect_weights`` alone."""
+
+    def fixed(of: Mapping[str, Any]) -> dict[str, Any]:
+        two = {k: v for k, v in of["stage_two"].items() if k != "geneeffect_weights"}
+        return {**of, "stage_two": two}
+
+    state = "frozen" if (run_dir / "states" / "frozen.pt").exists() else "stage_one"
+    kept = torch.load(run_dir / "states" / f"{state}.pt", map_location="cpu")
+    if fixed(kept["config"]) != fixed(jsonable(config)):
+        raise ValueError(f"{run_dir}: {state}.pt was trained with another config")
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    return {"state": state, "weights": kept["weights"], "metrics": metrics}
+
+
 def train(
     model: GeneLineModel,
     data: Data,
     config: Mapping[str, Any],
     validation_only: bool = False,
     states_dir: Path | None = None,
+    start: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Stage one (in two parts with a knowledge context that trains after the
     backbone: the model without the form, then the context token map and the form
@@ -3183,9 +3205,12 @@ def train(
     term is 0), and no line-term phase follows. With ``validation_only``, the scores
     and the controls are of the rows of ``scored_rows`` alone (no line term).
     ``states_dir``: the run keeps there the model as built (``initial.pt``), after
-    stage one and before any SL update (``stage_one.pt``) and, when the frozen
-    phase is chosen, the best state of the first whole-model phase
-    (``whole_model.pt``), each as ``best.pt``."""
+    stage one and before any SL update (``stage_one.pt``), the best state of the
+    frozen phase (``frozen.pt``) and, when the frozen phase is chosen, the best state
+    of the first whole-model phase (``whole_model.pt``), each as ``best.pt``.
+    ``start`` (``start_state``): the kept state of another run in place of the parts
+    before it, which do not train and are not kept again; a part of its own
+    generator draws as in a run without ``start``."""
     seed = int(config["seed"])
 
     def generator(part: int) -> torch.Generator:
@@ -3197,7 +3222,8 @@ def train(
             torch.save({"weights": weights, "config": jsonable(config)},
                        states_dir / f"{name}.pt")  # fmt: skip
 
-    keep("initial", model.state_dict())
+    if start is None:
+        keep("initial", model.state_dict())
 
     term = config["line_term"]
     joint = term is not None and term["joint"]
@@ -3209,20 +3235,27 @@ def train(
         if id(p) not in {id(q) for q in model.head_parameters()}
     ]  # fmt: skip
     later = {id(p) for p in second}
-    stage_one = fit_dependency(
-        model, data, config, generator(0),
-        [p for p in model.backbone() if id(p) not in later],
-    )  # fmt: skip
-    # the basal read alone, on the gene vectors that the backbone's part left
     basal_history, part = None, config["stage_one"]["basal_part"]
-    if part is not None:
+    knowledge_history = None
+    if start is not None:
+        model.load_state_dict(start["weights"])
+        stage_one, basal_history, knowledge_history = (
+            start["metrics"][k]
+            for k in ("stage_one_history", "basal_history", "knowledge_history")
+        )
+    else:
+        stage_one = fit_dependency(
+            model, data, config, generator(0),
+            [p for p in model.backbone() if id(p) not in later],
+        )  # fmt: skip
+    # the basal read alone, on the gene vectors that the backbone's part left
+    if part is not None and start is None:
         basal_history = fit_dependency(
             model, data, config, generator(7),
             [p for p in model.basal_parameters() if id(p) not in later],
             learning_rate=float(part["learning_rate"]),
         )  # fmt: skip
-    knowledge_history = None
-    if second:
+    if second and start is None:
         knowledge_history = fit_dependency(
             model, data, config, generator(1), second,
             float(knowledge["weight_decay"]),
@@ -3230,16 +3263,27 @@ def train(
     encoder = None if data.live is None else {"pretrained": live_record(model, data)}
     digest = weights_digest(model.backbone())
     log.info("stage-one weights: sha256 %s", digest)
-    keep("stage_one", model.state_dict())
+    if start is None:
+        keep("stage_one", model.state_dict())
+    elif digest != start["metrics"]["stage_one_digest"]:
+        raise ValueError(
+            "the kept state does not hold the stage-one weights of its run"
+        )
     if data.tracker is not None:
         data.tracker.summary({"stage_one_digest": digest})
     phases, record = [], {}
-    frozen, score, history = fit_pairs(
-        model, data, pairs, config, generator(2), None, False, record
-    )
-    model.load_state_dict(frozen)
-    phases.append({"phase": "frozen", "geneeffect_weight": None,
-                   f"val_{SELECT}": score, "history": history, **record})  # fmt: skip
+    if start is not None and start["state"] == "frozen":
+        frozen = start["weights"]
+        phases.append(start["metrics"]["phases"][0])
+    else:
+        frozen, score, history = fit_pairs(
+            model, data, pairs, config, generator(2), None, False, record
+        )
+        model.load_state_dict(frozen)
+        phases.append({"phase": "frozen", "geneeffect_weight": None,
+                       f"val_{SELECT}": score, "history": history,
+                       **record})  # fmt: skip
+        keep("frozen", frozen)
     states = [frozen]
     weights = config["stage_two"]["geneeffect_weights"]
     for phase, weight in enumerate(weights):
@@ -4266,6 +4310,7 @@ def run(
     wandb: str | None = None,
     group: str | None = None,
     keep_states: bool = False,
+    start: Path | None = None,
 ) -> Path:
     """One run. With ``validation_only`` (a run of a search) no test row is scored:
     the scores, controls and SL metrics are of the training and validation lines
@@ -4274,12 +4319,14 @@ def run(
     ``score_test`` scores its ``best.pt`` on test later. The run's ``Tracker`` writes
     ``telemetry/`` (and with ``wandb``, a W&B run of that project in ``group``). With
     ``keep_states`` or the config's ``model.representation``, the run keeps its
-    states (``train``)."""
+    states (``train``). ``start``: the finished run whose kept state the run starts
+    from (``start_state``)."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
         raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
     if validation_only and config["line_term"] is not None:
         raise ValueError("a validation-only run has no line term")
+    source = None if start is None else start_state(start, config)
     run_dir.mkdir(parents=True, exist_ok=True)
     bind(run_dir, config)
     started = time.monotonic()
@@ -4299,8 +4346,9 @@ def run(
     data.tracker = Tracker(run_dir, run_id, config, wandb, group)
     try:
         result = train(
-            model, data, config, validation_only, run_dir / "states" if kept else None
-        )
+            model, data, config, validation_only,
+            run_dir / "states" if kept else None, source,
+        )  # fmt: skip
     except BaseException:
         data.tracker.close(failed=True)
         raise
@@ -4399,7 +4447,7 @@ def run(
         ],
         "score_values": result["score_values"],
         "resources": resources(started, device),
-        "provenance": provenance(config),
+        "provenance": provenance(config) | {"start": start and str(start)},
         "stage_one_digest": result["stage_one_digest"],
         "parameters": parameter_counts(model),
     }
@@ -4802,6 +4850,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--keep-states", action="store_true",
         help="keep the model as built, after stage one and the best whole-model state",
     )  # fmt: skip
+    parser.add_argument(
+        "--start", type=Path, metavar="RUN_DIR",
+        help="start from the kept state of this finished run (states/frozen.pt, or "
+        "without it states/stage_one.pt): the parts before it do not train",
+    )  # fmt: skip
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
@@ -4814,7 +4867,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         out = run(
             config, args.run_id, args.device, args.validation_only, args.wandb,
-            args.wandb_group, args.keep_states,
+            args.wandb_group, args.keep_states, args.start,
         )  # fmt: skip
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0

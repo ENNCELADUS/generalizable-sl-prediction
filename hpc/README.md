@@ -1198,8 +1198,8 @@ done
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
 run id is `<config stem>_seed<N>`. A run takes one GPU and keeps its states in `states/` (`initial.pt`,
-`stage_one.pt`, and `whole_model.pt` when the frozen phase is chosen) and its target statistics in
-`geneeffect_statistics.npz`.
+`stage_one.pt`, `frozen.pt`, and `whole_model.pt` when the frozen phase is chosen) and its target statistics in
+`geneeffect_statistics.npz`. The runs of §1.2.1 to §1.2.4 were made before `frozen.pt` was kept.
 
 | Question | Config | Change | Direct comparison |
 |---|---|---|---|
@@ -1277,6 +1277,37 @@ for i in 0 1 2 3 4 5 6 7; do
 done; wait
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-representation-audit configs/sl/representation_audit.yaml \
   --run-id stack_lora_seed0_float32 --device cuda --steps sl,report
+```
+
+### Diagnostics of the representation arms
+
+These commands find why the learned readouts and fusions of §1.2 rank SL pairs worse than Stack-Large LoRA
+(`configs/sl/arm_diagnostics.yaml`). No stage one trains again.
+
+1. `sl-embedding --start RUN_DIR` starts a run from the kept state of a finished run: `states/frozen.pt`, or without
+   it `states/stage_one.pt`. The two configs can differ in `stage_two.geneeffect_weights` only.
+   `ge_mlp_frozen` trains the frozen phase of `ge_mlp` again (about 3 minutes, no test row). It is valid when
+   `tables/replay.csv` of the report shows no difference from the recorded validation history.
+2. `ge_mlp_joint_sl_only` and `ge_mlp_joint_ge_0p1` train the whole-model phase of `ge_mlp` from that frozen state,
+   with the GeneEffect weight 0 and 0.1. The draws are those of `ge_mlp`. A run takes one GPU and about 60 GB.
+3. `sl-arm-diagnostics` (`src.experiments.sl.arm_diagnostics`) reads the kept states of one arm and seed on the SL
+   training lines and the validation lines. It needs `nnsight`, one GPU and about 60 GB. It encodes no test line.
+4. `sl-arm-diagnostics-report` (`src.experiments.sl.arm_diagnostics_report`, CPU) reads the score files of the runs
+   and the diagnostics. Output: `outputs/sl/arm_diagnostics/<id>/report/` (`report.md`, `tables/`, `figures/`).
+
+```bash
+export PYTHONPATH=data/models/stack/site
+for s in 0 1 2; do
+  CUDA_VISIBLE_DEVICES=$s hpc/run.sh sl-embedding configs/sl/ge_mlp_frozen.yaml --seed $s \
+    --run-id ge_mlp_frozen_seed$s --start outputs/sl/embedding/ge_mlp_seed$s --validation-only &
+done; wait
+for s in 0 1 2; do for arm in ge_mlp_joint_sl_only ge_mlp_joint_ge_0p1; do
+  hpc/run.sh sl-embedding configs/sl/$arm.yaml --seed $s --run-id ${arm}_seed$s \
+    --start outputs/sl/embedding/ge_mlp_frozen_seed$s      # one GPU each: set CUDA_VISIBLE_DEVICES
+done; done
+CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-arm-diagnostics configs/sl/arm_diagnostics.yaml \
+  --run-id arm_diagnostics --arm ge_mlp --seed 0           # each arm of the config at seeds 0, 1 and 2
+hpc/run.sh sl-arm-diagnostics-report configs/sl/arm_diagnostics.yaml --run-id arm_diagnostics
 ```
 
 ## CM-MIS budget search

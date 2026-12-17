@@ -8,6 +8,7 @@
 | Sample stage two with CM-MIS | [sampler](data/cm_mis.py), [loss](training/cm_mis.py), [diagnostics](experiments/sl/cm_mis_monitor.py), [budget search](experiments/sl/cm_mis_search.py) and its [report](experiments/sl/cm_mis_report.py), [run log and W&B](experiments/sl/tracking.py) |
 | Probe measured Perturb-seq responses | [Response sums](data/builders/build_perturbseq_responses.py), [response and noise](experiments/sl/perturbseq_response.py), [stage-one vectors](experiments/sl/stage_one_vectors.py), [probe](experiments/sl/perturbseq_probe.py), [cross-line contrasts](experiments/sl/perturbseq_lines.py), [historical K-562 check](experiments/sl/perturbseq_gi_check.py), [frozen Stack-Large population means](../hpc/stack/embed_perturbseq.py) |
 | Audit the contextual gene representation V(g, c) | [Geometry, two-way parts, gradients and frozen readers](experiments/sl/representation_audit.py), [tables and figures](experiments/sl/representation_audit_report.py) |
+| Diagnose an arm of the representation studies | [Kept states: parts of V, change between states, task gradients, fusion layers](experiments/sl/arm_diagnostics.py), [SL tables from the score files and report](experiments/sl/arm_diagnostics_report.py) |
 | Compare runs | [Seed reports](experiments/sl/late_fusion.py), [registry](experiments/registry/) |
 
 Use module docstrings for details and [the runbook](../hpc/README.md) for commands.
