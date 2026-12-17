@@ -67,7 +67,7 @@ from torch.nn import functional as F
 from src.data.cm_mis import make_cm_mis_loader
 from src.data.io import jsonable, read_json, replace_with, write_json
 from src.experiments.config import read_yaml, require_keys
-from src.experiments.run_dir import assert_bound, bind
+from src.experiments.run_dir import assert_bound, bind, git_revision
 from src.experiments.sl import embedding, unified_response
 from src.experiments.sl.benchmark_baselines import METRICS, sl_metrics
 from src.experiments.sl.conditional import KEYS, write_scores
@@ -868,8 +868,9 @@ def verify(run_dir: Path, config: Mapping[str, Any]) -> None:
 
 def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
     """One run, or the rest of a run that stopped (``resume.pt``). Writes
-    ``run_manifest.json`` (the digests of the config and the inputs; a run goes on
-    only under the same), ``states/initial.pt`` and ``best.pt`` (the weights that
+    ``run_manifest.json`` (the digests of the config, the inputs and the weights as
+    built, and the code revision of the first start; a run goes on only under the
+    same digests), ``states/initial.pt`` and ``best.pt`` (the weights that
     train, as built and as selected), the scores and ``metrics.json``."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
@@ -899,14 +900,15 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "initial_sha256": embedding.weights_digest(
             [p for p in model.parameters() if p.requires_grad]
         ),
-        **embedding.provenance(config),
+        "split_sha256": sha256(Path(config["split"])),
     })  # fmt: skip
     path = run_dir / "run_manifest.json"
     if not path.exists():
-        write_json(path, manifest)
-    elif read_json(path) != manifest:
+        write_json(path, manifest | {"git_revision": git_revision()})
+    first = read_json(path)
+    if {k: v for k, v in first.items() if k != "git_revision"} != manifest:
         raise ValueError(
-            f"{run_dir} was started with other inputs or code ({path}): move it aside"
+            f"{run_dir} was started with other inputs ({path}): move it aside"
         )
     initial = run_dir / "states" / "initial.pt"
     if not initial.exists():
@@ -992,6 +994,8 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
             / 2**20,
         },
         "provenance": manifest | {
+            "git_revision": git_revision(),
+            "first_git_revision": first["git_revision"],
             "best_pt_sha256": sha256(run_dir / "best.pt"),
             "scores_sha256": sha256(run_dir / "scores" / f"{SCORER}.parquet"),
         },
