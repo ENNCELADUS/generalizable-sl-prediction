@@ -24,7 +24,8 @@ by the subset without GeneEffect. End with short findings supported by the table
 
 - Keep copied reports, machine-readable metrics and a self-contained `summary.html`
   in local `results/<run>/`. Include the question, models, provenance, UTC times,
-  source links and results. Use local SVG figures. Check the page in a browser.
+  source links and results. Use local SVG figures. Check that the page renders with the Chrome tool or a
+  headless browser. Do not use `open`.
 - Record benchmark revision, date, status, outcome and the user's decision and
   rationale in `results/_registry/studies.yaml`. Omit unknowns and metric values.
   Run the registry's `update` and `verify` commands. Report failures.
