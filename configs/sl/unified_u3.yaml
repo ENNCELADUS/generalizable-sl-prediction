@@ -1,0 +1,16 @@
+# Unified SL multitask study: SL and GeneEffect, each with a private adapter.
+# hpc/run.sh sl-unified configs/sl/unified_u3.yaml --run-id unified_u3_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: private
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

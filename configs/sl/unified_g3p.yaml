@@ -1,0 +1,16 @@
+# Unified SL multitask study: the gene-vector score plus the GeneEffect and response branches (64 response components).
+# hpc/run.sh sl-unified configs/sl/unified_g3p.yaml --run-id unified_g3p_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: pair
+  tasks: [sl, ge, response]
+  response: pcs
+  branches: [ge, response]
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

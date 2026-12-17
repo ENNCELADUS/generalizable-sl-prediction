@@ -1,0 +1,446 @@
+"""The unified SL multitask study (src/experiments/sl/unified.py,
+src/model/sl_unified.py) on the synthetic world of the embedding tests: the three
+model forms, the task routes, GradNorm, ForkMerge, the restart of a fit and the
+scoring. No test needs Stack's weights or the H20's data."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from src.experiments.sl import embedding, embedding_queue, unified, unified_response
+from src.model.sl_unified import GATE_START
+from tests.experiments.sl.test_embedding import CM_MIS, distinct_world, stage_two
+from tests.experiments.sl.test_live_encoder import live_world
+
+S, G, R = "sl", "ge", "response"
+BASE = stage_two(cm_mis=CM_MIS, max_epochs=2, steps_per_epoch=3)
+BASE = BASE | {
+    "model": BASE["model"] | {"fusion": "adapter"},
+    "cells": BASE["cells"] | {"dropout": 0.0},
+    "alignment": None,
+}
+ORDER = ("fm3p fm3h fm2h fm2p u0 u1 u2p u2h fm1 gnp gnh u3 u4h u4p g4p g4h "
+         "g3p g3h g5h g5p g1 g2 g0 gc").split()  # fmt: skip
+
+
+def arm(form, tasks, response=None, branches=(), **changes) -> dict:
+    return {"form": form, "tasks": tasks, "response": response,
+            "branches": list(branches), "gate": False, "detach": False,
+            "basal": True, "weighting": "sum", "fork": None} | changes  # fmt: skip
+
+
+ARMS = {
+    "u0": arm("shared", [S]),
+    "u2": arm("shared", [S, G, R], "pcs"),
+    "u4": arm("private", [S, G, R], "pcs"),
+    "g0": arm("pair", [S], basal=False),
+    "g3": arm("pair", [S, G, R], "pcs", [G, R]),
+    "g4": arm("pair", [S, G, R], "pcs", [G, R], gate=True),
+    "g5": arm("pair", [S, G, R], "pcs", [G, R], gate=True, detach=True),
+    "gc": arm("pair", [S], None, [G, R], gate=True),
+    "gn": arm("shared", [S, G, R], "pcs", weighting="gradnorm"),
+    "fm3": arm("shared", [S, G, R], "pcs", fork=[[S], [S, G], [S, R]]),
+}
+
+
+def toy_response(data: embedding.Data) -> unified_response.Response:
+    """60 profiles of five outputs in six fit lines with cells and two source
+    groups; every tenth profile is of a held target."""
+    g = torch.Generator().manual_seed(0)
+    fit = data.fit[:6].cpu()
+    return unified_response.Response(
+        line=fit[torch.randint(len(fit), (60,), generator=g)],
+        gene=torch.randint(len(data.genes), (60,), generator=g),
+        group=torch.randint(2, (60,), generator=g),
+        target=torch.randn(60, 5, generator=g),
+        held=torch.arange(60) % 10 == 0,
+        sources=["a", "b"],
+        record={},
+        generator=torch.Generator().manual_seed(5),
+    )
+
+
+def built(name: str, seed: int = 0, **stage):
+    """The config, the data, the model, the pair rows and the response of an arm."""
+    base = BASE | {"seed": seed, "stage_two": BASE["stage_two"] | stage}
+    config = unified.resolve(base, ARMS[name], "unified", "manifest")
+    data = distinct_world()
+    response = toy_response(data) if ARMS[name]["response"] else None
+    torch.manual_seed(seed)
+    model = unified.build(config, data, response)
+    return config, data, model, embedding.pair_rows(data, config), response
+
+
+def randomize(model) -> None:
+    """Values in the layers of the forms that start at zero."""
+    torch.manual_seed(1)
+    for module in (model.private, model.branch, model.fusion, model.gate,
+                   model.correction):  # fmt: skip
+        for parameter in module.parameters():
+            torch.nn.init.normal_(parameter, std=0.3)
+
+
+def grads(loss, model) -> dict[str, bool]:
+    """Whether ``loss`` has a gradient at each parameter."""
+    model.zero_grad(set_to_none=True)
+    loss.backward()
+    return {
+        name: p.grad is not None and bool(p.grad.ne(0).any())
+        for name, p in model.named_parameters()
+    }
+
+
+def first_losses(name: str) -> tuple[dict, object]:
+    config, data, model, pairs, response = built(name)
+    generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
+    batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
+    parts = unified.task_losses(
+        model, data, pairs, config, batch, generators, response,
+        config["unified"]["tasks"],
+    )  # fmt: skip
+    return parts, model
+
+
+# ------------------------------------------------------------------- the configs
+
+
+def test_the_queue_holds_24_strict_configs_and_each_of_72_runs_once(tmp_path):
+    paths = [Path(p) for p in Path("configs/sl/unified_queue.txt").read_text().split()]
+    assert [p.stem for p in paths] == [f"unified_{name}" for name in ORDER]
+    default = embedding.load_config(Path("configs/sl/cm_mis.yaml"))
+    for path in paths:
+        config = unified.load_config(path)
+        # the SL model, its sampler and its rates are the default's
+        for key in ("stage_two", "stage_one", "cells", "eval", "split", "labels"):
+            assert config[key] == default[key]
+        assert config["task"] == "unified"
+        assert (config["encoder"] is None) == (path.stem == "unified_g0")
+    shards = [
+        [job[1] for seed in range(3)
+         for job in embedding_queue.pending(paths, (i, 2), seed)]
+        for i in range(2)
+    ]  # fmt: skip
+    assert len(shards[0]) == len(shards[1]) == 36
+    assert len({*shards[0], *shards[1]}) == 72
+    assert shards[0][:2] == ["unified_fm3p_seed0", "unified_fm2h_seed0"]
+    assert "unified_g4p_seed2" in {*shards[0], *shards[1]}
+    text = Path("configs/sl/unified_u2p.yaml").read_text()
+    for change, message in (
+        (("weighting: sum", "weighting: sum\n  rank: 8"), "unknown"),
+        (("response: pcs", "response: null"), "unified.response"),
+        (("form: shared", "form: pair"), "branch"),
+        (("fork: null", "fork: [[sl], [sl]]"), "unified.fork"),
+        (("basal: true", "basal: false"), "unified.basal"),
+    ):
+        wrong = tmp_path / "wrong.yaml"
+        wrong.write_text(text.replace(*change))
+        with pytest.raises(ValueError, match=message):
+            unified.load_config(wrong)
+    forked = ARMS["fm3"] | {"weighting": "gradnorm"}
+    with pytest.raises(ValueError, match="gradnorm"):
+        unified.check_arm(forked)
+
+
+# ------------------------------------------------------------------- the model
+
+
+@pytest.mark.parametrize("name", ["u4", "g3", "g5"])
+def test_a_score_is_the_same_for_the_two_orders_of_a_pair(name: str):
+    _, data, model, _, _ = built(name)
+    randomize(model)
+    u = model.gene_vectors()
+    a, b = torch.tensor([0, 3, 7, 11]), torch.tensor([5, 9, 2, 7])
+    flag = torch.ones(4)
+    tokens = embedding.one_line(model, data, int(data.rows["line"].iloc[0]), None, None)
+    one = model.pair(u[a], u[b], flag, tokens, tokens.of(a), tokens.of(b))
+    two = model.pair(u[b], u[a], flag, tokens, tokens.of(b), tokens.of(a))
+    assert torch.allclose(one, two, atol=1e-6) and one.std() > 0
+
+
+@pytest.mark.parametrize("name", ["u4", "g3"])
+def test_a_gene_without_a_vector_has_a_zero_representation(name: str):
+    _, data, model, _, _ = built(name)
+    randomize(model)
+    genes = torch.tensor([7, 3])  # the world's gene 7 has no vector
+    tokens = embedding.line_tokens(model, data, torch.tensor([0, 1]), None, None)
+    for task in (S, G, R):
+        gene, z = model.represent(task, model.gene_vectors()[genes], tokens)
+        own = model.own(task, gene, z)
+        assert not z[:, 0].any() and not own[:, 0].any()
+        assert z[:, 1].any() and own[:, 1].any()
+    out = model.readout(gene, z)
+    assert not out[:, 0].any() and out[:, 1].any()
+
+
+def test_the_arms_of_a_seed_start_from_one_model():
+    states = {name: built(name)[2].state_dict() for name in ("u0", "u2", "u4", "g4")}
+    for name in ("u2", "u4", "g4"):
+        shared = states["u0"].keys() & states[name].keys()
+        assert {"gene_encoder", "fusion", "head", "cell_token"} <= {
+            key.split(".")[0] for key in shared
+        }
+        assert all(torch.equal(states["u0"][k], states[name][k]) for k in shared)
+    assert not torch.equal(
+        states["u0"]["head.0.weight"],
+        built("u0", seed=1)[2].state_dict()["head.0.weight"],
+    )
+    # a decoder changes no SL draw and no SL score: the first SL loss is the same
+    losses = {name: first_losses(name)[0] for name in ("u0", "u2", "u4")}
+    assert losses["u0"][S] == losses["u2"][S] == losses["u4"][S]
+    assert set(losses["u2"]) == {S, G, R}
+    assert torch.equal(losses["u2"][G], losses["u4"][G])
+
+
+def test_a_gate_starts_at_its_value_and_a_score_without_a_branch_reads_the_genes():
+    config, data, model, pairs, _ = built("g4")
+    every = np.arange(len(data.rows))
+    model.trace = []
+    scores = embedding.pair_scores(model, data, pairs, every, config)
+    gates = torch.cat([part[t][1] for part in model.trace for t in (G, R)])
+    model.trace = None
+    assert torch.allclose(gates, torch.full_like(gates, GATE_START))
+    model.ablated = frozenset({G, R})
+    alone = embedding.pair_scores(model, data, pairs, every, config)
+    assert not np.allclose(scores, alone)
+    # the arm without a branch: the same on every input of a line
+    config, data, model, pairs, _ = built("g0")
+    controls = embedding.basal_input_controls(model, data, pairs, config, every)
+    scores = embedding.pair_scores(model, data, pairs, every, config)
+    assert np.array_equal(scores, controls["mean_input"])
+    assert np.array_equal(scores, controls["other_line"])
+    assert np.allclose(scores, alone)  # the same first layer at one seed
+
+
+def test_each_task_trains_its_own_layers():
+    parts, model = first_losses("u4")
+
+    def parts_with(seen: dict[str, bool], *prefixes: str) -> bool:
+        return any(v for k, v in seen.items() if k.startswith(prefixes))
+
+    own = {S: "private.sl", G: "private.ge", R: "private.response"}
+    heads = {S: ("head.",), G: ("geneeffect_head.",),
+             R: ("response_head.", "response_offset")}  # fmt: skip
+    for task in (S, G, R):
+        model.zero_grad(set_to_none=True)
+        seen = {
+            name: g is not None and bool(g.ne(0).any())
+            for (name, _), g in zip(
+                model.named_parameters(),
+                torch.autograd.grad(
+                    parts[task], list(model.parameters()), retain_graph=True,
+                    allow_unused=True,
+                ),
+            )
+        }  # fmt: skip
+        for other in (S, G, R):
+            assert parts_with(seen, own[other]) == (other == task)
+            assert parts_with(seen, *heads[other]) == (other == task)
+        assert parts_with(seen, "fusion.") and parts_with(seen, "gene_encoder.")
+    # the pair form: SL reads a detached branch through its correction and gate
+    for name, reaches in (("g4", True), ("g5", False)):
+        parts, model = first_losses(name)
+        seen = grads(parts[S], model)
+        assert parts_with(seen, "correction.") and parts_with(seen, "gate.")
+        assert parts_with(seen, "head.0") and parts_with(seen, "gene_encoder.")
+        assert parts_with(seen, "fusion.") == reaches
+        assert parts_with(seen, "branch.response") == reaches
+        assert not parts_with(seen, "geneeffect_head.", "response_head.")
+
+
+@pytest.mark.parametrize("name", ["u0", "gc"])
+def test_an_arm_without_an_auxiliary_loss_reads_no_auxiliary_data(name: str):
+    config, data, model, pairs, response = built(name)
+    assert response is None
+    counts = unified.parameter_counts(model)
+    assert counts["geneeffect_readout"] == counts["response_decoder"] == 0
+    assert (counts["gates"] > 0) == (name == "gc")
+    data.targets = None  # a read of a GeneEffect label is an error
+    state = unified.fit(model, data, pairs, config, None)
+    assert len(state["history"]) == 2
+    assert state["history"][0]["branches"][0]["updates"] == {S: 3}
+
+
+def test_a_branch_leaves_the_layers_of_the_tasks_it_does_not_train():
+    config, data, model, pairs, response = built("u2")
+    optimizer = torch.optim.AdamW(embedding.pair_groups(model, config, True, False))
+    generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
+    batches = list(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0))[:3]
+    before = unified.trainable(model)
+
+    def run(active):
+        return unified.updates(
+            model, data, pairs, config, batches, generators, response, active,
+            optimizer, None, 0, 0,
+        )  # fmt: skip
+
+    record = run([S])
+    after = unified.trainable(model)
+    aux = [k for k in before if k.startswith(("geneeffect_head", "response_"))]
+    assert aux and all(torch.equal(before[k], after[k]) for k in aux)
+    assert not torch.equal(before["head.0.weight"], after["head.0.weight"])
+    stepped = {id(p) for p in optimizer.state}
+    assert not stepped & {id(p) for p in model.geneeffect_head.parameters()}
+    assert record["updates"] == {S: 3} and record["gradients"]
+    # a task without a batch in a whole interval stops the run
+    data.targets[:] = torch.nan
+    with pytest.raises(RuntimeError, match="no batch"):
+        run([S, G])
+
+
+# ------------------------------------------------------------------- the weights
+
+
+def test_gradnorm_holds_the_weights_above_the_floor_with_a_sum_of_three():
+    shared = torch.ones(4, requires_grad=True)
+    scales = {S: 1.0, G: 300.0, R: 0.01}
+    norm = unified.GradNorm([S, G, R])
+
+    def parts() -> dict:
+        return {t: (scale * shared).sum() for t, scale in scales.items()}
+
+    first = norm.update(parts(), shared)
+    assert [first[f"weight_{t}"] for t in (S, G, R)] == [1.0, 1.0, 1.0]
+    assert norm.reference == pytest.approx({S: 4.0, G: 1200.0, R: 0.04})
+    for _ in range(3000):
+        norm.update(parts(), shared)
+    weights = norm.weights.detach()
+    assert float(weights.sum()) == pytest.approx(3.0, abs=1e-5)
+    assert float(weights.min()) >= unified.GRADNORM_FLOOR - 1e-9
+    # equal loss ratios: the weighted gradient norms move to one size
+    assert weights[1] < weights[0] < weights[2]
+    kept = weights.clone()
+    record = norm.update({S: parts()[S]}, shared)
+    assert record["gradnorm_skipped"] == "a task without a batch"
+    assert torch.equal(norm.weights.detach(), kept)
+    again = unified.GradNorm([S, G, R])
+    again.load_state(norm.state())
+    norm.update(parts(), shared), again.update(parts(), shared)
+    assert torch.equal(norm.weights, again.weights) and again.skipped == norm.skipped
+
+
+def test_the_merged_weights_are_on_the_grid_and_a_tie_keeps_the_first_branch(
+    monkeypatch,
+):
+    assert unified.simplex(1) == [(1.0,)]
+    assert len(unified.simplex(2)) == 5 and len(unified.simplex(3)) == 15
+    assert all(sum(point) == 1.0 for point in unified.simplex(3))
+    assert unified.simplex(3)[:3] == [(1.0, 0, 0), (0.75, 0.25, 0), (0.75, 0, 0.25)]
+    states = [{"w": torch.randn(3, generator=torch.Generator().manual_seed(k))}
+              for k in range(3)]  # fmt: skip
+    for k in range(3):
+        point = tuple(float(i == k) for i in range(3))
+        assert torch.equal(unified.merged(states, point)["w"], states[k]["w"])
+    half = unified.merged(states, (0.5, 0.5, 0.0))["w"]
+    assert torch.allclose(half, (states[0]["w"] + states[1]["w"]) / 2)
+    config, data, model, pairs, response = built("fm3", max_epochs=1)
+    flat = dict.fromkeys(unified.METRICS, 0.5)
+    monkeypatch.setattr(unified, "validate", lambda *a: (flat, None))
+    state = unified.fit(model, data, pairs, config, response)
+    entry = state["history"][0]
+    assert entry["coefficients"] == [1.0, 0.0, 0.0] and len(entry["candidates"]) == 15
+    assert [b["tasks"] for b in entry["branches"]] == [[S], [S, G], [S, R]]
+    assert entry["logical_updates"] == 3 and entry["branch_updates"] == 9
+
+
+@pytest.mark.parametrize("name", ["fm3", "gn", "g4"])
+def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
+    name: str, tmp_path, monkeypatch
+):
+    config, data, model, pairs, response = built(name, max_epochs=3)
+    whole = unified.fit(model, data, pairs, config, response)
+    assert whole["check"] == 3
+    last = unified.trainable(model)
+    per_check = len(whole["history"][0]["candidates"])
+    validate, calls = unified.validate, []
+
+    def stops(*args):
+        calls.append(1)
+        if len(calls) == 2 * per_check + 1:  # in the third check
+            raise KeyboardInterrupt
+        return validate(*args)
+
+    config, data, model, pairs, response = built(name, max_epochs=3)
+    monkeypatch.setattr(unified, "validate", stops)
+    path = tmp_path / "resume.pt"
+    with pytest.raises(KeyboardInterrupt):
+        unified.fit(model, data, pairs, config, response, path, {"run": 1})
+    monkeypatch.setattr(unified, "validate", validate)
+    config, data, model, pairs, response = built(name, max_epochs=3)
+    with pytest.raises(ValueError, match="another run"):
+        unified.fit(model, data, pairs, config, response, path, {"run": 2})
+    again = unified.fit(model, data, pairs, config, response, path, {"run": 1})
+    assert again["check"] == 3 and again["best"]["check"] == whole["best"]["check"]
+    resumed = unified.trainable(model)
+    assert all(torch.equal(last[k], resumed[k]) for k in last)
+    for key in ("coefficients", "val_auprc_corrected", "gradnorm"):
+        assert [e[key] for e in again["history"]] == [e[key] for e in whole["history"]]
+    assert all(
+        torch.equal(whole["best"]["weights"][k], v)
+        for k, v in again["best"]["weights"].items()
+    )
+
+
+def test_the_encoder_trains_from_the_first_update_and_validation_reads_it():
+    data, encoder = live_world()
+    rows = distinct_world().rows
+    data.rows = rows
+    config = unified.resolve(BASE, ARMS["u2"], "unified", "manifest")
+    response = toy_response(data)
+    torch.manual_seed(0)
+    model = unified.build(config, data, response)
+    model.encoder = encoder
+    config = config | {"encoder": {"learning_rate": 1.0e-2}}
+    first = {k: v.clone() for k, v in encoder.state_dict().items()}
+    state = unified.fit(
+        model, data, embedding.pair_rows(data, config), config, response
+    )
+    assert not data.live.active
+    assert any(k.startswith("encoder.") for k in state["best"]["weights"])
+    assert not torch.equal(encoder.state_dict()["map.weight"], first["map.weight"])
+    val = sorted(set(rows.loc[rows["split"] == "val", "line"]))
+    other = [i for i in range(56) if i not in val]
+    assert not torch.equal(data.cells[val], data.live.cache[val])
+    assert torch.equal(data.cells[other], data.live.cache[other])
+
+
+# ------------------------------------------------------------------- the scoring
+
+
+def test_the_scoring_writes_every_control_and_scores_without_each_branch(tmp_path):
+    config, data, model, pairs, response = built("g4", max_epochs=1)
+    unified.fit(model, data, pairs, config, response)
+    scored = unified.evaluate(model, data, pairs, config, response, tmp_path, None)
+    files = {p.stem for p in (tmp_path / "scores").glob("*.parquet")}
+    assert {"embedding", "embedding_mean_input", "embedding_other_line"} <= files
+    assert set(scored["ablations"]) == {"ge", "response", "ge+response"}
+    assert set(scored["sl"]) == {"train", "val", "test"}
+    assert set(scored["corrections"]["ge"]["gate_quantiles"]) == {
+        "0.05", "0.25", "0.5", "0.75", "0.95"
+    }  # fmt: skip
+    assert set(scored["representation"]) == {"u", "z_ge", "z_response"}
+    assert scored["representation"]["z_ge"]["effective_rank"] > 1
+    assert scored["response"]["held_profiles"] == 6
+    assert scored["response"]["relative"] > 0 and scored["geneeffect_stop_mse"] > 0
+    difference = scored["sl_control_differences"]["val"]["mean_input"]
+    control = scored["sl_controls"]["mean_input"]["val"]["auroc"]
+    assert difference["auroc"] == pytest.approx(scored["sl"]["val"]["auroc"] - control)
+    assert not model.ablated and model.trace is None
+    # a finished run is passed over only with the files of its metrics
+    run_dir = tmp_path
+    embedding.bind(run_dir, config)
+    torch.save({"weights": unified.trainable(model)}, run_dir / "best.pt")
+    digests = {
+        "best_pt_sha256": unified.sha256(run_dir / "best.pt"),
+        "scores_sha256": unified.sha256(run_dir / "scores" / "embedding.parquet"),
+    }
+    unified.write_json(run_dir / "metrics.json", {"provenance": digests})
+    unified.verify(run_dir, config)
+    with pytest.raises(ValueError, match="another config"):
+        unified.verify(run_dir, config | {"seed": 1})
+    torch.save({"weights": {}}, run_dir / "best.pt")
+    with pytest.raises(ValueError, match="not those"):
+        unified.verify(run_dir, config)

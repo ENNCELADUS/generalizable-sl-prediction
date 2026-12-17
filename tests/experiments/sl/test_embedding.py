@@ -1198,14 +1198,14 @@ def test_the_queue_takes_its_shard_and_skips_a_finished_run(tmp_path: Path):
     done.mkdir(parents=True)
     (done / "metrics.json").write_text("{}")
     jobs = embedding_queue.pending(paths, (0, 2), None)
-    assert [run_id for _, run_id, _ in jobs] == ["first_seed0"]
+    assert [run_id for _, run_id, *_ in jobs] == ["first_seed0"]
     # another seed is another run
     jobs = embedding_queue.pending(paths, (1, 2), 1)
-    assert [run_id for _, run_id, _ in jobs] == ["second_seed1", "fourth_seed1"]
+    assert [run_id for _, run_id, *_ in jobs] == ["second_seed1", "fourth_seed1"]
     assert jobs[0][2] == tmp_path / "out" / "embedding" / "second_seed1"
     # a tag is another run too: the finished third run does not hide it
     jobs = embedding_queue.pending(paths, (0, 2), None, "auprc")
-    assert [run_id for _, run_id, _ in jobs] == [
+    assert [run_id for _, run_id, *_ in jobs] == [
         "first_seed0_auprc",
         "third_seed0_auprc",
     ]

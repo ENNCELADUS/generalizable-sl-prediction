@@ -1,0 +1,16 @@
+# Unified SL multitask study: GradNorm on SL, GeneEffect and the response on 2,000 variable genes.
+# hpc/run.sh sl-unified configs/sl/unified_gnh.yaml --run-id unified_gnh_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  tasks: [sl, ge, response]
+  response: hvgs
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: gradnorm
+  fork: null

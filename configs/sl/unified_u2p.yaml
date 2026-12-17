@@ -1,0 +1,16 @@
+# Unified SL multitask study: SL, GeneEffect and 64 response components on the shared adapter.
+# hpc/run.sh sl-unified configs/sl/unified_u2p.yaml --run-id unified_u2p_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  tasks: [sl, ge, response]
+  response: pcs
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

@@ -1,0 +1,16 @@
+# Unified SL multitask study: ForkMerge of SL with GeneEffect and of the three tasks (the response on 2,000 variable genes).
+# hpc/run.sh sl-unified configs/sl/unified_fm2h.yaml --run-id unified_fm2h_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  tasks: [sl, ge, response]
+  response: hvgs
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: [[sl, ge], [sl, ge, response]]

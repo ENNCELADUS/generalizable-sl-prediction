@@ -1,0 +1,16 @@
+# Unified SL multitask study: the two gated branches read without a gradient from SL (the response on 2,000 variable genes).
+# hpc/run.sh sl-unified configs/sl/unified_g5h.yaml --run-id unified_g5h_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: pair
+  tasks: [sl, ge, response]
+  response: hvgs
+  branches: [ge, response]
+  gate: true
+  detach: true
+  basal: true
+  weighting: sum
+  fork: null

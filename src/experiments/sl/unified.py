@@ -1,0 +1,1042 @@
+"""The unified SL multitask study: SL ranking, GeneEffect and the measured
+perturbation response train together from the first update, with no frozen phase,
+no GeneEffect warm-up and no checkpoint of another run. Design:
+``docs/specs/2026-12-17-unified-sl-multitask-design.md`` (local). The models:
+``src/model/sl_unified.py``; the response targets:
+``src/experiments/sl/unified_response.py``.
+
+A config names the SL model it starts from (``base``, the default
+``configs/sl/cm_mis.yaml``) and one arm (``unified``):
+
+- ``form``: ``shared``, ``private`` (each task of the arm has a private adapter) or
+  ``pair`` (``branches``, ``gate``, ``detach``).
+- ``tasks``: the losses of the arm, of ``sl``, ``ge`` and ``response``; ``response``:
+  the target space of the response loss (``pcs`` or ``hvgs``).
+- ``basal``: false for the score that reads the gene vectors alone (no encoder).
+- ``weighting``: ``sum``, or ``gradnorm`` (the three task weights of GradNorm).
+- ``fork``: null, or the tasks of each branch of ForkMerge.
+
+**One update** draws a CM-MIS batch, one GeneEffect block and one response batch
+(the tasks of the arm alone), each from a generator of its own, and makes one AdamW
+step on the sum of the losses: the SL head at ``stage_two.learning_rate``, the other
+layers at ``backbone_learning_rate`` and the encoder's LoRA at
+``encoder.learning_rate``. A task without a batch leaves the step to the others and
+is counted; a task without a batch in a whole interval stops the run.
+
+**GradNorm** (``weighting: gradnorm``): the weight of each task starts at 1. At each
+update the norm of each weighted task gradient at the last layer of the adapter is
+pulled to the mean norm times ``(loss / first loss, over its mean) ** ALPHA`` by one
+Adam step on the weights; the weights are then held above ``GRADNORM_FLOOR`` with a
+sum of 3 and apply from the next update.
+
+**ForkMerge** (``fork``): at each interval every branch starts from the same
+weights, reads the same draws and makes the interval's updates with its own tasks
+and its own AdamW moments. The merged weights are the mean of the branches' weights
+with coefficients on a grid of ``1 / FORK_STEPS`` that sum to 1; the coefficients
+with the highest validation normalized AUPRC are kept (a tie: the larger first
+coefficient, then the larger second), and every branch goes on from them.
+
+**Selection.** Every ``stage_two.steps_per_epoch`` updates the validation lines are
+scored on the present encoder; the run stops after ``stage_two.patience`` checks
+without a new best or ``stage_two.max_epochs`` checks; the weights of the first
+highest validation normalized AUPRC are scored once on test. ``resume.pt`` holds
+the state after each check; a run that stopped goes on from it.
+
+    hpc/run.sh sl-unified configs/sl/unified_u1.yaml --run-id unified_u1_seed0
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import itertools
+import json
+import logging
+import resource
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+from torch import Tensor
+from torch.nn import functional as F
+
+from src.data.cm_mis import make_cm_mis_loader
+from src.data.io import jsonable, read_json, replace_with, write_json
+from src.experiments.config import read_yaml, require_keys
+from src.experiments.run_dir import assert_bound, bind
+from src.experiments.sl import embedding, unified_response
+from src.experiments.sl.benchmark_baselines import METRICS, sl_metrics
+from src.experiments.sl.conditional import KEYS, write_scores
+from src.experiments.sl.embedding import SCORER, SELECT
+from src.experiments.sl.representation_audit import spectrum_stats
+from src.experiments.sl.tracking import Tracker
+from src.model.sl_embedding import ADAPTER_HIDDEN, STREAM
+from src.model.sl_unified import BRANCHES, FORMS, TASKS, UnifiedModel
+
+log = logging.getLogger(__name__)
+
+KIND = "sl_unified"
+FILE = {"kind", "base", "task", "response_manifest", "unified"}
+ARM = {"form", "tasks", "response", "branches", "gate", "detach", "basal",
+       "weighting", "fork"}  # fmt: skip
+WEIGHTINGS = ("sum", "gradnorm")
+READOUT_HIDDEN = 128
+ALPHA, GRADNORM_RATE, GRADNORM_FLOOR = 1.5, 1e-3, 1e-4
+FORK_STEPS = 4
+#: The stream of each generator of a fit (``seed + STREAM * part``); the global
+#: generator of interval ``k`` is that of ``interval + k``.
+PARTS = {"sl": 20, "ge": 21, "response": 22, "loader": 23, "interval": 100}
+#: The genes of the representation statistics.
+PROBE_GENES = 512
+QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
+#: A gate within this of 0 or 1, or a correction within it of -1 or 1, is saturated.
+SATURATED = 0.05
+
+
+# ------------------------------------------------------------------- the config
+
+
+def check_arm(arm: Any) -> None:
+    require_keys(arm, ARM, "unified")
+    form, tasks, fork = arm["form"], arm["tasks"], arm["fork"]
+
+    def subset(value: Any, of: Sequence[str]) -> bool:
+        return (
+            isinstance(value, list)
+            and len(set(value)) == len(value)
+            and set(value) <= set(of)
+        )
+
+    if form not in FORMS or not subset(tasks, TASKS) or "sl" not in tasks:
+        raise ValueError(f"unified: form of {FORMS}, tasks of {TASKS} with sl")
+    spaces = (*unified_response.SPACES,) if "response" in tasks else (None,)
+    if arm["response"] not in spaces:
+        raise ValueError(f"unified.response: one of {spaces} for these tasks")
+    branches = arm["branches"]
+    if any(not isinstance(arm[k], bool) for k in ("gate", "detach", "basal")):
+        raise ValueError("unified: gate, detach and basal are true or false")
+    if not subset(branches, BRANCHES) or (
+        (branches or arm["gate"] or arm["detach"]) and (form != "pair" or not branches)
+    ):
+        raise ValueError(
+            f"unified.branches: of {BRANCHES}; branches, gate and detach are of the "
+            "pair form with a branch"
+        )
+    if form == "pair" and not set(tasks) - {"sl"} <= set(branches):
+        raise ValueError("unified: an auxiliary task of the pair form has a branch")
+    if arm["basal"] == (form == "pair" and not branches):
+        raise ValueError(
+            "unified.basal: false for the pair form without a branch, true for "
+            "every other arm"
+        )
+    if arm["weighting"] not in WEIGHTINGS or (
+        arm["weighting"] == "gradnorm"
+        and (form != "shared" or set(tasks) != set(TASKS) or fork is not None)
+    ):
+        raise ValueError(
+            f"unified.weighting: one of {WEIGHTINGS}; gradnorm is of the shared "
+            "form with the three tasks and no fork"
+        )
+    if fork is not None and (
+        form != "shared"
+        or not isinstance(fork, list)
+        or len(fork) not in (2, 3)
+        or any(not subset(b, tasks) or "sl" not in b for b in fork)
+        or len({tuple(b) for b in fork}) != len(fork)
+        or set().union(*fork) != set(tasks)
+    ):
+        raise ValueError(
+            "unified.fork: null, or two or three different lists of the arm's "
+            "tasks, each with sl, that hold every task (the shared form)"
+        )
+
+
+def resolve(
+    base: Mapping[str, Any], arm: Mapping[str, Any], task: str, manifest: str | None
+) -> dict[str, Any]:
+    """The config of one run: the SL model's config ``base`` with the arm's head and
+    readout, the run's ``task`` (the output folder) and the response ``manifest``."""
+    check_arm(arm)
+    two = base["stage_two"]
+    if (
+        base["model"]["fusion"] != "adapter"
+        or two["cm_mis"] is None
+        or two["ema_decay"] is not None
+    ):
+        raise ValueError("base: the adapter fusion, stage_two.cm_mis and no ema_decay")
+    if arm["basal"] and arm["response"] is not None and not manifest:
+        raise ValueError("response_manifest: the folder of the response targets")
+    learned = "ge" in arm["tasks"]
+    model = base["model"] | {
+        "head": "linear" if arm["form"] == "pair" else "decoupled",
+        "representation": {
+            "parent": "stack_lora", "readout": "mlp" if learned else "sum",
+            "readout_hidden": READOUT_HIDDEN if learned else None, "target": "full",
+            "fusion_hidden": ADAPTER_HIDDEN,
+        },
+    }  # fmt: skip
+    config = {**base, "kind": KIND, "task": task, "response_manifest": manifest,
+              "model": model, "unified": dict(arm)}  # fmt: skip
+    if not arm["basal"]:
+        config["encoder"] = None
+    embedding.check_representation(config)
+    return config
+
+
+def load_config(path: Path) -> dict[str, Any]:
+    raw = read_yaml(path)
+    require_keys(raw, FILE, str(path))
+    if raw["kind"] != KIND or not isinstance(raw["task"], str) or not raw["task"]:
+        raise ValueError(f"{path}: kind {KIND} and a task")
+    base = embedding.load_config(Path(raw["base"]))
+    return resolve(base, raw["unified"], raw["task"], raw["response_manifest"])
+
+
+# ------------------------------------------------------------------- the model
+
+
+def build(
+    config: Mapping[str, Any],
+    data: embedding.Data,
+    response: unified_response.Response | None,
+) -> UnifiedModel:
+    """The arm's model; of the encoder only its ``trained`` weights train."""
+    arm = config["unified"]
+    model = embedding.build_model(
+        config, data, UnifiedModel,
+        form=arm["form"], seed=int(config["seed"]),
+        private=arm["tasks"] if arm["form"] == "private" else (),
+        branches=arm["branches"], gate=arm["gate"], detach=arm["detach"],
+        response=None if response is None
+        else (response.target.shape[1], len(response.sources)),
+    )  # fmt: skip
+    if model.encoder is not None:
+        own = {id(p) for p in model.encoder.trained}
+        for parameter in model.encoder.parameters():
+            parameter.requires_grad_(id(parameter) in own)
+    return model
+
+
+def trainable(model: torch.nn.Module) -> dict[str, Tensor]:
+    """A copy of every weight that trains, by name: the state of a model whose
+    other weights (the pretrained encoder) never change."""
+    return {
+        name: p.detach().clone()
+        for name, p in model.named_parameters()
+        if p.requires_grad
+    }
+
+
+def restore(model: torch.nn.Module, state: Mapping[str, Tensor]) -> None:
+    own = {name: p for name, p in model.named_parameters() if p.requires_grad}
+    if own.keys() != state.keys():
+        raise ValueError(
+            f"the state is of another model: {sorted(own.keys() ^ state.keys())[:5]}"
+        )
+    with torch.no_grad():
+        for name, parameter in own.items():
+            parameter.copy_(state[name])
+
+
+def fixed_sum(model: torch.nn.Module) -> float:
+    """The sum of every value of the model that does not train."""
+    fixed = [p for p in model.parameters() if not p.requires_grad]
+    return float(sum(v.double().sum() for v in [*fixed, *model.buffers()]))
+
+
+def parameter_counts(model: UnifiedModel) -> dict[str, int]:
+    def count(parameters: Any) -> int:
+        return sum(p.numel() for p in parameters)
+
+    return embedding.parameter_counts(model) | {
+        "private_adapters": count(model.private.parameters()),
+        "branch_adapters": count(model.branch.parameters()),
+        "corrections": count(model.correction.parameters()),
+        "gates": count(model.gate.parameters()),
+        "response_decoder": count(model.response_head.parameters())
+        + (0 if model.response_offset is None else model.response_offset.numel()),
+        "trained": count(p for p in model.parameters() if p.requires_grad),
+    }
+
+
+# ------------------------------------------------------------------- one update
+
+
+def task_losses(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+    batch: Any,
+    generators: Mapping[str, torch.Generator],
+    response: unified_response.Response | None,
+    active: Sequence[str],
+) -> dict[str, Tensor]:
+    """The loss of each task of ``active`` that has a batch at this update."""
+    slot = embedding.cm_mis_loss(model, data, pairs, config, generators["sl"], batch)
+    weight = batch.mis_weights.to(slot.device, slot.dtype) / len(slot)
+    out = {"sl": (weight * slot).sum()}
+    if "ge" in active:
+        one, generator = config["stage_one"], generators["ge"]
+        genes = torch.randperm(len(data.genes), generator=generator)
+        lines = torch.randperm(len(data.fit), generator=generator)
+        genes = genes[: one["genes_per_step"]].to(data.device)
+        lines = data.fit[lines[: one["lines_per_step"]].to(data.device)]
+        if torch.isfinite(data.targets[lines][:, genes]).any():
+            out["ge"] = embedding.dependency_loss(
+                model, data, genes, lines, config, generator
+            )
+    if "response" in active:
+        out["response"] = unified_response.loss(
+            model, data, response, response.draw(), config, response.generator
+        )
+    return out
+
+
+def probes(model: UnifiedModel) -> dict[str, list[torch.nn.Parameter]]:
+    """The weights that every task reads, where the task gradients are compared:
+    the gene encoder; with a shared adapter, also its last layer."""
+    out = {"gene_encoder": [*model.gene_encoder.parameters(), model.deviation]}
+    if model.form != "pair":
+        out["adapter"] = [model.fusion["adapter"][-1].weight]
+    return out
+
+
+def gradients(
+    parts: Mapping[str, Tensor], groups: Mapping[str, list[torch.nn.Parameter]]
+) -> dict[str, float]:
+    """The norm of each task's gradient at each group of ``probes`` and the cosine
+    of each two tasks' gradients there."""
+    out = {}
+    for name, parameters in groups.items():
+        flat = {}
+        for task, loss in parts.items():
+            found = torch.autograd.grad(
+                loss, parameters, retain_graph=True, allow_unused=True
+            )
+            flat[task] = torch.cat([
+                (torch.zeros_like(p) if g is None else g).flatten()
+                for g, p in zip(found, parameters)
+            ])  # fmt: skip
+            out[f"{name}_norm_{task}"] = float(flat[task].norm())
+        for a, b in itertools.combinations(flat, 2):
+            out[f"{name}_cosine_{a}_{b}"] = float(
+                F.cosine_similarity(flat[a], flat[b], dim=0)
+            )
+    return out
+
+
+class GradNorm:
+    """The task weights of GradNorm (the module docstring). ``reference``: the
+    first positive loss of each task; ``skipped``: the updates without a step of
+    the weights, by reason."""
+
+    def __init__(self, tasks: Sequence[str]) -> None:
+        self.tasks = list(tasks)
+        self.weights = torch.ones(len(self.tasks), requires_grad=True)
+        self.optimizer = torch.optim.Adam([self.weights], lr=GRADNORM_RATE)
+        self.reference: dict[str, float] = {}
+        self.skipped: dict[str, int] = {}
+
+    def of(self, parts: Mapping[str, Tensor]) -> dict[str, float]:
+        weights = self.weights.detach().tolist()
+        return {t: weights[self.tasks.index(t)] for t in parts}
+
+    def update(self, parts: Mapping[str, Tensor], shared: Tensor) -> dict[str, Any]:
+        """One step of the weights from the losses ``parts`` of an update and the
+        shared weight ``shared``; the record of the update (the weights that the
+        update used)."""
+        values = {task: float(loss.detach()) for task, loss in parts.items()}
+        for task, value in values.items():
+            if task not in self.reference and value > 0:
+                self.reference[task] = value
+        record = {
+            f"weight_{t}": w for t, w in self.of(dict.fromkeys(self.tasks)).items()
+        }
+        reason, norms = None, None
+        if set(parts) != set(self.tasks):
+            reason = "a task without a batch"
+        elif len(self.reference) < len(self.tasks):
+            reason = "a task without a positive loss"
+        else:
+            norms = torch.stack([
+                torch.linalg.vector_norm(
+                    torch.autograd.grad(parts[t], shared, retain_graph=True)[0]
+                )
+                for t in self.tasks
+            ]).detach().float().cpu()  # fmt: skip
+            if not bool(torch.isfinite(norms).all()):
+                reason = "a gradient norm that is not finite"
+        if reason is not None:
+            self.skipped[reason] = self.skipped.get(reason, 0) + 1
+            return record | {"gradnorm_skipped": reason}
+        ratio = torch.tensor([values[t] / self.reference[t] for t in self.tasks])
+        size = self.weights * norms
+        target = (size.mean() * (ratio / ratio.mean()) ** ALPHA).detach()
+        self.optimizer.zero_grad()
+        (size - target).abs().sum().backward()
+        self.optimizer.step()
+        with torch.no_grad():
+            # above the floor, with a sum of the number of tasks
+            n, floor = len(self.tasks), GRADNORM_FLOOR
+            over = self.weights.clamp_(min=floor) - floor
+            self.weights.copy_(floor + over * (n - n * floor) / over.sum())
+        return record | {f"norm_{t}": float(x) for t, x in zip(self.tasks, norms)}
+
+    def state(self) -> dict[str, Any]:
+        return {
+            "weights": self.weights.detach().clone(),
+            # a copy: ``state_dict`` gives the optimizer's own tensors
+            "optimizer": copy.deepcopy(self.optimizer.state_dict()),
+            "reference": dict(self.reference),
+            "skipped": dict(self.skipped),
+        }
+
+    def load_state(self, state: Mapping[str, Any]) -> None:
+        with torch.no_grad():
+            self.weights.copy_(state["weights"])
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.reference, self.skipped = dict(state["reference"]), dict(state["skipped"])
+
+
+def updates(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+    batches: Sequence[Any],
+    generators: Mapping[str, torch.Generator],
+    response: unified_response.Response | None,
+    active: Sequence[str],
+    optimizer: torch.optim.Optimizer,
+    gradnorm: GradNorm | None,
+    first: int,
+    branch: int,
+) -> dict[str, Any]:
+    """One update for each CM-MIS batch of ``batches`` with the tasks ``active``
+    (``first``: the number of the first update). Returns the mean loss, the updates
+    and the omitted batches of each task, and the mean of ``gradients`` over every
+    ``embedding.ALIGN_EVERY``-th update."""
+    trained = [p for group in optimizer.param_groups for p in group["params"]]
+    groups = probes(model)
+    sums = dict.fromkeys(active, 0.0)
+    counts = dict.fromkeys(active, 0)
+    probed: dict[str, list[float]] = {}
+    for k, batch in enumerate(batches):
+        at = first + k
+        parts = task_losses(
+            model, data, pairs, config, batch, generators, response, active
+        )
+        for task, part in parts.items():
+            embedding.finite_loss(part, f"the {task} loss of update {at + 1}")
+        weights = dict.fromkeys(parts, 1.0) if gradnorm is None else gradnorm.of(parts)
+        loss = sum(weights[t] * parts[t] for t in parts)
+        record = {"branch": branch, "update": at, "loss": float(loss.detach())}
+        record |= {f"loss_{t}": float(part.detach()) for t, part in parts.items()}
+        if at % embedding.ALIGN_EVERY == 0:
+            seen = gradients(parts, groups)
+            for key, value in seen.items():
+                probed.setdefault(key, []).append(value)
+            record |= seen
+        if gradnorm is not None:
+            record |= gradnorm.update(parts, model.fusion["adapter"][-1].weight)
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        embedding.clip(trained, config["stage_two"]["clip_norm"])
+        optimizer.step()
+        if data.tracker is not None:
+            data.tracker.log("train", record)
+            data.tracker.step += 1
+        for task, part in parts.items():
+            sums[task] += float(part.detach())
+            counts[task] += 1
+    empty = [t for t in active if not counts[t]]
+    if empty:
+        raise RuntimeError(f"no batch of {empty} in {len(batches)} updates")
+    return {
+        "tasks": list(active),
+        "loss": {t: sums[t] / counts[t] for t in active},
+        "updates": counts,
+        "omitted": {t: len(batches) - counts[t] for t in active},
+        "gradients": {key: float(np.mean(values)) for key, values in probed.items()},
+    }
+
+
+# ------------------------------------------------------------------- the fit
+
+
+def simplex(branches: int) -> list[tuple[float, ...]]:
+    """The coefficients of the merged weights: every list of ``branches`` multiples
+    of ``1 / FORK_STEPS`` that sum to 1, the larger first coefficient first, then
+    the larger second."""
+    grid = itertools.product(range(FORK_STEPS, -1, -1), repeat=branches)
+    return [
+        tuple(k / FORK_STEPS for k in point)
+        for point in grid
+        if sum(point) == FORK_STEPS
+    ]
+
+
+def merged(
+    states: Sequence[Mapping[str, Tensor]], coefficients: Sequence[float]
+) -> dict[str, Tensor]:
+    return {
+        name: sum(a * state[name] for a, state in zip(coefficients, states))
+        for name in states[0]
+    }
+
+
+def draw_state(
+    generators: Mapping[str, torch.Generator],
+    response: unified_response.Response | None,
+) -> dict[str, Any]:
+    """The place of each task's draws."""
+    out = {task: g.get_state() for task, g in generators.items()}
+    return out | {"response": None if response is None else response.state()}
+
+
+def load_draws(
+    generators: Mapping[str, torch.Generator],
+    response: unified_response.Response | None,
+    state: Mapping[str, Any],
+) -> None:
+    for task, generator in generators.items():
+        generator.set_state(state[task])
+    if response is not None:
+        response.load_state(state["response"])
+
+
+def same(a: Any, b: Any) -> bool:
+    if isinstance(a, Tensor):
+        return torch.equal(a, b)
+    if isinstance(a, Mapping):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    return a == b
+
+
+def correction_stats(
+    trace: Sequence[Mapping[str, tuple[Tensor, Tensor | None]]],
+) -> dict[str, dict[str, Any]]:
+    """Of each branch of the pair form over the scored rows: the mean, the mean
+    size and the saturated share of the correction; the quantiles, the mean and the
+    saturated share of the gate; the mean and the mean size of what the branch adds
+    to the score."""
+    out = {}
+    for branch in trace[0]:
+        q = torch.cat([part[branch][0] for part in trace]).float().cpu().numpy()
+        record = {
+            "correction_mean": q.mean(),
+            "correction_size": np.abs(q).mean(),
+            "correction_saturated": (np.abs(q) > 1 - SATURATED).mean(),
+        }
+        added = q
+        if trace[0][branch][1] is not None:
+            gate = torch.cat([part[branch][1] for part in trace]).float().cpu().numpy()
+            added = gate * q
+            record |= {
+                "gate_quantiles": dict(
+                    zip(map(str, QUANTILES), np.quantile(gate, QUANTILES).tolist())
+                ),
+                "gate_mean": gate.mean(),
+                "gate_saturated": ((gate < SATURATED) | (gate > 1 - SATURATED)).mean(),
+            }
+        record |= {"added_mean": added.mean(), "added_size": np.abs(added).mean()}
+        out[branch] = jsonable(record)
+    return out
+
+
+def validate(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+) -> tuple[dict[str, float], dict[str, Any] | None]:
+    """The validation metrics of the present weights, the validation lines read
+    again from the present encoder, and ``correction_stats`` of the validation rows
+    (None without a branch). No test row is read."""
+    val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
+    rows = data.rows.iloc[val]
+    if data.live is not None:
+        data.live.refresh(model.encoder, data, sorted(set(rows["line"].tolist())))
+    model.trace = [] if model.branches else None
+    try:
+        scores = embedding.pair_scores(model, data, pairs, val, config)
+    finally:
+        trace, model.trace = model.trace, None
+    held = sl_metrics(rows, scores, int(config["top_k"]))["val"]
+    return held, correction_stats(trace) if trace else None
+
+
+def fit(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+    response: unified_response.Response | None,
+    resume: Path | None = None,
+    manifest: Mapping[str, Any] | None = None,
+    start: Callable[[], dict[str, Any]] = dict,
+) -> dict[str, Any]:
+    """The fit of the config's arm from the model's present weights (the module
+    docstring). Returns its state: ``history`` (one record for each check), ``best``
+    (the check, score, coefficients and weights of the selected state) and what
+    ``start()`` gave before the first update; the model is left at its last merged
+    weights. ``resume``: the file that holds the state after each check; a fit goes
+    on from an existing one, which must be of ``manifest``."""
+    arm, train, seed = config["unified"], config["stage_two"], int(config["seed"])
+    branches = arm["fork"] or [arm["tasks"]]
+    per, checks, patience = (
+        int(train[key]) for key in ("steps_per_epoch", "max_epochs", "patience")
+    )
+    optimizers = [
+        torch.optim.AdamW(
+            embedding.pair_groups(model, config, True, False),
+            lr=train["learning_rate"], weight_decay=train["weight_decay"],
+        )
+        for _ in branches
+    ]  # fmt: skip
+    generators = {t: embedding.part_generator(seed, PARTS[t]) for t in ("sl", "ge")}
+    # one loader for the fit, so its negative queues go on between the intervals
+    loader = make_cm_mis_loader(pairs.cm_mis, seed=seed + STREAM * PARTS["loader"])
+    batches = (batch for _ in itertools.count() for batch in loader)
+    gradnorm = GradNorm(arm["tasks"]) if arm["weighting"] == "gradnorm" else None
+    if resume is not None and resume.exists():
+        kept = torch.load(resume, map_location="cpu", weights_only=False)
+        if kept["manifest"] != manifest:
+            raise ValueError(f"{resume} is the state of another run: move it aside")
+        state = kept["fit"]
+        restore(model, kept["weights"])
+        for optimizer, moments in zip(optimizers, kept["optimizers"], strict=True):
+            optimizer.load_state_dict(moments)
+        load_draws(generators, response, kept["draws"])
+        if gradnorm is not None:
+            gradnorm.load_state(kept["gradnorm"])
+        for _ in range(state["check"] * per):  # the batches of the checks before
+            next(batches)
+        log.info("the fit goes on after check %d", state["check"])
+    else:
+        state = {"check": 0, "bad": 0, "done": False, "best": None, "history": [],
+                 **start()}  # fmt: skip
+    fixed = fixed_sum(model)
+    if data.live is not None:
+        data.live.active = True
+    try:
+        while not state["done"]:
+            began = time.monotonic()
+            interval = [next(batches) for _ in range(per)]
+            origin, mark = trainable(model), draw_state(generators, response)
+            ends, end, records = [], {}, []
+            for b, (active, optimizer) in enumerate(zip(branches, optimizers)):
+                # each branch: the same weights, the same draws
+                restore(model, origin)
+                load_draws(generators, response, mark)
+                torch.manual_seed(seed + STREAM * (PARTS["interval"] + state["check"]))
+                records.append(
+                    updates(
+                        model, data, pairs, config, interval, generators, response,
+                        active, optimizer, gradnorm, state["check"] * per, b,
+                    )
+                )  # fmt: skip
+                ends.append(trainable(model))
+                after = draw_state(generators, response)
+                for task in active:
+                    if task in end and not same(end[task], after[task]):
+                        raise RuntimeError(f"two branches drew other {task} batches")
+                    end[task] = after[task]
+            load_draws(generators, response, mark | end)
+            if fixed_sum(model) != fixed:
+                raise RuntimeError("a weight that does not train has changed")
+            trained = time.monotonic() - began
+            candidates = []
+            for coefficients in simplex(len(branches)):
+                restore(model, merged(ends, coefficients))
+                held, corrections = validate(model, data, pairs, config)
+                candidates.append(
+                    {"coefficients": list(coefficients), "corrections": corrections,
+                     **{f"val_{m}": held[m] for m in METRICS}}
+                )  # fmt: skip
+            # the first of the highest: ``simplex`` orders the ties
+            chosen = max(candidates, key=lambda c: c[f"val_{SELECT}"])
+            restore(model, merged(ends, chosen["coefficients"]))
+            state["check"] += 1
+            score = chosen[f"val_{SELECT}"]
+            if state["best"] is None or score > state["best"]["score"]:
+                state["best"] = {
+                    "check": state["check"], "score": score,
+                    "coefficients": chosen["coefficients"],
+                    "weights": {n: t.cpu() for n, t in trainable(model).items()},
+                }  # fmt: skip
+                state["bad"] = 0
+            else:
+                state["bad"] += 1
+            state["done"] = state["bad"] >= patience or state["check"] >= checks
+            seconds = time.monotonic() - began
+            state["history"].append({
+                **chosen,
+                "check": state["check"],
+                "logical_updates": state["check"] * per,
+                "branch_updates": state["check"] * per * len(branches),
+                "val_four_metric_mean": float(
+                    np.mean([chosen[f"val_{m}"] for m in METRICS])
+                ),
+                "branches": records,
+                "candidates": [
+                    {k: v for k, v in c.items() if k != "corrections"}
+                    for c in candidates
+                ],
+                "gradnorm": None if gradnorm is None else {
+                    "weights": gradnorm.of(dict.fromkeys(gradnorm.tasks)),
+                    "skipped": dict(gradnorm.skipped),
+                },
+                "train_seconds": trained,
+                "seconds": seconds,
+                "updates_per_second": per * len(branches) / trained,
+                "peak_gpu_gb": torch.cuda.max_memory_allocated(data.device) / 2**30
+                if data.device.type == "cuda" else None,
+            })  # fmt: skip
+            if data.tracker is not None:
+                data.tracker.log("check", {
+                    k: v for k, v in state["history"][-1].items()
+                    if k not in ("branches", "candidates", "corrections")
+                })  # fmt: skip
+            log.info(
+                "check %d: validation normalized AUPRC %.4f (coefficients %s), "
+                "%.0f s", state["check"], score, chosen["coefficients"], seconds,
+            )  # fmt: skip
+            if resume is not None:
+                kept = {
+                    "manifest": manifest, "fit": state,
+                    "weights": {n: t.cpu() for n, t in trainable(model).items()},
+                    "optimizers": [o.state_dict() for o in optimizers],
+                    "draws": draw_state(generators, response),
+                    "gradnorm": None if gradnorm is None else gradnorm.state(),
+                }  # fmt: skip
+                replace_with(resume, lambda temporary: torch.save(kept, temporary))
+    finally:
+        if data.live is not None:
+            data.live.active = False
+    return state
+
+
+# ------------------------------------------------------------------- the scoring
+
+
+def spread(x: Tensor) -> dict[str, float]:
+    """The total variance of the rows of ``x`` and ``spectrum_stats`` of their
+    covariance."""
+    x = x.double()
+    x = x - x.mean(dim=0)
+    values = torch.linalg.eigvalsh(x.T @ x / (len(x) - 1)).clamp_min(0)
+    return {"variance": float(values.sum())} | spectrum_stats(values.cpu().numpy())
+
+
+@embedding.scoring
+def representation(
+    model: UnifiedModel, data: embedding.Data, config: Mapping[str, Any]
+) -> dict[str, dict[str, float]]:
+    """``spread`` of what the tasks share: ``u`` of ``PROBE_GENES`` genes with a
+    vector (a seeded draw), and ``z`` of each adapter that reads the basal input,
+    for those genes in the validation lines."""
+    vectors = model.gene_vectors()[:-1]
+    has = vectors.ne(0).any(dim=1).nonzero().flatten().cpu()
+    order = torch.randperm(
+        len(has), generator=torch.Generator().manual_seed(int(config["seed"]))
+    )
+    genes = has[order[:PROBE_GENES]].sort().values.to(data.device)
+    lines = torch.tensor(
+        sorted(set(data.rows.loc[data.rows["split"] == "val", "line"].tolist()))
+    )
+    out = {"u": spread(vectors[genes][:, : model.width])}
+    if not config["unified"]["basal"]:
+        return out
+    tokens = embedding.line_tokens(model, data, lines, None, None)
+    for route in ("ge", *model.branch):
+        _, z = model.represent(route, vectors[genes], tokens, tokens.of(genes))
+        out[f"z_{route}"] = spread(z.flatten(0, 1))
+    return out
+
+
+def evaluate(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+    response: unified_response.Response | None,
+    run_dir: Path,
+    measured: Sequence[str] | None,
+) -> dict[str, Any]:
+    """Scores the model's present weights once: every row and every control of
+    ``embedding.basal_input_controls`` (``scores/``), with every line that is read
+    written again from the present encoder. Returns the SL metrics, those of each
+    control and their differences from the model's, each line's metrics, the
+    validation metrics without each branch of the pair form and without all
+    (no refit), ``correction_stats`` of every row, the statistics of
+    ``representation``, the GeneEffect error of the early-stop lines and the
+    response error of the held targets."""
+    arm, top_k, rows = config["unified"], int(config["top_k"]), data.rows
+    every = np.arange(len(rows))
+    encoder = None
+    if data.live is not None:
+        lines = {*rows["line"].tolist(), *data.stop.tolist()}
+        if response is not None:
+            lines |= set(response.line.tolist())
+        data.live.refresh(
+            model.encoder, data, sorted(m for m in lines if m < len(data.live.counts))
+        )
+        encoder = embedding.live_record(model, data, refresh=False)
+    model.trace = [] if model.branches else None
+    try:
+        scores = embedding.pair_scores(model, data, pairs, every, config)
+    finally:
+        trace, model.trace = model.trace, None
+    controls = embedding.basal_input_controls(model, data, pairs, config, every)
+    write_scores(run_dir, rows[KEYS], {SCORER: scores})
+    write_scores(run_dir, rows[KEYS], embedding.controls_named(controls))
+    sl = sl_metrics(rows, scores, top_k, measured)
+    sl_controls = {
+        name: sl_metrics(rows, control, top_k, measured)
+        for name, control in controls.items()
+    }
+    others = [name for name in controls if name.startswith("other_line")]
+    differences = {
+        side: {
+            "mean_input": {
+                m: sl[side][m] - sl_controls["mean_input"][side][m] for m in METRICS
+            },
+            "other_line": {
+                m: sl[side][m]
+                - float(np.mean([sl_controls[o][side][m] for o in others]))
+                for m in METRICS
+            },
+        }
+        for side in sl
+    }
+    ablations = None
+    if model.branches:
+        val = np.flatnonzero((rows["split"] == "val").to_numpy())
+        off = [frozenset({t}) for t in model.branches]
+        off += [frozenset(model.branches)] if len(model.branches) > 1 else []
+        ablations = {}
+        try:
+            for model.ablated in off:
+                ablations["+".join(sorted(model.ablated))] = sl_metrics(
+                    rows.iloc[val],
+                    embedding.pair_scores(model, data, pairs, val, config), top_k,
+                )["val"]  # fmt: skip
+        finally:
+            model.ablated = frozenset()
+    return {
+        "sl": sl,
+        "sl_controls": sl_controls,
+        "sl_control_differences": differences,
+        "sl_lines": embedding.line_table(rows, scores, top_k),
+        "line_dependence": embedding.line_dependence(
+            rows, scores, controls["other_line"]
+        ),
+        "ablations": ablations,
+        "corrections": correction_stats(trace) if trace else None,
+        "representation": representation(model, data, config),
+        "geneeffect_stop_mse": embedding.stop_loss(model, data, config)
+        if "ge" in arm["tasks"] else None,
+        "response": None if response is None
+        else response.record | unified_response.held_error(model, data, response),
+        "encoder": encoder,
+    }  # fmt: skip
+
+
+def sha256(path: Path) -> str:
+    return unified_response.sha256(path)
+
+
+def verify(run_dir: Path, config: Mapping[str, Any]) -> None:
+    """Before a finished run is passed over: it is of ``config``, and its selected
+    weights and its scores are the files that its metrics name."""
+    assert_bound(run_dir, config)
+    metrics = read_json(run_dir / "metrics.json")
+    scores = run_dir / "scores" / f"{SCORER}.parquet"
+    if (
+        not scores.is_file()
+        or sha256(run_dir / "best.pt") != metrics["provenance"]["best_pt_sha256"]
+        or sha256(scores) != metrics["provenance"]["scores_sha256"]
+    ):
+        raise ValueError(f"{run_dir}: its files are not those of its metrics.json")
+
+
+def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
+    """One run, or the rest of a run that stopped (``resume.pt``). Writes
+    ``run_manifest.json`` (the digests of the config and the inputs; a run goes on
+    only under the same), ``states/initial.pt`` and ``best.pt`` (the weights that
+    train, as built and as selected), the scores and ``metrics.json``."""
+    run_dir = Path(config["output_root"]) / config["task"] / run_id
+    if (run_dir / "metrics.json").exists():
+        raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    bind(run_dir, config)
+    started = time.monotonic()
+    seed, arm = int(config["seed"]), config["unified"]
+    data, base, counts = embedding.load_data(config, torch.device(device))
+    log.info("inputs: %s", counts)
+    response = None
+    if arm["response"] is not None:
+        response = unified_response.load(
+            Path(config["response_manifest"]), arm["response"], data,
+            Path(config["split"]), seed + STREAM * PARTS["response"],
+        )  # fmt: skip
+        log.info("response targets: %s", response.record)
+    torch.manual_seed(seed)
+    model = build(config, data, response)
+    manifest = jsonable({
+        "run_id": run_id,
+        "config_sha256": hashlib.sha256(
+            json.dumps(jsonable(config), sort_keys=True).encode()
+        ).hexdigest(),
+        "labels_sha256": sha256(Path(config["labels"])),
+        "response": None if response is None else response.record,
+        "initial_sha256": embedding.weights_digest(
+            [p for p in model.parameters() if p.requires_grad]
+        ),
+        **embedding.provenance(config),
+    })  # fmt: skip
+    path = run_dir / "run_manifest.json"
+    if not path.exists():
+        write_json(path, manifest)
+    elif read_json(path) != manifest:
+        raise ValueError(
+            f"{run_dir} was started with other inputs or code ({path}): move it aside"
+        )
+    initial = run_dir / "states" / "initial.pt"
+    if not initial.exists():
+        initial.parent.mkdir(exist_ok=True)
+        torch.save({"weights": trainable(model), "config": jsonable(config)}, initial)
+    data.tracker = Tracker(run_dir, run_id, config)
+    pairs = embedding.pair_rows(data, config)
+
+    def start() -> dict[str, Any]:
+        # the check of the encoder against the frozen cache, before it trains
+        live = None if data.live is None else embedding.live_record(model, data)
+        return {"encoder": live, "representation": representation(model, data, config)}
+
+    try:
+        state = fit(
+            model, data, pairs, config, response, run_dir / "resume.pt", manifest,
+            start,
+        )  # fmt: skip
+        best, scoring = state["best"], time.monotonic()
+        torch.save(
+            {"weights": best["weights"], "config": jsonable(config),
+             "check": best["check"], "coefficients": best["coefficients"]},
+            run_dir / "best.pt",
+        )  # fmt: skip
+        # the selected weights, as the file holds them
+        kept = torch.load(run_dir / "best.pt", map_location="cpu", weights_only=False)
+        restore(model, kept["weights"])
+        measured = list(base.gene_effect.index)
+        scored = evaluate(model, data, pairs, config, response, run_dir, measured)
+    except BaseException:
+        data.tracker.close(failed=True)
+        raise
+    rows, stage_one = data.rows, None
+    if "ge" in arm["tasks"]:
+        sides = {
+            side: sorted(set(rows.loc[rows["split"] == side, "model_id"]))
+            for side in ("train", "val", "test")
+        }
+        labelled = [m for side in sides.values() for m in side if m in measured]
+        predicted = embedding.geneeffect_table(model, data, labelled, config)
+        predicted.astype("float32").to_parquet(run_dir / "predictions.parquet")
+        stage_one = embedding.stage_one_metrics(
+            predicted, embedding.compared(data, base.gene_effect), base.definitions,
+            sides,
+        )  # fmt: skip
+    history = state["history"]
+    seconds = time.monotonic() - started
+    fit_seconds = sum(entry["seconds"] for entry in history)
+    gpus = max(1, torch.cuda.device_count()) if data.device.type == "cuda" else 0
+    by_task = {
+        task: sum(b["updates"].get(task, 0) for e in history for b in e["branches"])
+        for task in arm["tasks"]
+    }
+    metrics = {
+        "run_id": run_id,
+        "arm": arm,
+        "counts": counts,
+        **scored,
+        "stage_one": stage_one,
+        "selection": {k: best[k] for k in ("check", "score", "coefficients")},
+        "history": history,
+        "initial": {k: state[k] for k in ("encoder", "representation")},
+        "updates": {
+            "logical": history[-1]["logical_updates"],
+            "branch": history[-1]["branch_updates"],
+            "by_task": by_task,
+            "omitted": {
+                task: sum(
+                    b["omitted"].get(task, 0) for e in history for b in e["branches"]
+                )
+                for task in arm["tasks"]
+            },
+            "validation_passes": sum(len(e["candidates"]) for e in history),
+        },
+        "parameters": parameter_counts(model),
+        "resources": {
+            "seconds": seconds,
+            "fit_seconds": fit_seconds,
+            # the fit over every start of the run, and the scoring
+            "gpu_hours": gpus * (fit_seconds + time.monotonic() - scoring) / 3600,
+            "peak_memory_gib": embedding.resources(started, device)["peak_memory_gib"],
+            "peak_host_gib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            / 2**20,
+        },
+        "provenance": manifest | {
+            "best_pt_sha256": sha256(run_dir / "best.pt"),
+            "scores_sha256": sha256(run_dir / "scores" / f"{SCORER}.parquet"),
+        },
+    }  # fmt: skip
+    write_json(run_dir / "metrics.json", jsonable(metrics))
+    val = metrics["sl"]["val"]
+    data.tracker.summary({
+        **{f"val_{m}": val[m] for m in METRICS},
+        "selected_check": best["check"], "seconds": seconds,
+    })  # fmt: skip
+    data.tracker.close()
+    return run_dir
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("config", type=Path)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument(
+        "--device", default="cuda" if torch.cuda.is_available() else "cpu"
+    )
+    parser.add_argument("--seed", type=int, help="in place of the config's seed")
+    parser.add_argument(
+        "--smoke", type=int, metavar="UPDATES",
+        help="a check of the code path, not a result: two checks of this many "
+        "updates, written under the task <task>_smoke",
+    )  # fmt: skip
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
+    config = load_config(args.config)
+    if args.seed is not None:
+        config["seed"] = args.seed
+    if args.smoke is not None:
+        config["task"] += "_smoke"
+        config["stage_two"] = config["stage_two"] | {
+            "steps_per_epoch": args.smoke, "max_epochs": 2,
+        }  # fmt: skip
+    print(f"unified SL multitask run: {run(config, args.run_id, args.device)}",
+          flush=True)  # fmt: skip
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

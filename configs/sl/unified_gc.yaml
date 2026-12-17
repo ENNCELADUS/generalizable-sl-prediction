@@ -1,0 +1,16 @@
+# Unified SL multitask study: the two gated branches with no auxiliary loss, decoder or batch.
+# hpc/run.sh sl-unified configs/sl/unified_gc.yaml --run-id unified_gc_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: pair
+  tasks: [sl]
+  response: null
+  branches: [ge, response]
+  gate: true
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

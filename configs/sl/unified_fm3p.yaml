@@ -1,0 +1,16 @@
+# Unified SL multitask study: ForkMerge of SL, SL with GeneEffect and SL with 64 response components.
+# hpc/run.sh sl-unified configs/sl/unified_fm3p.yaml --run-id unified_fm3p_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  tasks: [sl, ge, response]
+  response: pcs
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: [[sl], [sl, ge], [sl, response]]

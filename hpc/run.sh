@@ -17,7 +17,9 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-baselines CONFIG --run-id ID   (baselines on the multi-study SL benchmark, CPU, .venv-pie)
        hpc/run.sh sl-conditional CONFIG --run-id ID   (the SL backbone: held-out reader, conditional score, head, CPU)
        hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda] [--seed N] [--keep-states]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU; --keep-states: also the model as built, after stage one and the best whole-model state)
-       hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--seed N] CONFIG...   (sl-embedding runs, one per listed GPU, run id <config stem>_seed<N>)
+       hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--seed N] CONFIG...   (sl-embedding and sl-unified runs, one per listed GPU, run id <config stem>_seed<N>)
+       hpc/run.sh sl-unified CONFIG --run-id ID [--device cuda] [--seed N] [--smoke UPDATES]   (one run of the unified SL multitask study: SL, GeneEffect and the response from the first update, one GPU, into outputs/sl/unified/<id>/; a run that stopped goes on from its resume.pt)
+       hpc/run.sh sl-unified-response CONFIG --out DIR   (CPU: the response targets of the unified study for the SL model of CONFIG, written once)
        hpc/run.sh sl-search CONFIG --gpus 0,1,2,3 --trials N   (one worker of an Optuna search of the SL model's hyperparameters, a cross-validation over lines with the folds of the config, the folds of a trial at once, one GPU for a run; study outputs/sl/search/<config stem>)
        hpc/run.sh sl-loss-search CONFIG --gpus 0,1,2,3   (one worker of the SL loss comparison: fixed-split Optuna studies of three losses and two controls at three seeds, validation-only runs, then the test scoring of the chosen checkpoints and the report; study outputs/sl/loss_search/<config stem>)
        hpc/run.sh sl-cm-mis-search CONFIG [--preflight | --gpus 0,1,2,3]   (one worker of the CM-MIS sampler search: a 24-trial TPE study of b_mac, l_mac, k_blk, validation-only runs logged to W&B offline; study outputs/sl/cm_mis_search/<config stem>)
@@ -65,7 +67,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-search|sl-loss-search|sl-cm-mis-search|sl-pie-pass|sl-gene-in-line|sl-second-order|perturbseq-responses|sl-stage-one-vectors|sl-perturbseq-probe|sl-representation-audit|sl-arm-diagnostics|sl-arm-diagnostics-report) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-unified|sl-unified-response|sl-search|sl-loss-search|sl-cm-mis-search|sl-pie-pass|sl-gene-in-line|sl-second-order|perturbseq-responses|sl-stage-one-vectors|sl-perturbseq-probe|sl-representation-audit|sl-arm-diagnostics|sl-arm-diagnostics-report) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -105,6 +107,8 @@ case "$command" in
   sl-conditional) exec "$python_bin" -m src.experiments.sl.conditional "$@" ;;
   sl-embedding) exec "$python_bin" -m src.experiments.sl.embedding "$@" ;;
   sl-embedding-queue) exec "$python_bin" -m src.experiments.sl.embedding_queue "$@" ;;
+  sl-unified) exec "$python_bin" -m src.experiments.sl.unified "$@" ;;
+  sl-unified-response) exec "$python_bin" -m src.experiments.sl.unified_response "$@" ;;
   sl-search) exec "$python_bin" -m src.experiments.sl.search "$@" ;;
   sl-loss-search) exec "$python_bin" -m src.experiments.sl.loss_search "$@" ;;
   sl-cm-mis-search) exec "$python_bin" -m src.experiments.sl.cm_mis_search "$@" ;;

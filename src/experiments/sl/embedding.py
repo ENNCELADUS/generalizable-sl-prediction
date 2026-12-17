@@ -1066,7 +1066,14 @@ def compared(data: Data, gene_effect: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
+def build_model(
+    config: Mapping[str, Any],
+    data: Data,
+    model_type: type[GeneLineModel] = GeneLineModel,
+    **more: Any,
+) -> GeneLineModel:
+    """The config's model for ``data``; ``model_type``: a subclass in its place,
+    built with the arguments ``more`` too."""
     term, knowledge = config["line_term"], config["model"]["knowledge_context"]
     study = config["model"].get("representation")
     options = {} if study is None else {
@@ -1076,7 +1083,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         "readout_hidden": study["readout_hidden"],
         "own_seed": int(config["seed"]),
     }  # fmt: skip
-    model = GeneLineModel(
+    model = model_type(
         data.sources,
         expression_dim=data.expression.shape[1],
         cell_dim=data.cells.shape[1],
@@ -1118,6 +1125,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
             int(config["cells"]["subgroups"]["heads"]),
         ),
         **options,
+        **more,
     ).to(data.device)  # fmt: skip
     encoder = config["encoder"]
     if encoder is not None:

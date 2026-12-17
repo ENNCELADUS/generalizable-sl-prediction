@@ -1,0 +1,16 @@
+# Unified SL multitask study: the two gated branches read without a gradient from SL (64 response components).
+# hpc/run.sh sl-unified configs/sl/unified_g5p.yaml --run-id unified_g5p_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: pair
+  tasks: [sl, ge, response]
+  response: pcs
+  branches: [ge, response]
+  gate: true
+  detach: true
+  basal: true
+  weighting: sum
+  fork: null

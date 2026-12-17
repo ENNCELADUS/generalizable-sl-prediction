@@ -1,9 +1,12 @@
-"""A queue of gene-knowledge, cell-set model runs (``src.experiments.sl.embedding``):
+"""A queue of gene-knowledge, cell-set model runs (``src.experiments.sl.embedding``;
+a config of the kind ``sl_unified``: ``src.experiments.sl.unified``):
 one process for each listed GPU, each config under the run id ``<config stem>_seed<N>``
 (``--seed N`` replaces the config's seed: a training is the same again under one seed),
 or ``<config stem>_seed<N>_<TAG>`` with ``--tag TAG`` (runs under a new rule beside the
 old ones).
-A run with a ``metrics.json`` is skipped. ``--shard I/N`` keeps every N-th config, from
+A run with a ``metrics.json`` is skipped (a unified run: after ``unified.verify``; one
+that stopped goes on from its ``resume.pt``). A failed run does not stop the others.
+``--shard I/N`` keeps every N-th config, from
 the I-th: the same list with ``0/2`` in one container and ``1/2`` in the other gives
 both the same number of runs. Each run's log is
 ``<output_root>/<task>/logs/<run id>.log``."""
@@ -18,8 +21,9 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from src.experiments.config import read_yaml
 from src.experiments.run_dir import shard
-from src.experiments.sl.embedding import load_config
+from src.experiments.sl import embedding, unified
 
 #: Threads of one run: the containers share their CPU cores.
 THREADS = "8"
@@ -27,26 +31,32 @@ THREADS = "8"
 
 def pending(
     configs: Sequence[Path], part: tuple[int, int], seed: int | None, tag: str = ""
-) -> list[tuple[Path, str, Path]]:
+) -> list[tuple[Path, str, Path, str]]:
     """The configs of this shard without a finished run: (config, run id, run
-    directory). Every config is loaded first, so a wrong one stops the queue before a
-    run starts."""
+    directory, module). Every config is loaded first, so a wrong one stops the queue
+    before a run starts; so does a finished unified run whose files are not those of
+    its metrics (``unified.verify``)."""
     index, count = part
     jobs = []
     for path in list(configs)[index::count]:
-        config = load_config(path)
-        run_id = f"{Path(path).stem}_seed{config['seed'] if seed is None else seed}"
+        module = unified if read_yaml(path)["kind"] == unified.KIND else embedding
+        config = module.load_config(path)
+        if seed is not None:
+            config["seed"] = seed
+        run_id = f"{Path(path).stem}_seed{config['seed']}"
         run_id += f"_{tag}" if tag else ""
         run_dir = Path(config["output_root"]) / config["task"] / run_id
         if (run_dir / "metrics.json").is_file():
+            if module is unified:
+                unified.verify(run_dir, config)
             print(f"skip {run_id}: done", flush=True)
             continue
-        jobs.append((Path(path), run_id, run_dir))
+        jobs.append((Path(path), run_id, run_dir, module.__name__))
     return jobs
 
 
 def queue(
-    jobs: Sequence[tuple[Path, str, Path]], gpus: Sequence[str], seed: int | None
+    jobs: Sequence[tuple[Path, str, Path, str]], gpus: Sequence[str], seed: int | None
 ) -> int:
     """Run ``jobs``, one at a time on each listed GPU (a GPU listed twice runs two);
     returns the number that failed."""
@@ -55,13 +65,13 @@ def queue(
     threads = {"OMP_NUM_THREADS": THREADS, "MKL_NUM_THREADS": THREADS}
     while waiting or running:
         while free and waiting:
-            path, run_id, run_dir = waiting.pop(0)
+            path, run_id, run_dir, module = waiting.pop(0)
             gpu = free.pop(0)
             logs = run_dir.parent / "logs"
             logs.mkdir(parents=True, exist_ok=True)
             handle = open(logs / f"{run_id}.log", "a")
             process = subprocess.Popen(
-                [sys.executable, "-m", "src.experiments.sl.embedding", str(path),
+                [sys.executable, "-m", module, str(path),
                  "--run-id", run_id, "--device", "cuda", *extra],
                 stdout=handle,
                 stderr=subprocess.STDOUT,

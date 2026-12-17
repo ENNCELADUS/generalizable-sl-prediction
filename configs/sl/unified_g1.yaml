@@ -1,0 +1,16 @@
+# Unified SL multitask study: the gene-vector score plus the GeneEffect branch.
+# hpc/run.sh sl-unified configs/sl/unified_g1.yaml --run-id unified_g1_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: pair
+  tasks: [sl, ge]
+  response: null
+  branches: [ge]
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

@@ -1,0 +1,16 @@
+# Unified SL multitask study: ForkMerge of SL and SL with GeneEffect.
+# hpc/run.sh sl-unified configs/sl/unified_fm1.yaml --run-id unified_fm1_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: [[sl], [sl, ge]]
