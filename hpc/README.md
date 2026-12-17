@@ -1310,6 +1310,17 @@ CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-arm-diagnostics configs/sl/arm_diagnostics.
 hpc/run.sh sl-arm-diagnostics-report configs/sl/arm_diagnostics.yaml --run-id arm_diagnostics
 ```
 
+### Feasibility of the unseen-pair benchmark
+
+CPU only, about 18 minutes. It reads the labels and the SL split and changes neither. It writes the pair overlap of
+studies and lines, the line-reassignment paths, the pair-holdout counts for seeds 0 to 9 and the random-score spread
+(design: `docs/specs/2026-12-17-unseen-pair-benchmark-design.md`, local).
+
+```bash
+OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 .venv/bin/python -m src.experiments.sl.pair_split_feasibility \
+    --out outputs/sl/pair_split_feasibility
+```
+
 ## CM-MIS budget search
 
 `sl-cm-mis-search` runs the adaptive TPE search of the CM-MIS sampler's `b_mac`,
