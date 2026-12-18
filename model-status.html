@@ -149,72 +149,71 @@ td b { color: var(--accent); }
 </section>
 
 <section id="pooled-pairs">
-<p class="cap" id="t2"><strong>Table 2.</strong> SL prediction on the 20 test lines. A pair is seen if the same study labeled it in training. We <a href="docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic">pool observations</a> across screens and lines within each group. Each observation keeps its cell-line prediction and has equal weight. The new pairs account for 20,860 observations on eight lines, with 367 positives. Stack-Large LoRA scores are means over seeds 0–2. Other methods use seed 0 only.</p>
+<p class="cap" id="t2"><strong>Table 2.</strong> SL prediction on 20 test lines. A pair is globally seen if any training study labeled it in either gene order. We pool cell-line predictions across screens and lines separately for seen and unseen pairs. The <a href="docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic">globally unseen set</a> contains 1,544 observations on five lines. 22RV1 accounts for 201 of the 203 positives. Stack-Large LoRA scores are means over seeds 0–2. Other methods use seed 0 only.</p>
 <div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
 <table class="pairs">
 <colgroup><col><col span="8"></colgroup>
-<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="4" scope="colgroup" class="grp">Seen pairs</th><th colspan="4" scope="colgroup" class="grp">New pairs</th></tr>
+<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="4" scope="colgroup" class="grp">Globally seen pairs</th><th colspan="4" scope="colgroup" class="grp">Globally unseen pairs</th></tr>
 <tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="9" scope="rowgroup"><span>Contextual gene-embedding models (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA (default, sum)</td><td class="n"><b>0.124</b></td><td class="n">0.821</td><td class="n"><b>0.507</b></td><td class="n"><b>0.461</b></td><td class="n">0.022</td><td class="n">0.694</td><td class="n">0.204</td><td class="n">0.167</td></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA (MLP)</td><td class="n">0.050</td><td class="n">0.781</td><td class="n">0.393</td><td class="n">0.335</td><td class="n">0.029</td><td class="n">0.713</td><td class="n">0.295</td><td class="n">0.225</td></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA (mean and residual heads)</td><td class="n">0.034</td><td class="n">0.759</td><td class="n">0.329</td><td class="n">0.276</td><td class="n">0.044</td><td class="n">0.711</td><td class="n">0.351</td><td class="n">0.278</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (default, sum)</td><td class="n"><b>0.121</b></td><td class="n">0.820</td><td class="n"><b>0.504</b></td><td class="n"><b>0.457</b></td><td class="n">-0.007</td><td class="n">0.511</td><td class="n">0.071</td><td class="n">0.067</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (MLP)</td><td class="n">0.049</td><td class="n">0.782</td><td class="n">0.394</td><td class="n">0.336</td><td class="n">0.002</td><td class="n">0.526</td><td class="n">0.099</td><td class="n">0.100</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (mean and residual heads)</td><td class="n">0.034</td><td class="n">0.761</td><td class="n">0.333</td><td class="n">0.280</td><td class="n">-0.011</td><td class="n">0.468</td><td class="n">0.106</td><td class="n">0.103</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="9" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">PromptCASL</td><td class="n">0.090</td><td class="n">0.814</td><td class="n">0.472</td><td class="n">0.418</td><td class="n">0.050</td><td class="n">0.837</td><td class="n">0.433</td><td class="n">0.310</td></tr>
-<tr><td class="name">MuSL</td><td class="n">0.074</td><td class="n"><b>0.840</b></td><td class="n">0.493</td><td class="n">0.418</td><td class="n">0.062</td><td class="n"><b>0.871</b></td><td class="n">0.526</td><td class="n">0.365</td></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.071</td><td class="n">0.613</td><td class="n">0.252</td><td class="n">0.257</td><td class="n">0.004</td><td class="n">0.507</td><td class="n">0.111</td><td class="n">0.096</td></tr>
-<tr><td class="name">SLMGAE</td><td class="n">0.029</td><td class="n">0.671</td><td class="n">0.354</td><td class="n">0.294</td><td class="n">0.010</td><td class="n">0.526</td><td class="n">0.144</td><td class="n">0.127</td></tr>
-<tr><td class="name">KG4SL</td><td class="n">0.027</td><td class="n">0.727</td><td class="n">0.353</td><td class="n">0.282</td><td class="n">0.070</td><td class="n">0.856</td><td class="n"><b>0.567</b></td><td class="n">0.389</td></tr>
-<tr><td class="name">MVGCN-iSL</td><td class="n">0.013</td><td class="n">0.704</td><td class="n">0.204</td><td class="n">0.158</td><td class="n">0.075</td><td class="n">0.831</td><td class="n">0.480</td><td class="n">0.385</td></tr>
-<tr><td class="name">ESM4SL</td><td class="n">0.027</td><td class="n">0.754</td><td class="n">0.314</td><td class="n">0.255</td><td class="n">0.069</td><td class="n">0.859</td><td class="n">0.556</td><td class="n"><b>0.404</b></td></tr>
-<tr><td class="name">MiT4SL</td><td class="n">0.020</td><td class="n">0.689</td><td class="n">0.279</td><td class="n">0.229</td><td class="n"><b>0.077</b></td><td class="n">0.805</td><td class="n">0.501</td><td class="n">0.387</td></tr>
-<tr><td class="name">Cilantro-SL</td><td class="n">0.003</td><td class="n">0.508</td><td class="n">0.115</td><td class="n">0.103</td><td class="n">0.001</td><td class="n">0.503</td><td class="n">0.108</td><td class="n">0.086</td></tr>
-<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.005</td><td class="n">0.528</td><td class="n">0.103</td><td class="n">0.094</td><td class="n">0.000</td><td class="n">0.494</td><td class="n">0.102</td><td class="n">0.074</td></tr>
+<tr><td class="name">PromptCASL</td><td class="n">0.089</td><td class="n">0.816</td><td class="n">0.471</td><td class="n">0.417</td><td class="n">-0.012</td><td class="n">0.487</td><td class="n">0.067</td><td class="n">0.062</td></tr>
+<tr><td class="name">MuSL</td><td class="n">0.073</td><td class="n"><b>0.841</b></td><td class="n">0.495</td><td class="n">0.419</td><td class="n">0.004</td><td class="n">0.540</td><td class="n">0.097</td><td class="n">0.089</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.069</td><td class="n">0.610</td><td class="n">0.250</td><td class="n">0.255</td><td class="n">0.000</td><td class="n">0.500</td><td class="n">0.131</td><td class="n">0.131</td></tr>
+<tr><td class="name">SLMGAE</td><td class="n">0.028</td><td class="n">0.668</td><td class="n">0.347</td><td class="n">0.288</td><td class="n">-0.012</td><td class="n">0.481</td><td class="n">0.097</td><td class="n">0.088</td></tr>
+<tr><td class="name">KG4SL</td><td class="n">0.027</td><td class="n">0.730</td><td class="n">0.357</td><td class="n">0.285</td><td class="n">-0.008</td><td class="n">0.470</td><td class="n">0.110</td><td class="n">0.091</td></tr>
+<tr><td class="name">MVGCN-iSL</td><td class="n">0.014</td><td class="n">0.711</td><td class="n">0.216</td><td class="n">0.167</td><td class="n">0.010</td><td class="n">0.539</td><td class="n">0.104</td><td class="n">0.112</td></tr>
+<tr><td class="name">ESM4SL</td><td class="n">0.028</td><td class="n">0.759</td><td class="n">0.321</td><td class="n">0.260</td><td class="n">-0.007</td><td class="n">0.499</td><td class="n">0.091</td><td class="n">0.075</td></tr>
+<tr><td class="name">MiT4SL</td><td class="n">0.020</td><td class="n">0.694</td><td class="n">0.287</td><td class="n">0.235</td><td class="n"><b>0.100</b></td><td class="n"><b>0.676</b></td><td class="n"><b>0.240</b></td><td class="n"><b>0.238</b></td></tr>
+<tr><td class="name">Cilantro-SL</td><td class="n">0.003</td><td class="n">0.508</td><td class="n">0.115</td><td class="n">0.102</td><td class="n">0.002</td><td class="n">0.500</td><td class="n">0.123</td><td class="n">0.115</td></tr>
+<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.005</td><td class="n">0.525</td><td class="n">0.103</td><td class="n">0.093</td><td class="n">0.008</td><td class="n">0.526</td><td class="n">0.134</td><td class="n">0.124</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="9" scope="rowgroup"><span>Other baselines and controls</span></th></tr>
-<tr><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.054</td><td class="n">0.733</td><td class="n">0.361</td><td class="n">0.318</td><td class="n">0.022</td><td class="n">0.552</td><td class="n">0.199</td><td class="n">0.179</td></tr>
-<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.018</td><td class="n">0.754</td><td class="n">0.203</td><td class="n">0.153</td><td class="n">0.040</td><td class="n">0.746</td><td class="n">0.373</td><td class="n">0.276</td></tr>
-<tr><td class="name">Random score</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.093</td><td class="n">0.074</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.101</td><td class="n">0.072</td></tr>
+<tr><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.052</td><td class="n">0.727</td><td class="n">0.352</td><td class="n">0.311</td><td class="n">0.005</td><td class="n">0.507</td><td class="n">0.136</td><td class="n">0.133</td></tr>
+<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.018</td><td class="n">0.758</td><td class="n">0.216</td><td class="n">0.163</td><td class="n">-0.017</td><td class="n">0.465</td><td class="n">0.067</td><td class="n">0.057</td></tr>
+<tr><td class="name">Random score</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.092</td><td class="n">0.073</td><td class="n">0.012</td><td class="n">0.514</td><td class="n">0.149</td><td class="n">0.143</td></tr>
 </tbody>
 </table>
 </div>
 </section>
 
 <section>
-<p class="cap" id="t3"><strong>Table 3.</strong> SL prediction on the three test lines without measured GeneEffect. Pair definitions and pooling follow Table 2. Only 59 observations on two lines have new pairs, including 16 positives. Use these results for description only. Stack-Large LoRA scores are means over seeds 0–2. Other methods use seed 0 only.</p>
+<p class="cap" id="t3"><strong>Table 3.</strong> SL prediction on all pairs in the three test lines without measured GeneEffect. As in Table 1, we average screen scores within each study, then average studies within each cell line and give each line equal weight. Stack-Large LoRA scores are means over seeds 0–2. Other methods use seed 0 only.</p>
 <div class="wrap" role="region" aria-labelledby="t3" tabindex="0">
-<table class="pairs">
-<colgroup><col><col span="8"></colgroup>
-<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="4" scope="colgroup" class="grp">Seen pairs</th><th colspan="4" scope="colgroup" class="grp">New pairs</th></tr>
-<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
+<table>
+<colgroup><col style="width:36%"><col span="4" style="width:16%"></colgroup>
+<thead><tr><th scope="col" class="name">Model</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">NDCG @<br>top 10%</th></tr></thead>
 <tbody>
-<tr class="group"><th colspan="9" scope="rowgroup"><span>Contextual gene-embedding models (ours)</span></th></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA (default, sum)</td><td class="n"><b>0.396</b></td><td class="n">0.921</td><td class="n"><b>0.783</b></td><td class="n"><b>0.728</b></td><td class="n">0.283</td><td class="n">0.725</td><td class="n">0.390</td><td class="n">0.359</td></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA (MLP)</td><td class="n">0.356</td><td class="n"><b>0.940</b></td><td class="n">0.773</td><td class="n">0.699</td><td class="n">0.296</td><td class="n">0.750</td><td class="n">0.333</td><td class="n">0.391</td></tr>
-<tr class="ours"><td class="name">Stack-Large LoRA (mean and residual heads)</td><td class="n">0.247</td><td class="n">0.901</td><td class="n">0.700</td><td class="n">0.585</td><td class="n">0.300</td><td class="n">0.728</td><td class="n">0.446</td><td class="n">0.495</td></tr>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Contextual gene-embedding models (ours)</span></th></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (default, sum)</td><td class="n"><b>0.493</b></td><td class="n">0.916</td><td class="n">0.660</td><td class="n"><b>0.658</b></td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (MLP)</td><td class="n">0.483</td><td class="n"><b>0.928</b></td><td class="n"><b>0.662</b></td><td class="n">0.642</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (mean and residual heads)</td><td class="n">0.413</td><td class="n">0.907</td><td class="n">0.644</td><td class="n">0.592</td></tr>
 </tbody>
 <tbody>
-<tr class="group"><th colspan="9" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">PromptCASL</td><td class="n">0.167</td><td class="n">0.858</td><td class="n">0.574</td><td class="n">0.479</td><td class="n">0.217</td><td class="n">0.621</td><td class="n">0.661</td><td class="n">0.541</td></tr>
-<tr><td class="name">MuSL</td><td class="n">0.207</td><td class="n">0.859</td><td class="n">0.623</td><td class="n">0.527</td><td class="n">0.274</td><td class="n">0.661</td><td class="n">0.508</td><td class="n">0.617</td></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.260</td><td class="n">0.698</td><td class="n">0.496</td><td class="n">0.516</td><td class="n">0.102</td><td class="n">0.532</td><td class="n">0.508</td><td class="n">0.403</td></tr>
-<tr><td class="name">SLMGAE</td><td class="n">0.061</td><td class="n">0.725</td><td class="n">0.518</td><td class="n">0.348</td><td class="n">0.358</td><td class="n"><b>0.773</b></td><td class="n">0.661</td><td class="n">0.541</td></tr>
-<tr><td class="name">KG4SL</td><td class="n">0.035</td><td class="n">0.630</td><td class="n">0.277</td><td class="n">0.217</td><td class="n">0.074</td><td class="n">0.575</td><td class="n">0.322</td><td class="n">0.230</td></tr>
-<tr><td class="name">MVGCN-iSL</td><td class="n">0.138</td><td class="n">0.885</td><td class="n">0.567</td><td class="n">0.453</td><td class="n">0.298</td><td class="n">0.653</td><td class="n">0.508</td><td class="n">0.652</td></tr>
-<tr><td class="name">ESM4SL</td><td class="n">0.055</td><td class="n">0.747</td><td class="n">0.368</td><td class="n">0.295</td><td class="n">0.131</td><td class="n">0.556</td><td class="n">0.339</td><td class="n">0.424</td></tr>
-<tr><td class="name">MiT4SL</td><td class="n">0.028</td><td class="n">0.732</td><td class="n">0.234</td><td class="n">0.163</td><td class="n">0.039</td><td class="n">0.523</td><td class="n">0.169</td><td class="n">0.153</td></tr>
-<tr><td class="name">Cilantro-SL</td><td class="n">0.017</td><td class="n">0.516</td><td class="n">0.125</td><td class="n">0.144</td><td class="n">0.000</td><td class="n">0.500</td><td class="n">0.271</td><td class="n">0.271</td></tr>
-<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.003</td><td class="n">0.524</td><td class="n">0.114</td><td class="n">0.091</td><td class="n">-0.025</td><td class="n">0.449</td><td class="n">0.250</td><td class="n">0.250</td></tr>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Published baselines</span></th></tr>
+<tr><td class="name">PromptCASL</td><td class="n">0.210</td><td class="n">0.817</td><td class="n">0.334</td><td class="n">0.356</td></tr>
+<tr><td class="name">MuSL</td><td class="n">0.292</td><td class="n">0.841</td><td class="n">0.504</td><td class="n">0.474</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.411</td><td class="n">0.734</td><td class="n">0.542</td><td class="n">0.585</td></tr>
+<tr><td class="name">SLMGAE</td><td class="n">0.099</td><td class="n">0.706</td><td class="n">0.341</td><td class="n">0.232</td></tr>
+<tr><td class="name">KG4SL</td><td class="n">0.052</td><td class="n">0.595</td><td class="n">0.193</td><td class="n">0.181</td></tr>
+<tr><td class="name">MVGCN-iSL</td><td class="n">0.130</td><td class="n">0.785</td><td class="n">0.332</td><td class="n">0.263</td></tr>
+<tr><td class="name">ESM4SL</td><td class="n">0.089</td><td class="n">0.720</td><td class="n">0.257</td><td class="n">0.226</td></tr>
+<tr><td class="name">MiT4SL</td><td class="n">0.068</td><td class="n">0.684</td><td class="n">0.206</td><td class="n">0.169</td></tr>
+<tr><td class="name">Cilantro-SL</td><td class="n">0.026</td><td class="n">0.514</td><td class="n">0.120</td><td class="n">0.146</td></tr>
+<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.005</td><td class="n">0.515</td><td class="n">0.105</td><td class="n">0.087</td></tr>
 </tbody>
 <tbody>
-<tr class="group"><th colspan="9" scope="rowgroup"><span>Other baselines and controls</span></th></tr>
-<tr><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.088</td><td class="n">0.831</td><td class="n">0.496</td><td class="n">0.360</td><td class="n"><b>0.383</b></td><td class="n">0.651</td><td class="n"><b>0.678</b></td><td class="n"><b>0.770</b></td></tr>
-<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.162</td><td class="n">0.846</td><td class="n">0.574</td><td class="n">0.498</td><td class="n">0.238</td><td class="n">0.618</td><td class="n">0.508</td><td class="n">0.631</td></tr>
-<tr><td class="name">Random score</td><td class="n">0.002</td><td class="n">0.518</td><td class="n">0.121</td><td class="n">0.085</td><td class="n">0.001</td><td class="n">0.448</td><td class="n">0.169</td><td class="n">0.193</td></tr>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Other baselines and controls</span></th></tr>
+<tr><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.137</td><td class="n">0.774</td><td class="n">0.374</td><td class="n">0.296</td></tr>
+<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.136</td><td class="n">0.741</td><td class="n">0.320</td><td class="n">0.283</td></tr>
+<tr><td class="name">Random score</td><td class="n">0.011</td><td class="n">0.528</td><td class="n">0.104</td><td class="n">0.076</td></tr>
 </tbody>
 </table>
 </div>

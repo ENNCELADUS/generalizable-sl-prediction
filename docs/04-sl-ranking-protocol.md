@@ -67,7 +67,12 @@ For [Table II](../src/experiments/sl/pooled_pairs.py), use the original split an
 matched scores. Keep the basal input of each line. Use the exact Table I training
 rows, including the extra bulk training lines, to determine SL label exposure.
 For validation, test and the descriptive test subset without measured GE, rank
-all genetic observations together within each of five pools.
+all genetic observations together within each of five pools. The [Table II display](../model-status.html#t2)
+uses only global seen and global new on test lines. The other pools remain in the diagnostic record.
+
+[Table III](../model-status.html#t3) uses Table I scoring on all pairs in the three test lines
+without measured GeneEffect. Average genetic screens with both classes within each study,
+studies within each line and then lines equally. This subgroup is descriptive.
 
 | Pool | Membership |
 |---|---|
