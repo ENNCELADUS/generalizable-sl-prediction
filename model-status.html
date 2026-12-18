@@ -48,9 +48,6 @@ a { color: var(--accent); text-underline-offset: 2px; }
   .keys > div:nth-child(n+3) { border-top: 1px solid var(--rule); }
 }
 
-#pooled-pairs figure { min-width: 0; }
-#pooled-pairs svg { width: 100%; height: auto; fill: var(--fg); }
-#pooled-pairs svg text { fill: var(--fg); }
 figure { margin: 0; display: grid; gap: 8px; }
 figure img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
 
@@ -108,7 +105,7 @@ td b { color: var(--accent); }
 </section>
 
 <section>
-<h2>Stage two: SL ranking</h2>
+<h2>SL Prediction</h2>
 <p class="cap" id="t1"><strong>Table 1.</strong> SL ranking on all 20 test lines of the rebuilt benchmark. The first row shows the mean of seeds 0, 1 and 2 for <a href="configs/sl/cm_mis.yaml">Stack-Large LoRA</a>. Bold marks the largest displayed value in each column. The remaining rows use the earlier 16-line split and cannot be compared directly with the first row. Normalized AUPRC = (AUPRC − positive rate) / (1 − positive rate).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table>
@@ -148,76 +145,53 @@ td b { color: var(--accent); }
 </section>
 
 <section id="pooled-pairs">
-<h2>Table II. Pooled SL predictions on held-out lines</h2>
-<p>Each observation keeps the score of its own cell line. We rank predictions across screens within each pool. Each row has equal weight. The split and models are the same as in Table I. This diagnostic has no role in model selection.</p>
-<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 160" width="820" height="160" role="img" aria-label="Test coverage and positive fraction"><g font-family="system-ui" font-size="15" fill="#172b3e"><text x="5" y="22">New in study · 367 positives in 20,860 observations · 1.76% positive</text><rect x="5" y="34" width="800" height="18" fill="#dde7ef"/><rect x="5" y="34" width="14.07478427612656" height="18" fill="#138574"/><text x="5" y="97">New globally · 203 positives in 1,544 observations · 13.15% positive</text><rect x="5" y="109" width="800" height="18" fill="#dde7ef"/><rect x="5" y="109" width="105.18134715025904" height="18" fill="#138574"/></g></svg><figcaption>Test positive fractions. Global exposure checks both gene orders across all training studies. Of 20,860 study-new observations, 19,316 have a training label in another study or orientation. One line supplies 201 of the 203 global-new positives.</figcaption></figure>
-<p class="cap">Benchmark v2, split of 13 December 2026. Mean over seeds 0–2 of the four metrics in the <a href="docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic">scoring protocol</a>. Higher is better. Compare models within a column. The distributions of scores and positives differ across screens.</p>
-<h3>Test</h3>
-<div class="wrap" role="region" aria-label="Pooled Test" tabindex="0"><table><colgroup><col style="width:27%"><col span="5" style="width:14.6%"></colgroup><thead><tr><th class="name">Model</th><th class="n">All</th><th class="n">Study seen</th><th class="n">Study new</th><th class="n">Global seen</th><th class="n">Global new</th></tr></thead><tbody>
-<tr><td class="name">Sum + adapter</td><td class="n">0.4663</td><td class="n">0.4782</td><td class="n">0.2717</td><td class="n">0.4756</td><td class="n">0.1606</td></tr>
-<tr><td class="name">Linear + adapter</td><td class="n">0.4678</td><td class="n">0.4795</td><td class="n">0.2835</td><td class="n">0.4770</td><td class="n">0.1519</td></tr>
-<tr><td class="name">MLP + adapter</td><td class="n">0.3854</td><td class="n">0.3899</td><td class="n">0.3157</td><td class="n">0.3901</td><td class="n">0.1816</td></tr>
-<tr><td class="name">Multiplicative</td><td class="n">0.3799</td><td class="n">0.3886</td><td class="n">0.2432</td><td class="n">0.3863</td><td class="n">0.1266</td></tr>
-<tr><td class="name">FiLM</td><td class="n">0.3743</td><td class="n">0.3807</td><td class="n">0.2573</td><td class="n">0.3794</td><td class="n">0.1692</td></tr>
-<tr><td class="name">Residual GE</td><td class="n">0.3089</td><td class="n">0.3171</td><td class="n">0.1726</td><td class="n">0.3161</td><td class="n">0.0589</td></tr>
-<tr><td class="name">Mean + residual GE</td><td class="n">0.3473</td><td class="n">0.3496</td><td class="n">0.3461</td><td class="n">0.3520</td><td class="n">0.1666</td></tr>
-<tr><td class="name">Width 512</td><td class="n">0.3925</td><td class="n">0.3993</td><td class="n">0.2683</td><td class="n">0.3983</td><td class="n">0.1588</td></tr>
-<tr><td class="name">Width 768</td><td class="n">0.3885</td><td class="n">0.3941</td><td class="n">0.2892</td><td class="n">0.3944</td><td class="n">0.1752</td></tr>
-<tr><td class="name">SL alone</td><td class="n">0.3766</td><td class="n">0.3814</td><td class="n">0.3220</td><td class="n">0.3813</td><td class="n">0.1805</td></tr>
-<tr><td class="name">GE weight 0.1</td><td class="n">0.3855</td><td class="n">0.3903</td><td class="n">0.3273</td><td class="n">0.3904</td><td class="n">0.1963</td></tr>
-</tbody></table></div>
-<h3>Test without measured GeneEffect</h3>
-<p class="cap">Descriptive only. Global new has six observations on one line with one positive. Do not use these rows to compare models.</p>
-<div class="wrap" role="region" aria-label="Pooled Test without measured GeneEffect" tabindex="0"><table><colgroup><col style="width:27%"><col span="5" style="width:14.6%"></colgroup><thead><tr><th class="name">Model</th><th class="n">All</th><th class="n">Study seen</th><th class="n">Study new</th><th class="n">Global seen</th><th class="n">Global new</th></tr></thead><tbody>
-<tr><td class="name">Sum + adapter</td><td class="n">0.6897</td><td class="n">0.7069</td><td class="n">0.4394</td><td class="n">0.6927</td><td class="n">0.1283</td></tr>
-<tr><td class="name">Linear + adapter</td><td class="n">0.6860</td><td class="n">0.7004</td><td class="n">0.4369</td><td class="n">0.6890</td><td class="n">0.1617</td></tr>
-<tr><td class="name">MLP + adapter</td><td class="n">0.6878</td><td class="n">0.6922</td><td class="n">0.4429</td><td class="n">0.6875</td><td class="n">0.5333</td></tr>
-<tr><td class="name">Multiplicative</td><td class="n">0.6601</td><td class="n">0.6654</td><td class="n">0.4596</td><td class="n">0.6597</td><td class="n">0.7667</td></tr>
-<tr><td class="name">FiLM</td><td class="n">0.6216</td><td class="n">0.6256</td><td class="n">0.5385</td><td class="n">0.6228</td><td class="n">0.3000</td></tr>
-<tr><td class="name">Residual GE</td><td class="n">0.6273</td><td class="n">0.6396</td><td class="n">0.5203</td><td class="n">0.6297</td><td class="n">0.5333</td></tr>
-<tr><td class="name">Mean + residual GE</td><td class="n">0.6111</td><td class="n">0.6084</td><td class="n">0.4923</td><td class="n">0.6114</td><td class="n">0.4417</td></tr>
-<tr><td class="name">Width 512</td><td class="n">0.6798</td><td class="n">0.6870</td><td class="n">0.5468</td><td class="n">0.6815</td><td class="n">0.3000</td></tr>
-<tr><td class="name">Width 768</td><td class="n">0.6645</td><td class="n">0.6751</td><td class="n">0.4355</td><td class="n">0.6645</td><td class="n">0.7667</td></tr>
-<tr><td class="name">SL alone</td><td class="n">0.6806</td><td class="n">0.6919</td><td class="n">0.4809</td><td class="n">0.6809</td><td class="n">0.5333</td></tr>
-<tr><td class="name">GE weight 0.1</td><td class="n">0.6718</td><td class="n">0.6801</td><td class="n">0.4878</td><td class="n">0.6714</td><td class="n">0.5333</td></tr>
-</tbody></table></div>
+<p class="cap" id="t2"><strong>Table 2.</strong> SL prediction on held-out test lines. A pair is seen if the same study labeled it in training. The three project models use the <a href="docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic">pooled scores</a> for the 20-line split. Each observation keeps its cell-line prediction and has equal weight within its group. The earlier results average scores across lines on the 16-line split. Compare only within each split. Pooled scores are means over three seeds.</p>
+<div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
+<table>
+<colgroup><col style="width:36%"><col span="4" style="width:16%"></colgroup>
+<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="2" scope="colgroup" class="grp">Seen pairs</th><th colspan="2" scope="colgroup" class="grp">New pairs</th></tr>
+<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th></tr></thead>
+<tbody>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Contextual gene-embedding models (ours) · pooled observations</span></th></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (default, sum)</td><td class="n">0.124</td><td class="n">0.507</td><td class="n">0.022</td><td class="n">0.204</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (MLP)</td><td class="n">0.050</td><td class="n">0.393</td><td class="n">0.029</td><td class="n">0.295</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (mean and residual heads)</td><td class="n">0.034</td><td class="n">0.329</td><td class="n">0.044</td><td class="n">0.351</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Published baselines · earlier 16-line split, line means</span></th></tr>
+<tr><td class="name">PromptCASL</td><td class="n">0.273</td><td class="n">0.493</td><td class="n">0.156</td><td class="n">0.377</td></tr>
+<tr><td class="name">MuSL</td><td class="n">0.237</td><td class="n">0.470</td><td class="n">0.167</td><td class="n">0.418</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.274</td><td class="n">0.432</td><td class="n">0.096</td><td class="n">0.390</td></tr>
+<tr><td class="name">SLMGAE</td><td class="n">0.164</td><td class="n">0.383</td><td class="n">0.119</td><td class="n">0.404</td></tr>
+<tr><td class="name">KG4SL</td><td class="n">0.123</td><td class="n">0.333</td><td class="n">0.115</td><td class="n">0.288</td></tr>
+<tr><td class="name">MVGCN-iSL</td><td class="n">0.092</td><td class="n">0.321</td><td class="n">0.118</td><td class="n">0.364</td></tr>
+<tr><td class="name">ESM4SL</td><td class="n">0.084</td><td class="n">0.300</td><td class="n">0.117</td><td class="n">0.271</td></tr>
+<tr><td class="name">MiT4SL</td><td class="n">0.023</td><td class="n">0.172</td><td class="n">0.096</td><td class="n">0.277</td></tr>
+<tr><td class="name">Cilantro-SL</td><td class="n">0.013</td><td class="n">0.135</td><td class="n">0.001</td><td class="n">0.233</td></tr>
+<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.000</td><td class="n">0.110</td><td class="n">0.024</td><td class="n">0.249</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Other baselines and controls · earlier 16-line split, line means</span></th></tr>
+<tr><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.174</td><td class="n">0.367</td><td class="n">0.269</td><td class="n">0.556</td></tr>
+<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.091</td><td class="n">0.283</td><td class="n">0.202</td><td class="n">0.397</td></tr>
+<tr><td class="name">Random score</td><td class="n">0.009</td><td class="n">0.127</td><td class="n">0.128</td><td class="n">0.219</td></tr>
+</tbody>
+</table>
+</div>
 </section>
 
 <section>
-<h2>Where the earlier default holds: seen and new pairs in unseen lines</h2>
-<p class="cap" id="t2"><strong>Historical table.</strong> Normalized AUPRC and recall @ top 10% by pair set on the 16 unseen test lines, for the earlier models on the benchmark before the rebuild; line means, higher is better, best in bold. A pair is seen if the same study labelled it in a training line, else new. Ours: mean of 3 seeds; others: 1 run. The default of 2026-12-13 has no such split yet.</p>
-<div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
+<p class="cap" id="t3"><strong>Table 3.</strong> SL prediction on the three test lines without measured GeneEffect. We use the same pooled scoring and pair definitions as in Table 2. Only 59 observations on two lines have new pairs, including 16 positives. These scores are descriptive. Pooled scores are means over three seeds.</p>
+<div class="wrap" role="region" aria-labelledby="t3" tabindex="0">
 <table>
-<colgroup><col style="width:31%"><col span="6" style="width:11.5%"></colgroup>
-<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="2" scope="colgroup" class="grp">Seen pairs</th><th colspan="2" scope="colgroup" class="grp">New pairs</th><th colspan="2" scope="colgroup" class="grp">Seen pairs, never SL in training</th></tr>
-<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th></tr></thead>
+<colgroup><col style="width:36%"><col span="4" style="width:16%"></colgroup>
+<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th colspan="2" scope="colgroup" class="grp">Seen pairs</th><th colspan="2" scope="colgroup" class="grp">New pairs</th></tr>
+<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">Recall @<br>top 10%</th></tr></thead>
 <tbody>
-<tr class="group"><th colspan="7" scope="rowgroup"><span>Earlier contextual gene-embedding models (ours)</span></th></tr>
-<tr class="ours"><td class="name">Frozen Stack-Large, two-part head, full soft target (default until 2026-12-13)</td><td class="n">0.368</td><td class="n"><b>0.569</b></td><td class="n">0.216</td><td class="n">0.401</td><td class="n">0.060</td><td class="n"><b>0.409</b></td></tr>
-<tr class="ours"><td class="name">Tx1-3B alone</td><td class="n"><b>0.370</b></td><td class="n">0.560</td><td class="n">0.220</td><td class="n">0.445</td><td class="n">0.067</td><td class="n">0.342</td></tr>
-<tr class="ours"><td class="name">Basal mean token alone</td><td class="n">0.348</td><td class="n">0.529</td><td class="n">0.186</td><td class="n">0.415</td><td class="n">0.066</td><td class="n">0.364</td></tr>
-</tbody>
-<tbody>
-<tr class="group"><th colspan="7" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
-<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.174</td><td class="n">0.367</td><td class="n"><b>0.269</b></td><td class="n"><b>0.556</b></td><td class="n">0.033</td><td class="n">0.192</td></tr>
-</tbody>
-<tbody>
-<tr class="group"><th colspan="7" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">PromptCASL</td><td class="n">0.273</td><td class="n">0.493</td><td class="n">0.156</td><td class="n">0.377</td><td class="n">0.028</td><td class="n">0.290</td></tr>
-<tr><td class="name">MuSL</td><td class="n">0.237</td><td class="n">0.470</td><td class="n">0.167</td><td class="n">0.418</td><td class="n">0.031</td><td class="n">0.273</td></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">0.274</td><td class="n">0.432</td><td class="n">0.096</td><td class="n">0.390</td><td class="n">0.022</td><td class="n">0.253</td></tr>
-<tr><td class="name">SLMGAE</td><td class="n">0.164</td><td class="n">0.383</td><td class="n">0.119</td><td class="n">0.404</td><td class="n">0.043</td><td class="n">0.221</td></tr>
-<tr><td class="name">KG4SL</td><td class="n">0.123</td><td class="n">0.333</td><td class="n">0.115</td><td class="n">0.288</td><td class="n"><b>0.077</b></td><td class="n">0.230</td></tr>
-<tr><td class="name">MVGCN-iSL</td><td class="n">0.092</td><td class="n">0.321</td><td class="n">0.118</td><td class="n">0.364</td><td class="n">0.028</td><td class="n">0.306</td></tr>
-<tr><td class="name">ESM4SL</td><td class="n">0.084</td><td class="n">0.300</td><td class="n">0.117</td><td class="n">0.271</td><td class="n">0.027</td><td class="n">0.203</td></tr>
-<tr><td class="name">MiT4SL</td><td class="n">0.023</td><td class="n">0.172</td><td class="n">0.096</td><td class="n">0.277</td><td class="n">0.002</td><td class="n">0.146</td></tr>
-<tr><td class="name">Cilantro-SL</td><td class="n">0.013</td><td class="n">0.135</td><td class="n">0.001</td><td class="n">0.233</td><td class="n">0.003</td><td class="n">0.119</td></tr>
-<tr><td class="name">SLIdR (lineage test)</td><td class="n">0.000</td><td class="n">0.110</td><td class="n">0.024</td><td class="n">0.249</td><td class="n">0.001</td><td class="n">0.163</td></tr>
-</tbody>
-<tbody>
-<tr class="group"><th colspan="7" scope="rowgroup"><span>Controls</span></th></tr>
-<tr><td class="name">Gene mean GeneEffect (reads no line)</td><td class="n">0.091</td><td class="n">0.283</td><td class="n">0.202</td><td class="n">0.397</td><td class="n">0.057</td><td class="n">0.324</td></tr>
-<tr><td class="name">Random score</td><td class="n">0.009</td><td class="n">0.127</td><td class="n">0.128</td><td class="n">0.219</td><td class="n">0.005</td><td class="n">0.099</td></tr>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Contextual gene-embedding models (ours) · pooled observations</span></th></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (default, sum)</td><td class="n">0.396</td><td class="n">0.783</td><td class="n">0.283</td><td class="n">0.390</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (MLP)</td><td class="n">0.356</td><td class="n">0.773</td><td class="n">0.296</td><td class="n">0.333</td></tr>
+<tr class="ours"><td class="name">Stack-Large LoRA (mean and residual heads)</td><td class="n">0.247</td><td class="n">0.700</td><td class="n">0.300</td><td class="n">0.446</td></tr>
 </tbody>
 </table>
 </div>
