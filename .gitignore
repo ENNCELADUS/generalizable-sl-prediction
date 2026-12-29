@@ -94,6 +94,7 @@ tests/integration/results/
 
 # External
 docs/references
+docs/transcripts
 hpdex/
 cell-eval/
 csc286_eval.py
