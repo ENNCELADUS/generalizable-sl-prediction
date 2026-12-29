@@ -1,74 +1,66 @@
-# 合成致死预测基准的研究目标、数据覆盖与评价方法
+# Research Objective, Data Coverage, and Evaluation Methodology of the Synthetic Lethality Prediction Benchmark
 
-## 概述
+## 1. Binary SL Prediction Task
 
-我们研究一个实际的筛选问题。给定一个训练时未见的细胞系和一组候选基因对，如果只能验证其中的前 10%，模型能找回多少实验报告的合成致死（synthetic lethality，SL）基因对？
-
-SynLethDB 3.0 和 SLKB 都能支持部分细胞系特异性预测任务。我们重新整理原始实验，主要是为了纳入 2022 年以后发表的多细胞系研究，恢复每次筛选的候选集合，并在相同的数据划分下比较模型。本文采用 [benchmark_v2 的筛选口径](sl-benchmark-methods.md)和 [2026-12-13 的细胞系划分](../04-sl-ranking-protocol.md)。
-
-## 1. SL 二分类任务
-
-给定基因 $g_i$、$g_j$ 和细胞系 $c$，二分类任务预测该基因对在该细胞系中是否为 SL。
+Given genes $g_i$, $g_j$ and a cell line $c$, the binary classification task predicts whether the gene pair is synthetic lethal (SL) in that cell line:
 
 $$
 f(g_i,g_j,c)\rightarrow s_{ij}^{(c)}\in\{0,1\}.
 $$
 
-$s_{ij}^{(c)}$ 表示预测类别。实际评测使用阈值化前的连续分数 $r_{ij}^{(c)}$，分数越高，验证优先级越高。若需要输出类别，可取 $s_{ij}^{(c)}=\mathbf{1}[r_{ij}^{(c)}\geq\tau]$。四项指标均不要求指定分类阈值 $\tau$。
+Here $s_{ij}^{(c)}$ denotes the predicted class. Evaluation uses the continuous score $r_{ij}^{(c)}$ before thresholding, where a higher score indicates higher validation priority. If discrete class predictions are needed, one can take $s_{ij}^{(c)}=\mathbf{1}[r_{ij}^{(c)}\geq\tau]$. None of the four evaluation metrics requires specifying a classification threshold $\tau$.
 
-实验标签按筛选（screen）记录。$1$ 表示该基因对达到该次筛选的 SL 判定标准，$0$ 表示已检测但未达到标准。未检测或无法判定的基因对不作为负例。同一基因对在同一细胞系中有相反的实验结果时，主评测分别保留各次筛选的标签。模型对该基因对和细胞系给出一个分数，研究和筛选编号仅用于追溯与分组。
+Experimental labels are recorded per screen. A label of $1$ indicates that the gene pair met the screen's SL calling criterion, and $0$ indicates that it was tested but did not meet the criterion. Untested or undetermined gene pairs are not treated as negatives. When the same gene pair has conflicting experimental outcomes in the same cell line across screens, the primary evaluation retains the label of each screen separately. The model assigns a single score to that gene pair and cell line; study and screen identifiers are used only for provenance and grouping.
 
-按细胞系划分训练集、验证集和测试集，分别包含 76、17 和 20 个细胞系。同一患者来源的细胞系归入同一集合。主任务评价对未见细胞系的泛化能力。另按基因对是否在训练中出现过分组，考察对未见基因对的泛化能力。
+The training, validation, and test sets are split by cell line, containing 76, 17, and 20 cell lines, respectively. Cell lines derived from the same patient are assigned to the same split. The primary task evaluates generalization to unseen cell lines. Pairs are also grouped by whether they appear in training to examine generalization to unseen gene pairs.
 
-## 2. 四项评价指标
+## 2. Four Evaluation Metrics
 
-每次筛选只比较实际检测且标签明确的候选。记候选数为 $n$，阳性数为 $P$，阳性率为 $\pi=P/n$，前 10% 的名额为 $k=0.1n$。仅纳入同时有阳性和阴性的筛选。
+Each screen compares only candidates that were actually tested and carry unambiguous labels. Let $n$ be the number of candidates, $P$ the number of positives, $\pi=P/n$ the positive rate, and $k=0.1n$ the top-10% cutoff. Only screens containing both positives and negatives are included.
 
-| 指标 | 计算方法 | 回答的问题 |
+| Metric | Definition | Question Answered |
 |:--|:--|:--|
-| Normalized AUPRC | $(\mathrm{AP}-\pi)/(1-\pi)$，其中 AP 为平均精确率 | 相对该次筛选的阳性率基线，模型把阳性排在前面的能力提高了多少？ |
-| AUROC | 随机抽取一个阳性和一个阴性，阳性得分更高的概率，平分计 0.5 | 模型区分阳性和阴性的能力如何？ |
-| Recall@10% | 前 10% 中的阳性数除以 $\min(P,k)$ | 在给定名额下，模型找回了最多可找回阳性数的多少？ |
-| NDCG@10% | 前 10% 中的阳性按名次 $j$ 加权，权重为 $1/\log_2(j+1)$，再除以理想排序的得分 | 模型能否把阳性排在最先验证的位置？ |
+| Normalized AUPRC | $(\mathrm{AP}-\pi)/(1-\pi)$, where AP is average precision | How much does the model improve ranking positives ahead of negatives relative to the screen's positive-rate baseline? |
+| AUROC | Probability that a randomly drawn positive scores higher than a randomly drawn negative (ties count as 0.5) | How well does the model distinguish positives from negatives? |
+| Recall@10% | Number of positives in the top 10% divided by $\min(P,k)$ | Within a fixed budget, what fraction of the maximum recoverable positives does the model retrieve? |
+| NDCG@10% | Positives in the top 10% weighted by rank $j$ as $1/\log_2(j+1)$, divided by the ideal ranking score | Does the model place positives at the very top of the validation list? |
 
-<sub><b>表 1.</b> 四项指标均使用二元实验标签。连续分数用于排序，不评价遗传相互作用（GI）强度的回归误差。并列分数和非整数名额按[评价方法 §6](sl-benchmark-methods.md#6-evaluation-metrics)处理。</sub>
+<sub><b>Table 1.</b> All four metrics use binary experimental labels. Continuous scores are evaluated for ranking rather than regression error on genetic interaction (GI) strength. Tied scores and non-integer cutoffs follow [Evaluation Metrics §6](sl-benchmark-methods.md#6-evaluation-metrics).</sub>
 
-## 3. 与 SynLethDB 3.0 和 SLKB 的比较
+## 3. Comparison with SynLethDB 3.0 and SLKB
 
-| 比较项 | SynLethDB 3.0 | SLKB | 本项目 benchmark |
+| Comparison Item | SynLethDB 3.0 | SLKB | This Benchmark |
 |:--|:--|:--|:--|
-| 统计范围 | 人类 SL 和 non-SL 两张归档明细表 | 原研究报告的双基因扰动结果 | 过滤后可评测的遗传筛选 |
-| SL / non-SL 记录 | 37,943 / 112,246 | 16,059 / 264,424 | 109,832 / 7,089,254 |
-| 合计记录 | 150,189 | 280,483，涉及 148,040 个独立基因对 | 7,199,086 |
-| 研究和细胞系覆盖 | non-SL 表涉及 11 个 PMID。SL 表中 43.0% 的记录未填细胞系或标为 TBD | 11 项研究，22 个细胞系，研究年份为 2016–2022 | 52 项研究，113 个细胞系，504 次筛选 |
-| 记录方式与粒度 | 基因对关系附带证据。一行可列多个 PMID 和细胞系 | 按研究、细胞系和基因对保留原始判定与分数，可从 sgRNA 计数重新评分 | 每行对应一次筛选中的一个基因对。研究和细胞系相同时，按锚定基因、文库或实验条件区分筛选 |
-| 标签与用途 | 整合实验、文本挖掘和计算证据，适合检索已报道关系 | 可比较五种评分方法。多数投票针对评分方法，未见跨研究表决规则 | 保留实验命中和未命中，支持在未见细胞系中按原候选集合评价排序 |
+| Scope | Human SL and non-SL archived detail tables | Dual-gene perturbation results reported by primary studies | Filtered genetic screens eligible for evaluation |
+| SL / non-SL records | 37,943 / 112,246 | 16,059 / 264,424 | 109,832 / 7,089,254 |
+| Total records | 150,189 | 280,483, covering 148,040 unique gene pairs | 7,199,086 |
+| Study and cell-line coverage | The non-SL table spans 11 PMIDs; 43.0% of SL records leave cell line blank or marked TBD | 11 studies, 22 cell lines, published 2016–2022 | 52 studies, 113 cell lines, 504 screens |
+| Recording format and granularity | Gene-pair relationships annotated with evidence; one row may list multiple PMIDs and cell lines | Retains original calls and scores by study, cell line, and gene pair; supports rescoring from sgRNA counts | Each row corresponds to one gene pair in one screen; within the same study and cell line, screens are separated by anchor gene, library, or experimental condition |
+| Labels and use | Integrates experimental, text-mining, and computational evidence; suited for retrieving reported pairs | Compares five scoring methods; majority voting operates across scoring methods with no cross-study voting rule | Retains both experimental hits and non-hits, supporting ranking evaluation over each screen's original candidate set in unseen cell lines |
 
-<sub><b>表 2.</b> 统计来源为 [SynLethDB 归档文件](https://zenodo.org/records/22843223)及[字段说明](https://www.synlethdb.com/help/guide/download)、[SLKB 官网](https://slkb.osubmi.org/)及[原始论文](https://doi.org/10.1093/nar/gkad806)、[本项目筛选流程及表 S1](sl-benchmark-methods.md#supplementary-tables)。三者的记录单位不同，记录数不能直接解释为独立基因对数。SLKB 的多数投票结果未计入原始记录数。</sub>
+**Compared with SynLethDB, the main difference is whether the comparison universe of a screen can be reconstructed.** For example, the SynLethDB non-SL table lists K562, JURKAT, and two PMIDs (30033366, 31300006) on a single row for CTNNBL1–POLD3. The field documentation does not specify a one-to-one mapping between the two lists. From that row alone, one cannot determine which cell lines each study tested or recover the full candidate set of each screen.
 
-**与 SynLethDB 相比，主要区别是能否还原一次筛选的比较范围。** 例如，SynLethDB 的 non-SL 表将 CTNNBL1–POLD3 的 K562、JURKAT 和两个 PMID（30033366、31300006）列在同一行。字段说明没有规定两个列表如何一一对应。仅凭该行不能确定各研究分别检测了哪些细胞系，也不能恢复每次筛选的完整候选集合。
+**Compared with SLKB, the main additions are more recent studies and broader cell-line coverage.** Using the counting unit of Table S1, 26 of the 62 studies collected before filtering were published between 2023 and 2026. For instance, [Klingbeil 2024](https://doi.org/10.1158/2159-8290.CD-23-1529) and [Harle 2025](https://doi.org/10.1186/s13059-025-03737-w) cover 22 and 26 cell lines, respectively. When the same study tests the same gene pair across multiple cell lines, one can hold the study and gene pair fixed and test whether a model ranks SL-positive cell lines ahead of non-hit lines. Approximately 73.4% of observations in the final dataset come from HAP1, so assessing coverage requires considering both the number of cell lines and repeated measurements across lines.
 
-**与 SLKB 相比，主要增量是较新研究和更广的细胞系覆盖。** 按表 S1 的统计单位，筛选前收集的 62 项研究中，26 项来自 2023–2026 年。例如，[Klingbeil 2024](https://doi.org/10.1158/2159-8290.CD-23-1529) 和 [Harle 2025](https://doi.org/10.1186/s13059-025-03737-w) 分别覆盖 22 和 26 个细胞系。同一研究在多个细胞系中检测相同基因对时，可以固定研究和基因对，检验模型能否把报告 SL 的细胞系排在未命中的细胞系之前。最终数据中约 73.4% 的观测来自 HAP1，评估覆盖面时还需看细胞系数和跨细胞系重复测量。
+## 4. Role of Auxiliary Modalities in the Model
 
-## 4. 辅助模态在模型中的作用
+SL screens provide the primary supervision labels. Expression and perturbation data support modeling, with distinct roles during training and inference.
 
-SL 筛选提供主要监督标签。表达和扰动数据用于建模，各模态在训练和预测阶段的用途不同。
-
-| 数据 | 模型如何使用 | 研究目的 |
+| Data | How the Model Uses It | Research Purpose |
 |:--|:--|:--|
-| 基础状态单细胞 RNA 测序（basal scRNA-seq） | 77 个细胞系有未扰动的单细胞表达数据。模型可读取细胞群体的表达分布 | 与同一批细胞的平均表达（pseudobulk）比较，检验细胞间差异是否提供额外信息 |
-| Bulk RNA-seq | 其余 36 个细胞系使用 DepMap 群体表达作为训练时的细胞系背景输入 | 扩大训练覆盖。在同时具有两种测量的细胞系中，可比较群体表达和单细胞表达 |
-| Perturb-seq | 在[多任务模型](../05-research-roadmap.md)中，单基因失活后的实测转录响应作为训练阶段的辅助监督 | 检验学习扰动响应能否改善 SL 排序 |
+| Basal single-cell RNA-seq (basal scRNA-seq) | 77 cell lines have unperturbed single-cell expression profiles; the model reads the expression distribution of the cell population | Compare against the mean expression of the same cells (pseudobulk) to test whether cell-to-cell heterogeneity adds information |
+| Bulk RNA-seq | The remaining 36 cell lines use DepMap bulk expression as cell-line context input during training | Expand training coverage; in cell lines with both measurements, compare bulk and single-cell expression |
+| Perturb-seq | In the [multitask model](../05-research-roadmap.md), measured transcriptional responses to single-gene loss of function serve as auxiliary supervision during training | Test whether learning perturbation responses improves SL ranking |
 
-<sub><b>表 3.</b> [Perturb-seq 数据集](perturbseq.md)与 SL 筛选分别整理。涉及遗传 Perturb-seq 的细胞系留在训练侧。预测新细胞系时不使用该细胞系的实测扰动响应、GeneEffect 或 SL 标签。</sub>
+<sub><b>Table 3.</b> The [Perturb-seq collection](perturbseq.md) is curated separately from the SL screens. Cell lines with genetic Perturb-seq data remain on the training side. Predictions for a new cell line never use its measured perturbation response, GeneEffect, or SL labels.</sub>
 
-## 5. 跨研究标签冲突与分层平均
+## 5. Cross-Study Label Conflicts and Hierarchical Averaging
 
-同一细胞系中的同一基因对，如果研究 A 报告为 SL，研究 B 报告为 non-SL，我们[按研究来源保留两条实验记录](sl-benchmark-methods.md#3-harmonisation-aggregation-and-filtering)，分别标为 $1$ 和 $0$。主评测保留两条记录，模型对它们使用同一个预测分数。
+When the same gene pair in the same cell line is reported as SL by study A and non-SL by study B, we [retain both experimental records by study provenance](sl-benchmark-methods.md#3-harmonisation-aggregation-and-filtering), labeled $1$ and $0$ respectively. The primary evaluation keeps both records, and the model assigns the same predicted score to both.
 
-各研究的扰动方式、检测能力和命中阈值可能不同。研究 B 未检出 SL，不能据此排除该相互作用。因此，我们不通过跨研究多数投票指定唯一标签，也不因结果冲突而删除记录。这样可以追溯分歧，但无法仅凭这些记录确定真实的 SL 状态。
+Studies can differ in perturbation modality, assay sensitivity, and hit-calling thresholds. A non-hit in study B does not rule out the interaction. Accordingly, we neither assign a single label by cross-study majority vote nor discard conflicting records. This preserves traceability of discrepancies, though these records alone cannot establish the true underlying SL state.
 
-**分层平均的统计含义。** 与 SLKB 按研究和细胞系区分实验记录的粒度对齐，以同一细胞系内的一项研究（study × cell line）作为分层汇总的最小评价单元。对表 1 中任一指标，记 $M_{c,s}$ 为研究 $s$ 在细胞系 $c$ 上的指标值，$\mathcal S_c$ 为该细胞系中可评价的研究集合，$\mathcal C$ 为测试细胞系集合。先在每个细胞系内对研究等权平均，再对细胞系等权平均。
+**Statistical meaning of hierarchical averaging.** Aligned with SLKB's granularity of distinguishing experimental records by study and cell line, a single study within a cell line (study × cell line) serves as the smallest aggregation unit. For any metric in Table 1, let $M_{c,s}$ denote the metric value for study $s$ in cell line $c$, $\mathcal S_c$ the set of evaluable studies in that cell line, and $\mathcal C$ the set of test cell lines. We first average equally across studies within each cell line, then average equally across cell lines:
 
 $$
 M_c = \frac{1}{|\mathcal S_c|}\sum_{s\in\mathcal S_c} M_{c,s},
@@ -76,6 +68,6 @@ M_c = \frac{1}{|\mathcal S_c|}\sum_{s\in\mathcal S_c} M_{c,s},
 M = \frac{1}{|\mathcal C|}\sum_{c\in\mathcal C} M_c.
 $$
 
-$M$ 表示先等概率抽取一个测试细胞系，再从该细胞系中等概率抽取一项可评价研究时的期望排序表现。研究不会因检测的基因对更多而获得更高权重，细胞系也不会因研究更多而主导总体结果。跨研究平均的是评价指标，实验标签仍各自保留。
+$M$ represents the expected ranking performance when first drawing a test cell line uniformly at random and then drawing an evaluable study in that cell line uniformly at random. Studies do not receive higher weight for testing more gene pairs, and cell lines do not dominate the overall score by having more studies. Hierarchical averaging combines evaluation metrics across studies while keeping experimental labels separate.
 
-[当前主评测](sl-benchmark-methods.md#6-evaluation-metrics)中，若同一研究在同一细胞系有多次筛选，$M_{c,s}$ 取各次合格筛选指标的均值。将所有候选合并后重新计算指标可能得到不同的结果。
+In the [current primary evaluation](sl-benchmark-methods.md#6-evaluation-metrics), if a study contains multiple screens in the same cell line, $M_{c,s}$ is the mean of the metric across its eligible screens. Pooling all candidates before recomputing metrics can yield different results.
