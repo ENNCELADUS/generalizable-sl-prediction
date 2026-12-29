@@ -4,7 +4,7 @@
 
 ## 1. Can additional perturb-seq data improve SL prediction?
 
-Use [Stack-Large LoRA](../configs/sl/cm_mis.yaml) as the baseline. Keep the CM-MIS sampler and pairwise loss
+For §1.1–1.2, use two-stage [Stack-Large LoRA](../configs/sl/cm_mis.yaml) as the baseline; §1.3.1 promotes unified multitask [Stack-Large LoRA](../configs/sl/unified_u1.yaml) (`unified_u1`) as the default. Keep the CM-MIS sampler and pairwise loss
 fixed during SL training. The split has 76 training, 17 validation and 20 test lines. Use only training data for the probes.
 
 ### 1.1 What do measured responses add to V(g,c)?
@@ -87,7 +87,7 @@ Keep these comparisons outside the unified queue.
 
 ### 2.1 Regression on comparable screens
 
-- [x] Integrate Billmann 2026 and other SL screens into the [benchmark](data/sl-preprocessing.md).
+- [x] Integrate Billmann 2026 and other SL screens into the [benchmark](data/sl-benchmark-methods.md).
 - [x] Compare single effects, double effects and additive residuals across five studies.
 - [ ] Select screens with comparable definitions of GI strength.
 - [ ] Evaluate continuous GI predictions on unseen pairs, genes and cell lines separately.

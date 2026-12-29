@@ -31,7 +31,7 @@ Direct entry points, `python -m src.<module>` from the repository root (`.venv-t
 | `experiments.prepare` | preparation alone, or growing the prepared root by new lines | [Extra single-cell lines](#extra-single-cell-lines) |
 | `data.builders.build_extra_single_cell_sources`, `recount_extra_single_cell_sources`, `build_extra_single_cell_lines`, `plan_second_sources`, `build_cell_line_geneeffect_split` | the single-cell extras and the final split | [Extra single-cell lines](#extra-single-cell-lines) |
 | `data.builders.cellosaurus_context`, `embed_protein_sources`; `data.gene_sources` | the stage-one context text and gene sources | [Stage-one inputs](#the-stage-one-inputs) |
-| `data.builders.build_extra_bulk_lines`, `build_cell_line_geneeffect_226_split`, `build_sl_screen_benchmark`, `build_sl_study_benchmark`, `build_sl_split` | tracked membership files and benchmarks | their cards: [bulk lines](../docs/data/extra-bulk-lines-26q1.md), [226](../docs/data/cell-line-geneeffect-226.md), [SL benchmark](../docs/data/sl-preprocessing.md) |
+| `data.builders.build_extra_bulk_lines`, `build_cell_line_geneeffect_226_split`, `build_sl_screen_benchmark`, `build_sl_study_benchmark`, `build_sl_split` | tracked membership files and benchmarks | their cards: [bulk lines](../docs/data/extra-bulk-lines-26q1.md), [226](../docs/data/cell-line-geneeffect-226.md), [SL benchmark](../docs/data/sl-benchmark-methods.md) |
 | `data.builders.build_context_reference`, `build_state_programs` | the linear model's reference tables and pinned cell-state programs (on the Mac) | [context-generalization design](../docs/specs/history/2026-10-04-context-generalization-design.md), [noise-diagnosis design](../docs/specs/history/2026-10-12-noise-diagnosis-design.md) |
 | `experiments.registry` | the experiment registry `results/registry.sqlite` (on the Mac): `build`, `update`, `verify`, `list`, `search`, `show`, `compare`, `metrics`, each with `--json` | [SL protocol](../docs/04-sl-ranking-protocol.md), `src/experiments/registry/__main__.py` |
 | `data.builders.prepare_kinker_umi_h5ad`, `prepare_cell_line_atlas_raw_umi`, `build_exp13_esm2_universe` | the 226 benchmark's raw-UMI basal h5ad and ESM2 table | [226 card](../docs/data/cell-line-geneeffect-226.md), [Tx1 input record](../results/exp13_stage0/README.md) |
@@ -249,7 +249,7 @@ for i in 0 1 2 3; do CUDA_VISIBLE_DEVICES=$i OMP_NUM_THREADS=8 setsid nohup hpc/
 ```
 
 `sl-baselines` (`src.experiments.sl.benchmark_baselines`) reads the multi-study SL benchmark's labels, the SL split
-and the backbone's GeneEffect table ([data card](../docs/data/sl-preprocessing.md)). It scores each validation and test
+and the backbone's GeneEffect table ([benchmark methods](../docs/data/sl-benchmark-methods.md)). It scores each validation and test
 list with pair identity, pan-essentiality, the predicted and the measured GeneEffect (a reference, on lines with
 GeneEffect only). It also scores the training lists, in sample and for all pairs only, with every scorer whose table
 covers them (Table 1's Training column). It writes `scores.parquet`, `lists.csv`, `lines.csv`, `summary.csv` (normalized AUPRC, AUROC, and recall and NDCG in the top 10% of every row, row set and line group), `metrics.json` and `results.md` to

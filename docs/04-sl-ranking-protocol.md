@@ -2,7 +2,7 @@
 
 Living protocol, updated 2026-12-29. It holds the current method of **context-specific SL ranking in held-out
 cell lines** under [the research blueprint](01-blueprint.md): objective (§1), metrics and test sets (§2), rules (§3),
-label ceilings (§4) and the default model (§26). Data card: [SL benchmark card](data/sl-preprocessing.md). Commands:
+label ceilings (§4) and the default model (§26). Data documentation: [SL benchmark methods](data/sl-benchmark-methods.md) and [rationale](data/sl-benchmark-rationale.md). Commands:
 [runbook](../hpc/README.md).
 
 **History is in the experiment registry, not here.** The studies §5 to §25 (their arms, tables, readings and decisions)
@@ -32,8 +32,8 @@ generalises to **unseen cell lines** beyond pair identity, pan-essentiality, and
 ## 2. Metrics and test sets
 
 Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2026-12-12 (SL protocol §24; 8,101,917 rows in
-612 screens; labels SHA-256 `d67ddaf3…`; [card](data/sl-preprocessing.md)), 113 eligible lines (76 train, 17 validation and 20 test). The
-split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, card §5) puts every Perturb-seq line and its patient
+612 screens; labels SHA-256 `d67ddaf3…`; [methods and preprocessing](data/sl-benchmark-methods.md)), 113 eligible lines (76 train, 17 validation and 20 test). The
+split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, [methods §5](data/sl-benchmark-methods.md#5-cell-line-split)) puts every Perturb-seq line and its patient
 on the training side; do not compare validation or test scores across it or across the label rebuild of 2026-12-12.
 
 - **Four ranking metrics** (computed per screen, averaged over screens, studies, then lines; `src/experiments/sl/benchmark_baselines.py`):

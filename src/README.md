@@ -4,9 +4,9 @@
 | --- | --- |
 | Prepare data | [Preparation](experiments/prepare.py), [builders](data/builders/), [split guards](data/splits.py) |
 | Predict GeneEffect | [Linear model](linear_model/), [stage one](experiments/stage_one/) |
-| Rank SL pairs | [Training and scoring](experiments/sl/embedding.py), [model](model/sl_embedding.py), [baselines](experiments/sl/benchmark_baselines.py) |
-| Sample stage two with CM-MIS | [sampler](data/cm_mis.py), [loss](training/cm_mis.py), [diagnostics](experiments/sl/cm_mis_monitor.py), [budget search](experiments/sl/cm_mis_search.py) and its [report](experiments/sl/cm_mis_report.py), [run log and W&B](experiments/sl/tracking.py) |
-| Train SL with GeneEffect and the measured response | [Training and scoring](experiments/sl/unified.py), [model](model/sl_unified.py), [response targets](experiments/sl/unified_response.py), [queue](experiments/sl/embedding_queue.py) |
+| Rank SL pairs (default unified multitask) | [Training and scoring](experiments/sl/unified.py), [model](model/sl_unified.py), [response targets](experiments/sl/unified_response.py), [queue](experiments/sl/embedding_queue.py) |
+| Rank SL pairs (two-stage and baselines) | [Training and scoring](experiments/sl/embedding.py), [model](model/sl_embedding.py), [baselines](experiments/sl/benchmark_baselines.py) |
+| Sample SL training with CM-MIS | [sampler](data/cm_mis.py), [loss](training/cm_mis.py), [diagnostics](experiments/sl/cm_mis_monitor.py), [budget search](experiments/sl/cm_mis_search.py) and its [report](experiments/sl/cm_mis_report.py), [run log and W&B](experiments/sl/tracking.py) |
 | Probe measured Perturb-seq responses | [Response sums](data/builders/build_perturbseq_responses.py), [response and noise](experiments/sl/perturbseq_response.py), [stage-one vectors](experiments/sl/stage_one_vectors.py), [probe](experiments/sl/perturbseq_probe.py), [cross-line contrasts](experiments/sl/perturbseq_lines.py), [historical K-562 check](experiments/sl/perturbseq_gi_check.py), [frozen Stack-Large population means](../hpc/stack/embed_perturbseq.py) |
 | Audit the contextual gene representation V(g, c) | [Geometry, two-way parts, gradients and frozen readers](experiments/sl/representation_audit.py), [tables and figures](experiments/sl/representation_audit_report.py) |
 | Pool saved matched SL scores for Table II | [Builder and scoring](experiments/sl/pooled_pairs.py), [protocol](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic) |
