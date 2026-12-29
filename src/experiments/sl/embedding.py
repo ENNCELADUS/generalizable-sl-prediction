@@ -4032,7 +4032,7 @@ def load_data(
     offsets = np.concatenate(
         [[0], np.cumsum(tokens),
          [int(tokens.sum())] * (len(lines) - len(token_lines))]
-    )  # fmt: skip
+    ).astype(np.int64)  # fmt: skip
     with_rows = set(rows["model_id"])
     feature_lines = [m for m in lines if m in with_rows]
     in_line = {}

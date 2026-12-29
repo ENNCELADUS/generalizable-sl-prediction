@@ -173,7 +173,6 @@ class LiveCells:
         cache; with ``each``, of the means of its cells' rows."""
 
         def mean(cells: Tensor, line: int) -> Tensor:
-            # offsets are float64 when every line has cells (np.concatenate with [])
             rows = cells[int(data.offsets[line]) : int(data.offsets[line + 1])]
             return rows.float().mean(dim=0)
 
