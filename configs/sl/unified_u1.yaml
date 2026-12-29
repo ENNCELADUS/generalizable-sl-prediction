@@ -1,4 +1,5 @@
-# Unified SL multitask study: SL and GeneEffect on the shared adapter.
+# Unified multitask Stack-Large LoRA (unified_u1), the default SL model (SL protocol §26).
+# Trains SL ranking and GeneEffect jointly from the first update on the shared adapter.
 # hpc/run.sh sl-unified configs/sl/unified_u1.yaml --run-id unified_u1_seed0
 kind: sl_unified
 base: configs/sl/cm_mis.yaml

@@ -56,11 +56,11 @@ Keep the SL pair head, CM-MIS and the ranking loss fixed. Train the SL head on f
 The unified training design (`docs/specs/2026-12-17-unified-sl-multitask-design.md`, local) fixes the comparisons before launch. No arm waits for another model to win. P and H denote the PC and HVG targets above.
 
 - [x] Build the trainer, the models and the response targets (`src/experiments/sl/unified.py`, `src/model/sl_unified.py`, `src/experiments/sl/unified_response.py`) and the 24 configs `configs/sl/unified_<arm>.yaml` ([commands](../hpc/README.md#unified-sl-multitask-study-roadmap-131)).
-- [x] Launch all 24 configurations at seeds 0–2 on eight GPUs (2026-12-17, `outputs/sl/unified/`).
-- [ ] Compare shared features with task-specific adapters (U0, U1, U2P/H, U3, U4P/H).
-- [ ] Compare the gene-pair prior, additive corrections, pair gates, detached branches and a capacity control (G0, G1, G2, G3P/H, G4P/H, G5P/H, GC).
-- [ ] Compare fixed losses with GradNorm and two- and three-branch ForkMerge (GNP/H, FM1, FM2P/H, FM3P/H). Use validation for merge choices.
-- [ ] Report within-screen SL ranking, new pairs, basal input controls and cost for the finished runs. Use the existing split.
+- [x] Launch and finish all 24 configurations at seeds 0–2 on eight GPUs (72/72 fits completed 2026-12-18, `results/sl_unified_20261218/three_seed_results.md`).
+- [x] Compare shared features with task-specific adapters (U0, U1, U2P/H, U3, U4P/H). `U1` (SL + GeneEffect on the shared adapter) led validation (`0.5411` val / `0.5513` test, matched minus mean input `+0.0575` val / `+0.0204` test) and was promoted to the default SL model (2026-12-29, [SL protocol §26](04-sl-ranking-protocol.md#26-default-model-2026-12-29)). Neither response target improved over `U1` on all pairs.
+- [x] Compare the gene-pair prior, additive corrections, pair gates, detached branches and a capacity control (G0, G1, G2, G3P/H, G4P/H, G5P/H, GC). None exceeded `U1` on validation.
+- [x] Compare fixed losses with GradNorm and two- and three-branch ForkMerge (GNP/H, FM1, FM2P/H, FM3P/H). None exceeded `U1` on validation.
+- [ ] Run pooled global pair-exposure scoring (Table II) on the H20 for `unified_u1` and report unseen-pair transfer alongside the finished all-pairs results.
 
 #### 1.3.2 Separate two-stage comparisons
 

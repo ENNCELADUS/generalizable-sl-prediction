@@ -418,7 +418,7 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml
 ```
 
 The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model until 2026-12-06 (the
-default is now Stack-Large LoRA, SL protocol §26; its launch is near the end of
+default is now Unified multitask Stack-Large LoRA (`unified_u1`), SL protocol §26; its launch is near the end of
 this file). The input arms are
 that config with one more input: the text and the lineage with five merge layers, mutations and copy number with
 two, then the seven context sources ([card](../docs/data/gene-in-line-features.md)). Their caches first (CPU, except the
@@ -1186,11 +1186,13 @@ The runs are `outputs/sl/embedding/v2_losses_<arm>[_trial<NN>]_seed<N>/` with `b
 
 ### The default (SL protocol §26)
 
-Stack-Large LoRA uses CM-MIS sampling and the within-screen pairwise loss. Use the same config for all seeds.
+Unified multitask Stack-Large LoRA (`unified_u1`) trains SL ranking (CM-MIS sampling and the within-screen pairwise
+loss) and DepMap GeneEffect regression jointly from the first update on a shared conditional adapter. Use the same
+config for all seeds.
 
 ```bash
 for s in 0 1 2; do
-  PYTHONPATH=data/models/stack/site hpc/run.sh sl-embedding configs/sl/cm_mis.yaml --seed "$s" --run-id "stack_lora_seed${s}"
+  PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified configs/sl/unified_u1.yaml --seed "$s" --run-id "unified_u1_seed${s}"
 done
 ```
 
@@ -1234,7 +1236,7 @@ PYTHONPATH=data/models/stack/site CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding
 
 `sl-unified` trains SL ranking with GeneEffect and the measured Perturb-seq response from the first update
 (`src/experiments/sl/unified.py`; no frozen phase and no checkpoint of another run). Each of the 24 configs
-`configs/sl/unified_<arm>.yaml` is the default model (`base: configs/sl/cm_mis.yaml`) with one arm. P is the target of
+`configs/sl/unified_<arm>.yaml` inherits the base model settings (`base: configs/sl/cm_mis.yaml`) with one arm. `unified_u1` is the default SL model (SL protocol §26). P is the target of
 64 response components and H the response on 2,000 variable genes.
 
 | Arms | Model | Losses |

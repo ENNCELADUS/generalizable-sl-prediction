@@ -1,7 +1,7 @@
 # Experiment Protocol: Held-Out-Cell-Line SL Ranking
 
-Living protocol, updated 2026-12-13. It holds the current method of **stage two (context-specific SL ranking in held-out
-cell lines)** under [the research blueprint](01-blueprint.md): objective (§1), metrics and test sets (§2), rules (§3),
+Living protocol, updated 2026-12-29. It holds the current method of **context-specific SL ranking in held-out
+cell lines** under [the research blueprint](01-blueprint.md): objective (§1), metrics and test sets (§2), rules (§3),
 label ceilings (§4) and the default model (§26). Data card: [SL benchmark card](data/sl-preprocessing.md). Commands:
 [runbook](../hpc/README.md).
 
@@ -216,52 +216,53 @@ test difference of about 0.02 between two arms is training noise (§10). The pai
 | §24 | 2026-12-12 | benchmark | Rebuilt benchmark_v2 (8,101,917 rows, 612 screens); test rows unchanged; Lin 2025 pending | — |
 | §25 | 2026-12-12 | no-gain | Loss comparison on the rebuilt v2: no objective above the full soft target beyond noise | `sl_v2_losses` |
 
-## 26. Default model (2026-12-15)
+## 26. Default model (2026-12-29)
 
-[Stack-Large LoRA](../configs/sl/cm_mis.yaml) (`stack_lora`) uses the CM-MIS sampler and pairwise loss.
-The [launch instructions](../hpc/README.md#the-default-sl-protocol-26) use the same configuration for each seed.
+[Unified multitask Stack-Large LoRA](../configs/sl/unified_u1.yaml) (`unified_u1`) trains SL ranking and DepMap
+GeneEffect regression jointly from the first update on a shared conditional adapter, using the CM-MIS sampler and
+within-screen pairwise loss ([trainer](../src/experiments/sl/unified.py), [model](../src/model/sl_unified.py)).
+The [launch instructions](../hpc/README.md#the-default-sl-protocol-26) use the same configuration for each seed. It
+inherits its data, encoder, sampler and optimizer settings from `configs/sl/cm_mis.yaml` (the previous two-stage
+default from 2026-12-15).
 
 - **Gene vector.** $u_g = \sum_s P_s(k_{gs}) + r_g \in \mathbb{R}^{256}$: $k_{gs}$ are the frozen, mean-centred gene
   sources (`gene_text` function text, `esmc_600m` ESM C 600M, `string_space` STRING), $P_s$ their projections, and $r_g$
   a free per-gene deviation that starts at zero.
 - **Basal state.** The line's mean Stack-Large cell embedding (1,600 values; a bulk-only line reads 32 offset-aligned
   pseudo-cells from its DepMap bulk RNA) through RMSNorm, Linear(1,600 → 1,024), GELU and Linear(1,024 → 256, zero
-  start) gives $h(c)$. No line reads a basal mean token (`cells.mean_token_dropout: 1`; one subgroup).
-- **Fusion.** The conditional adapter $V(g, c) = u_g + W_\text{up}(\mathrm{GELU}(W_\text{down}[u_g ; h(c)]))$, with a
-  zero $W_\text{up}$ at the start and a bottleneck of 128.
-- **Pair head in two parts** (`model.head: decoupled`, §16). With $\phi(x, y) = [x + y ; x \odot y]$ and $\bar V_g$ the
-  gene's embedding on the reference input (no cells, no basal mean token, no context input: the same in every line),
+  start) gives $h(c)$. No line reads a basal mean token (`cells.mean_token_dropout: 1`; one subgroup). A LoRA of rank 8
+  on Stack-Large trains from step one (learning rate $10^{-4}$; each training line reads a random set of 256 of its
+  cells through the encoder); the base Stack-Large weights stay frozen.
+- **Shared fusion.** The conditional adapter $V(g, c) = u_g + W_\text{up}(\mathrm{GELU}(W_\text{down}[u_g ; h(c)]))$,
+  with a zero $W_\text{up}$ at the start and a bottleneck of 128, produces the shared gene-in-line representation read by
+  both task heads.
+- **SL pair head in two parts** (`model.head: decoupled`, §16). With $\phi(x, y) = [x + y ; x \odot y]$ and $\bar V_g$
+  the gene's embedding on the reference input (no cells, no basal mean token, no context input: the same in every line),
   $$s(A, B, c) = \underbrace{w_p \cdot [\phi(\bar V_A, \bar V_B) ; \text{flag}] + b}_{s_\text{prior}(A, B)}
   + \underbrace{w_d \cdot \big(\phi(V_A(c), V_B(c)) - \phi(\bar V_A, \bar V_B)\big)}_{\Delta s(A, B, c)},$$
   where `flag` marks a combinatorial pair and $w_d$ starts as a copy of $w_p$. The score is symmetric in $A$ and $B$.
-- **Stage one (pretraining).** The target is $(\text{GeneEffect} - c_0)/s_0$, with one global centre $c_0$ and scale
-  $s_0$ over all fit-line values, and an MSE loss. The fit lines (974 since 2026-12-13; 373 with cells, 68 of them SL
-  training lines) are every labelled single-cell and bulk-only training-side line with GeneEffect, the SL training
-  lines included, but the early-stop lines. Early stopping reads the GeneEffect loss on the early-stop lines: a draw
-  of whole patients with a fixed seed (`STOP_SEED` 0) of about 10% of the labelled single-cell training lines without
-  an SL label (36 lines of 36 patients), so that no patient has a fit line and an early-stop line
-  (`stage_one_lines`). No validation or test line, no line of their patients and no excluded line enters the fit, the
-  early stop, the targets or a statistic fit on the fit lines; the code raises otherwise. (Until 2026-12-13: 928 fit
-  lines without any SL line or its patients, and early stopping on the SL training lines.) 32 lines and 512 genes in
-  a step; learning rate $8.61 \times 10^{-4}$; at most 30 epochs, patience 3.
-- **Stage two (SL training).** CM-MIS samples the 76 training lines. The coverage stream visits each positive
-  once per pass. Replay gives equal weight to lines, studies within a line and screens within a study.
-  The step budgets are 168 coverage slots and 88 replay slots. The sampler draws negatives by stratum
-  within each screen. An epoch has 200 steps. Training uses at most 30 epochs with patience 5.
-  Phase 1 trains the pair head on the frozen stage-one model; phase 2 trains the whole model with the
-  GeneEffect loss at weight 1, and a LoRA of rank 8 on Stack-Large (learning rate $10^{-4}$; each training line reads
-  a random set of 256 of its cells through the encoder, §21). Learning rates: the head $6.06 \times 10^{-4}$, the
-  backbone $4.55 \times 10^{-5}$.
-- **Objective.** For each positive score $s_+$, the [pairwise loss](../src/training/cm_mis.py) compares
+- **Auxiliary GeneEffect readout.** A shared MLP readout ($256 \to 128 \to 1$ with GELU) maps $V(g, c)$ to the
+  globally centred and scaled DepMap GeneEffect target $(\text{GeneEffect} - c_0)/s_0$ with an MSE loss over the 974
+  fit lines (373 with cells, 68 of them SL training lines; 36 patient-disjoint early-stop lines held out; no validation
+  or test line or patient enters the fit or statistics).
+- **Single-stage joint training.** There is no separate GeneEffect pretraining stage and no frozen-head phase. Each
+  update draws one CM-MIS SL batch across the 76 SL training lines (168 coverage slots, 88 replay slots, stratified
+  negatives within each screen) and one GeneEffect block (32 lines × 512 genes) from independent seeded generators, and
+  takes one AdamW step on the unit-weighted sum $\mathcal{L}_\text{SL} + \mathcal{L}_\text{GE}$. Learning rates:
+  SL head $6.06 \times 10^{-4}$, remaining backbone and GE readout $4.55 \times 10^{-5}$, Stack-Large LoRA $10^{-4}$.
+  Validation is scored every 200 updates (at most 30 checks, patience 5).
+- **SL objective.** For each positive score $s_+$, the [pairwise loss](../src/training/cm_mis.py) compares
   negatives from the same screen using $\operatorname{softplus}(s_- - s_+)$. Each term carries the
   negative's evidence weight and stratum correction. The loss averages the slot sums with their
   multiple importance weights. The evidence weight is 1 when the score is missing. For a scored negative,
   its within-class percentile $q$ in that screen gives weight $1-2a t(q)$. The config sets the scale $a$
   and the interpolation knots for $t$. The [sampler](../src/data/cm_mis.py) sets those weights.
-- **Selection and outputs.** Validation normalized AUPRC selects the epoch and the phase (§3). A run writes
-  `scores/embedding.parquet`, the basal-input controls (`embedding_mean_input.parquet`, `embedding_other_line.parquet`,
-  `embedding_no_cells.parquet`), `predictions.parquet`, `best.pt`, `metrics.json` and `results.md`.
-- **Result.** On the 2026-12-13 split, the mean of the four metrics over three seeds is 0.5337 on validation,
-  0.5498 on all 20 test lines and 0.6819 on the 3 test lines without measured GeneEffect. All three seeds
-  selected joint fine-tuning. The record is in `results/sl_cm_mis_hpo/runs/`. There was no matched
-  comparison with the earlier draw.
+- **Selection and outputs.** Validation normalized AUPRC selects the checkpoint (§3). A run writes `run_manifest.json`,
+  `states/initial.pt`, `resume.pt`, `best.pt`, `scores/` (including `mean_input`, `other_line`, `no_cells` and
+  `pooled_cells` controls), `predictions.parquet` and `metrics.json` under `outputs/sl/unified/<run_id>/`.
+- **Result.** On the 2026-12-13 split, the mean of the four metrics over seeds 0–2 is 0.5411 on validation,
+  0.5513 on all 20 test lines (normalized AUPRC 0.3054, AUROC 0.8274, Recall@10% 0.5655, NDCG@10% 0.5071) and 0.6954
+  on the 3 test lines without measured GeneEffect (normalized AUPRC 0.5008, AUROC 0.9262, Recall@10% 0.6791, NDCG@10%
+  0.6758). Matched minus mean basal input lift is +0.0575 on validation, +0.0204 on all 20 test lines and +0.0514 on
+  the 3 test lines without measured GeneEffect. The record is in `results/sl_unified_20261218/` (72-run unified study;
+  pooled Table II pair-exposure scoring for `unified_u1` is pending on the H20).
