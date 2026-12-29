@@ -173,9 +173,15 @@ def test_a_symmetric_head_config_is_the_default_but_for_the_head(head, tmp_path)
         wrong.write_text(text.replace(*change))
         with pytest.raises(ValueError, match="unified.head"):
             unified.load_config(wrong)
-    spread = BASE | {"cells": BASE["cells"] | {"subgroups": {"count": 2}}}
-    with pytest.raises(ValueError, match="spread"):
-        unified.resolve(spread, ARMS[head], "t", None)
+    # what the head does not read, or what would add a term to its score
+    for wrong in (
+        BASE | {"cells": BASE["cells"] | {"subgroups": {"count": 2}}},
+        BASE | {"model": BASE["model"] | {"pair_lookup": {"by_study": False}}},
+        BASE | {"model": BASE["model"] | {"pair_channels": {"x": {}}}},
+    ):
+        with pytest.raises(ValueError, match=f"unified.head {head}"):
+            unified.resolve(wrong, ARMS[head], "t", None)
+        unified.resolve(wrong, ARMS["u1"], "t", None)  # the default head takes them
 
 
 # ------------------------------------------------------------------- the model

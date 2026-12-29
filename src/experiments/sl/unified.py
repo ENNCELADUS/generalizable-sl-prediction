@@ -180,10 +180,15 @@ def resolve(
         raise ValueError("response_manifest: the folder of the response targets")
     head = "linear" if arm["form"] == "pair" else arm.get("head", "decoupled")
     subgroups = base["cells"].get("subgroups")
-    if head in SYMMETRIC and subgroups is not None and int(subgroups["count"]) != 1:
+    # the score is the head alone: no pair spread term, no pair channel
+    if head in SYMMETRIC and (
+        (subgroups is not None and int(subgroups["count"]) != 1)
+        or base["model"]["pair_channels"]
+        or base["model"]["pair_lookup"] is not None
+    ):
         raise ValueError(
-            f"unified.head {head}: it reads no pair spread term, so "
-            "cells.subgroups null or count 1"
+            f"unified.head {head}: cells.subgroups null or count 1, no "
+            "model.pair_channels and model.pair_lookup null"
         )
     learned = "ge" in arm["tasks"]
     model = base["model"] | {
