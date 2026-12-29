@@ -1217,11 +1217,12 @@ def test_the_queue_takes_its_shard_and_skips_a_finished_run(tmp_path: Path):
 def test_the_head_study_changes_the_head_and_drops_the_line_term():
     """SL protocol §23: each arm is the default model with one pair head, no line
     term and, in the second arm of each head, the line's own expression of the gene."""
-    from src.model.sl_embedding import CENTERED, HEADS
+    from src.model.sl_embedding import CENTERED, HEADS, SYMMETRIC
 
     default = embedding.load_config(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
     own = {"expression": {"cache": None, "merge": "add"}}
-    for head in set(HEADS) - {"decoupled", *CENTERED}:  # SL protocol §§16-17 heads
+    # the heads of SL protocol §§16-17 and of the unified arms are not of this study
+    for head in set(HEADS) - {"decoupled", *CENTERED, *SYMMETRIC}:
         for suffix, gene_context_inputs in (("", {}), ("_own_expression", own)):
             arm = embedding.load_config(Path(f"configs/sl/head_{head}{suffix}.yaml"))
             expected = copy.deepcopy(default) | {"line_term": None}

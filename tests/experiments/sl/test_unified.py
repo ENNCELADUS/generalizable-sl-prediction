@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from src.experiments.sl import embedding, embedding_queue, unified, unified_response
+from src.model.sl_embedding import SYMMETRIC
 from src.model.sl_unified import GATE_START
 from tests.experiments.sl.test_embedding import CM_MIS, distinct_world, stage_two
 from tests.experiments.sl.test_live_encoder import live_world
@@ -35,6 +36,9 @@ def arm(form, tasks, response=None, branches=(), **changes) -> dict:
 
 ARMS = {
     "u0": arm("shared", [S]),
+    "u1": arm("shared", [S, G]),
+    "sym_linear": arm("shared", [S, G], head="sym_linear"),
+    "sym_mlp": arm("shared", [S, G], head="sym_mlp"),
     "u2": arm("shared", [S, G, R], "pcs"),
     "u4": arm("private", [S, G, R], "pcs"),
     "g0": arm("pair", [S], basal=False),
@@ -145,7 +149,67 @@ def test_the_queue_holds_24_strict_configs_and_each_of_72_runs_once(tmp_path):
         unified.check_arm(forked)
 
 
+@pytest.mark.parametrize("head", SYMMETRIC)
+def test_a_symmetric_head_config_is_the_default_but_for_the_head(head, tmp_path):
+    path = Path(f"configs/sl/unified_u1_{head}.yaml")
+    default = unified.load_config(Path("configs/sl/unified_u1.yaml"))
+    config = unified.load_config(path)
+    # the default names no head: its config, and so its manifest, are as before
+    assert default["model"]["head"] == "decoupled" and "head" not in default["unified"]
+    assert config["model"]["head"] == config["unified"]["head"] == head
+    assert config["unified"] == default["unified"] | {"head": head}
+    assert config["model"] == default["model"] | {"head": head}
+    assert {k: v for k, v in config.items() if k not in ("model", "unified")} == {
+        k: v for k, v in default.items() if k not in ("model", "unified")
+    }
+    explicit = unified.resolve(BASE, ARMS["u1"] | {"head": "decoupled"}, "t", None)
+    assert explicit["model"] == unified.resolve(BASE, ARMS["u1"], "t", None)["model"]
+    text = path.read_text()
+    for change in (
+        (f"head: {head}", "head: mlp"),
+        ("form: shared", "form: private"),
+    ):
+        wrong = tmp_path / "wrong.yaml"
+        wrong.write_text(text.replace(*change))
+        with pytest.raises(ValueError, match="unified.head"):
+            unified.load_config(wrong)
+    spread = BASE | {"cells": BASE["cells"] | {"subgroups": {"count": 2}}}
+    with pytest.raises(ValueError, match="spread"):
+        unified.resolve(spread, ARMS[head], "t", None)
+
+
 # ------------------------------------------------------------------- the model
+
+
+@pytest.mark.parametrize("head", SYMMETRIC)
+def test_a_symmetric_head_arm_starts_as_the_default_and_trains_every_part(head):
+    """The arm is the default model but for its head: one start, the head at the
+    stage's learning rate, an SL gradient at the head and the backbone, and every
+    control of the basal input with no reference input."""
+    config, data, model, pairs, _ = built(head)
+    default = built("u1")[2].state_dict()
+    for name, value in model.state_dict().items():
+        assert name.startswith("head.") or torch.equal(value, default[name]), name
+    groups = embedding.pair_groups(model, config, True, False)
+    own = {id(p) for p in model.head.parameters()}
+    assert {id(p) for p in groups[0]["params"]} == own and "lr" not in groups[0]
+    slow = config["stage_two"]["backbone_learning_rate"]
+    for group in groups[1:]:
+        assert group["lr"] == slow and not own & {id(p) for p in group["params"]}
+    parts, model = first_losses(head)
+    seen = grads(parts[S], model)
+    for part in ("head.", "fusion.", "gene_encoder."):
+        assert any(v for k, v in seen.items() if k.startswith(part)), part
+    seen = grads(parts[G], model)
+    assert not any(v for k, v in seen.items() if k.startswith("head."))
+    line = int(data.rows["line"].iloc[0])
+    assert embedding.one_line(model, data, line, None, None).reference is None
+    every = np.arange(len(data.rows))
+    scores = embedding.pair_scores(model, data, pairs, every, config)
+    controls = embedding.basal_input_controls(model, data, pairs, config, every)
+    assert {"mean_input", "other_line", "no_cells"} <= set(controls)
+    assert all(np.isfinite(c).all() and c.shape == scores.shape
+               for c in controls.values())  # fmt: skip
 
 
 @pytest.mark.parametrize("name", ["u4", "g3", "g5"])
@@ -384,12 +448,15 @@ def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     )
 
 
-def test_the_encoder_trains_from_the_first_update_and_validation_reads_it():
+@pytest.mark.parametrize("name", ["u2", *SYMMETRIC])
+def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
     data, encoder = live_world()
     rows = distinct_world().rows
     data.rows = rows
-    config = unified.resolve(BASE, ARMS["u2"], "unified", "manifest")
-    response = toy_response(data)
+    # a symmetric head with the SL loss alone: the encoder's gradient is the head's
+    arm = ARMS[name] | ({"tasks": [S]} if name in SYMMETRIC else {})
+    config = unified.resolve(BASE, arm, "unified", "manifest")
+    response = toy_response(data) if arm["response"] else None
     torch.manual_seed(0)
     model = unified.build(config, data, response)
     model.encoder = encoder

@@ -1196,6 +1196,21 @@ for s in 0 1 2; do
 done
 ```
 
+### Symmetric SL heads (roadmap §1.3.3)
+
+Two arms are `unified_u1` with another SL head (`unified.head`). `sym_linear` is one linear layer and `sym_mlp` is an
+MLP with one hidden layer of `model.head_hidden` (64). Both read `[V_A + V_B ; V_A * V_B]` of the line in one pass:
+no reference input and no `combinatorial` flag. Every other layer and the LoRA start as in `unified_u1` at the same
+seed. Six runs:
+
+```bash
+for head in sym_linear sym_mlp; do
+  for s in 0 1 2; do
+    PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified "configs/sl/unified_u1_${head}.yaml" --seed "$s" --run-id "unified_u1_${head}_seed${s}"
+  done
+done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The

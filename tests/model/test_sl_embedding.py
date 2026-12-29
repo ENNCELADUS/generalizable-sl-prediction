@@ -16,6 +16,7 @@ from src.model.sl_embedding import (
     HEADS,
     KNOWLEDGE_FORMS,
     PAIR_WIDTH,
+    SYMMETRIC,
     WIDTH,
     ContextRead,
     GeneLineModel,
@@ -271,7 +272,7 @@ def test_the_genes_input_is_the_same_for_both_orders_and_reads_a_zero_anchor():
     assert torch.allclose(forward, backward, atol=1e-5)
 
 
-@pytest.mark.parametrize("head", HEADS)
+@pytest.mark.parametrize("head", [h for h in HEADS if h not in SYMMETRIC])
 def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(head):
     built = model(head=head, context_inputs={"text": (4, "head_film")})
     expression, cells, mask = inputs(lines=1)
@@ -309,6 +310,52 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
     film = {id(p) for p in built.line_token.parameters()}
     assert film <= {id(p) for p in built.head_parameters()}
     assert not film & {id(p) for p in built.backbone()}
+
+
+@pytest.mark.parametrize("head", SYMMETRIC)
+@pytest.mark.parametrize("cell_readout", [None, (16, 4)])
+def test_a_symmetric_head_reads_one_pass_of_the_pair_and_no_flag(head, cell_readout):
+    """``sym_linear`` and ``sym_mlp``: the score reads ``[V_A + V_B ; V_A * V_B]`` of
+    the line alone, with and without the subgroup readout (the default model has it,
+    with one subgroup). It is the same for both orders and at every flag, it needs
+    no reference input, and every other layer starts as in the decoupled model."""
+    built = model(head=head, fusion="adapter", cell_readout=cell_readout)
+    other = model(head="decoupled", fusion="adapter", cell_readout=cell_readout)
+    for name, value in other.state_dict().items():
+        if not name.startswith("head."):
+            assert torch.equal(value, built.state_dict()[name]), name
+    assert built.head[0].in_features == 2 * WIDTH
+    assert len(built.head) == (1 if head == "sym_linear" else 3)
+    torch.nn.init.normal_(built.fusion["adapter"][-1].weight, std=0.5)
+    expression, cells, mask = inputs(lines=2)
+    prior = None if cell_readout is None else torch.rand(2, 7).softmax(dim=1)
+    block = built.tokens(expression, cells, mask, prior=prior)
+    line = block.one(0)
+    assert line.reference is None
+    u = built.gene_vectors()
+    a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 6, 5])
+    flag = torch.tensor([True, True, False, True])
+    forward = built.pair(u[a], u[b], flag, line)
+    assert forward.shape == (4,) and forward.std() > 0
+    assert torch.equal(forward, built.pair(u[b], u[a], flag, line))
+    assert torch.equal(forward, built.pair(u[a], u[b], ~flag, line))
+    assert not torch.allclose(forward, built.pair(u[a], u[b], flag, block.one(1)))
+    # a gene without a vector: a zero V, and the head reads no spread term
+    v_a, v_b, _ = built.gene_pair(u[a], u[b], line)
+    assert not v_a[2].any() and v_b[2].any()
+    phi = torch.cat([v_a + v_b, v_a * v_b], dim=-1)
+    assert torch.equal(forward, built.head(phi).squeeze(-1))
+    # the head trains with the head parameters; its gradient reaches the backbone
+    own = {id(p) for p in built.head.parameters()}
+    assert own == {id(p) for p in built.head_parameters()}
+    assert not own & {id(p) for p in built.backbone()}
+    forward.sum().backward()
+    for parameter in (*built.head.parameters(), built.deviation,
+                      built.cell_token[-1].weight, built.fusion["adapter"][0].weight,
+                      next(built.gene_encoder.parameters())):  # fmt: skip
+        assert parameter.grad is not None and parameter.grad.ne(0).any()
+    with pytest.raises(ValueError, match="head_film"):
+        model(head=head, context_inputs={"text": (4, "head_film")})
 
 
 @pytest.mark.parametrize("merge", CONTEXT_MERGES)

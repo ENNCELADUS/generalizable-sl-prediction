@@ -24,7 +24,7 @@ change with the line only through the gene-in-line features. ``p`` holds the
 pair-in-line features (``pair_in_line``; none when the model is built without them):
 what the line holds for the pair, not for each gene alone.
 
-The pair head has one of eight forms (``HEADS``; ``head`` above is ``full``):
+The pair head has one of ten forms (``HEADS``; ``head`` above is ``full``):
 
     linear          w . [V_A + V_B ; V_A * V_B ; combinatorial]
     factorization   w . [V_A + V_B ; P V_A * P V_B ; combinatorial]
@@ -36,6 +36,14 @@ The pair head has one of eight forms (``HEADS``; ``head`` above is ``full``):
     centered        w . [phi(V_A, V_B) ; combinatorial] + b
                     + r . (phi2(V_A, V_B) - centre(A, B))
     centered_detached   the same score, with (phi2(V_A, V_B) - centre(A, B)) detached
+    sym_linear      w . phi2(V_A, V_B) + b
+    sym_mlp         MLP(phi2(V_A, V_B)), one hidden layer of ``head_hidden``
+
+The two ``sym`` heads (``SYMMETRIC``) read ``V`` of the pair on the line alone: one
+pass of ``gene_pair``, no reference input, no ``combinatorial`` flag (the same for
+every pair of a screen, so it cancels in a ranking within the screen) and no pair
+spread term of the subgroup readout (zero with one subgroup). They take no
+``head_film`` context input.
 
 The ``decoupled`` head has two parts, each with its own weights (SL protocol §16).
 ``Vr_g`` is ``V`` of the gene on the reference input (``Line.reference``: the fit
@@ -221,9 +229,11 @@ WIDTH = VIABILITY_WIDTH
 PAIR_WIDTH = 12
 #: The forms of the pair head.
 HEADS = ("full", "linear", "factorization", "mlp", "set", "decoupled",
-         "centered", "centered_detached")  # fmt: skip
+         "centered", "centered_detached", "sym_linear", "sym_mlp")  # fmt: skip
 #: The centred forms of the pair head.
 CENTERED = ("centered", "centered_detached")
+#: The forms that read ``[V_A + V_B ; V_A * V_B]`` of the line alone.
+SYMMETRIC = ("sym_linear", "sym_mlp")
 #: How a context input and a gene-level context input enter (the module docstring).
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
@@ -538,6 +548,12 @@ def _head(form: str, hidden: int, pair: int, width: int) -> nn.Sequential:
         return nn.Sequential(prior, part)
     if form in CENTERED:
         return nn.Sequential(nn.Linear(pair, 1), _zero_term(2 * width))
+    if form == "sym_linear":
+        return nn.Sequential(nn.Linear(2 * width, 1))
+    if form == "sym_mlp":
+        return nn.Sequential(
+            nn.Linear(2 * width, hidden), nn.GELU(), nn.Linear(hidden, 1)
+        )
     if form == "factorization":
         return nn.Sequential(
             nn.Linear(width, hidden, bias=False), nn.Linear(width + hidden + 1, 1)
@@ -626,15 +642,19 @@ class GeneLineModel(nn.Module):
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
-            head not in ("linear", "decoupled", *CENTERED)
+            head not in ("linear", "decoupled", *CENTERED, *SYMMETRIC)
             or self.width % self.cell_heads
             or any(merge == "attention" for _, merge in context_inputs.values())
         ):
             raise ValueError(
-                "cell_readout: the linear, decoupled or centred head, a number of "
-                f"heads that divides {width}, and no context input with the attention "
-                "merge"
+                "cell_readout: the linear, decoupled, centred or symmetric head, a "
+                f"number of heads that divides {width}, and no context input with the "
+                "attention merge"
             )
+        if head in SYMMETRIC and any(
+            merge == "head_film" for _, merge in context_inputs.values()
+        ):
+            raise ValueError(f"the {head} head: no context input with head_film")
         if line_input not in ("model", "genes"):
             raise ValueError(f"line_input: model or genes, not {line_input!r}")
         for name, (_, merge) in gene_context_inputs.items():
@@ -689,7 +709,14 @@ class GeneLineModel(nn.Module):
         # V_A + V_B, V_A * V_B, the two pair spread terms of the subgroup readout, the
         # combinatorial flag
         pair = (4 if self.subgroups else 2) * self.width + 1
-        self.head = _head(head, head_hidden, pair, width)
+        if head in SYMMETRIC:
+            # then the linear head's draws, made and dropped: every other layer and
+            # the encoder start as in the decoupled model of this seed
+            with torch.random.fork_rng():
+                self.head = _head(head, head_hidden, pair, width)
+            _head("linear", head_hidden, pair, width)
+        else:
+            self.head = _head(head, head_hidden, pair, width)
         self.line_head = _zero_last(
             nn.Sequential(
                 nn.Linear(
@@ -1255,6 +1282,8 @@ class GeneLineModel(nn.Module):
                 parts[1:1] = [centre.new_zeros(len(centre), 2 * self.width)]
             return f[0](torch.cat(parts, dim=-1)).squeeze(-1)
         v_a, v_b, cell = self.gene_pair(u_a, u_b, line, x_a, x_b)
+        if form in SYMMETRIC:
+            return f(torch.cat([v_a + v_b, v_a * v_b], dim=-1)).squeeze(-1)
         flag = combinatorial.unsqueeze(-1).to(v_a.dtype)
 
         def film(t: Tensor) -> Tensor:

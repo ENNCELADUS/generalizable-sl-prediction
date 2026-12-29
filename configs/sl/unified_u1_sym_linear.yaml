@@ -1,0 +1,19 @@
+# unified_u1 with the sym_linear SL head: w . [V_A + V_B ; V_A * V_B] + b.
+# One pass on the line: no reference input, no combinatorial flag. Every other
+# setting is unified_u1's.
+# hpc/run.sh sl-unified configs/sl/unified_u1_sym_linear.yaml --run-id unified_u1_sym_linear_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  head: sym_linear
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

@@ -10,6 +10,8 @@ A config names the SL model it starts from (``base``, the default
 
 - ``form``: ``shared``, ``private`` (each task of the arm has a private adapter) or
   ``pair`` (``branches``, ``gate``, ``detach``).
+- ``head`` (optional, the ``shared`` form): the SL head, ``decoupled`` (the head
+  without the key), ``sym_linear`` or ``sym_mlp``.
 - ``tasks``: the losses of the arm, of ``sl``, ``ge`` and ``response``; ``response``:
   the target space of the response loss (``pcs`` or ``hvgs``).
 - ``basal``: false for the score that reads the gene vectors alone (no encoder).
@@ -76,8 +78,8 @@ from src.experiments.sl.conditional import KEYS, write_scores
 from src.experiments.sl.embedding import SCORER, SELECT
 from src.experiments.sl.representation_audit import spectrum_stats
 from src.experiments.sl.tracking import Tracker
-from src.model.sl_embedding import ADAPTER_HIDDEN, STREAM
-from src.model.sl_unified import BRANCHES, FORMS, TASKS, UnifiedModel
+from src.model.sl_embedding import ADAPTER_HIDDEN, STREAM, SYMMETRIC
+from src.model.sl_unified import BRANCHES, FORMS, SHARED_HEADS, TASKS, UnifiedModel
 from src.model.stack_encoder import CHECKPOINT
 
 log = logging.getLogger(__name__)
@@ -104,8 +106,11 @@ SATURATED = 0.05
 
 
 def check_arm(arm: Any) -> None:
-    require_keys(arm, ARM, "unified")
+    named = isinstance(arm, Mapping) and "head" in arm
+    require_keys(arm, ARM | {"head"} if named else ARM, "unified")
     form, tasks, fork = arm["form"], arm["tasks"], arm["fork"]
+    if named and (form != "shared" or arm["head"] not in SHARED_HEADS):
+        raise ValueError(f"unified.head: one of {SHARED_HEADS}, of the shared form")
 
     def subset(value: Any, of: Sequence[str]) -> bool:
         return (
@@ -173,9 +178,16 @@ def resolve(
         raise ValueError("base: the adapter fusion, stage_two.cm_mis and no ema_decay")
     if arm["basal"] and arm["response"] is not None and not manifest:
         raise ValueError("response_manifest: the folder of the response targets")
+    head = "linear" if arm["form"] == "pair" else arm.get("head", "decoupled")
+    subgroups = base["cells"].get("subgroups")
+    if head in SYMMETRIC and subgroups is not None and int(subgroups["count"]) != 1:
+        raise ValueError(
+            f"unified.head {head}: it reads no pair spread term, so "
+            "cells.subgroups null or count 1"
+        )
     learned = "ge" in arm["tasks"]
     model = base["model"] | {
-        "head": "linear" if arm["form"] == "pair" else "decoupled",
+        "head": head,
         "representation": {
             "parent": "stack_lora", "readout": "mlp" if learned else "sum",
             "readout_hidden": READOUT_HIDDEN if learned else None, "target": "full",

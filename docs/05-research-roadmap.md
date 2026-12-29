@@ -74,6 +74,13 @@ Keep these comparisons outside the unified queue.
 - [ ] Compare the 64 denoised PCs with the 2,000 HVGs on the same profiles. Compare the global and PertAdapt adaptive losses on the same HVG panel.
 - [ ] Test shared response embeddings as gene inputs in a separate comparison.
 
+#### 1.3.3 Can one pass on the line replace the SL head in two parts?
+
+The default head reads each pair twice (the line and a reference input without cells) and a flag that is the same for every pair of a screen. Two arms change the head of `unified_u1` alone. Both read `[V_A + V_B ; V_A * V_B]` of the line once, with no reference input and no flag.
+
+- [x] Build the linear head (`configs/sl/unified_u1_sym_linear.yaml`) and the MLP head with one hidden layer of 64 (`configs/sl/unified_u1_sym_mlp.yaml`). Every other layer and the LoRA start as in `unified_u1` at the same seed ([commands](../hpc/README.md#symmetric-sl-heads-roadmap-133)).
+- [ ] Run both arms at seeds 0–2 on the H20 and compare them with `unified_u1` on SL ranking and on the basal input controls.
+
 ### 1.4 Prediction and distillation
 
 - [ ] Compare predicted and measured responses for SL ranking.

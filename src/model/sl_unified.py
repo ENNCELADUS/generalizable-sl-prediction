@@ -7,7 +7,8 @@ perturbation response train together from the first update. Design:
     z(g, c)   = u_g + A([u_g ; h_g(c)])                the adapter fusion
 
 ``shared``: SL, GeneEffect and the response read ``z``. SL is the head in two parts
-on ``z`` and its reference; GeneEffect the MLP readout; the response ``respond``.
+on ``z`` and its reference, or a symmetric head on ``z`` alone (``SHARED_HEADS``);
+GeneEffect the MLP readout; the response ``respond``.
 
 ``private``: each task ``t`` that the model has reads ``v_t = z + B_t(z)``, ``B_t``
 one hidden layer of ``PRIVATE_HIDDEN`` with a zero last layer, so the untrained model
@@ -47,6 +48,7 @@ from torch.nn import functional as F
 
 from src.model.sl_embedding import (
     STREAM,
+    SYMMETRIC,
     GeneLineModel,
     Line,
     _apart,
@@ -55,6 +57,8 @@ from src.model.sl_embedding import (
 )
 
 FORMS = ("shared", "private", "pair")
+#: The SL heads of the ``shared`` form.
+SHARED_HEADS = ("decoupled", *SYMMETRIC)
 TASKS = ("sl", "ge", "response")
 #: The branches of the ``pair`` form.
 BRANCHES = ("ge", "response")
@@ -90,7 +94,7 @@ class UnifiedModel(GeneLineModel):
     ``response``: None, or the number of outputs of the response decoder and the
     number of source groups. The other arguments are ``GeneLineModel``'s: the adapter
     fusion, and the ``decoupled`` head (the ``linear`` head for the ``pair`` form,
-    whose one layer is ``s0``)."""
+    whose one layer is ``s0``; one of ``SHARED_HEADS`` for the ``shared`` form)."""
 
     def __init__(
         self,
@@ -105,10 +109,14 @@ class UnifiedModel(GeneLineModel):
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
-        head = "linear" if form == "pair" else "decoupled"
-        if form not in FORMS or self.fusion_form != "adapter" or self.head_form != head:
+        heads = {"pair": ("linear",), "shared": SHARED_HEADS}.get(form, ("decoupled",))
+        if (
+            form not in FORMS
+            or self.fusion_form != "adapter"
+            or self.head_form not in heads
+        ):
             raise ValueError(
-                f"form: one of {FORMS}, with the adapter fusion and the {head} head"
+                f"form: one of {FORMS}, with the adapter fusion and a head of {heads}"
             )
         if (form != "private" and private) or (
             form != "pair" and (branches or gate or detach)
