@@ -79,7 +79,7 @@ Keep these comparisons outside the unified queue.
 The default head reads each pair twice (the line and a reference input without cells) and a flag that is the same for every pair of a screen. Two arms change the head of `unified_u1` alone. Both read `[V_A + V_B ; V_A * V_B]` of the line once, with no reference input and no flag.
 
 - [x] Build the linear head (`configs/sl/unified_u1_sym_linear.yaml`) and the MLP head with one hidden layer of 64 (`configs/sl/unified_u1_sym_mlp.yaml`). Every other layer and the LoRA start as in `unified_u1` at the same seed ([commands](../hpc/README.md#symmetric-sl-heads-roadmap-133)).
-- [ ] Run both arms at seeds 0–2 on the H20 and compare them with `unified_u1` on SL ranking and on the basal input controls.
+- [ ] Run both arms at seeds 0–2 on the H20 (started 2026-12-29) and compare them with `unified_u1` on SL ranking and on the basal input controls.
 
 #### 1.3.4 Can a shared state-transition operator separate epistasis from main effects?
 
@@ -87,8 +87,9 @@ A pair head on `(V_A, V_B)` can fit SL labels with single-gene effects and memor
 
 - [x] Build the operator on the default's one-token basal state (`configs/sl/unified_operator.yaml`): the operator, the readout and the SL score change, and the encoder path is the default's.
 - [x] Build the operator on cell-program tokens (`configs/sl/unified_operator_tokens.yaml`): one self-attention block with QK-norm over the cells of a set of 256, then 8 learned queries read them. The state is the 8 tokens. Scoring takes the mean of the tokens over a line's sets. The difference from the first arm is the encoder alone.
-- [ ] Run both arms at seeds 0–2 on the H20. Compare each with `unified_u1` and with the two symmetric-head arms on SL ranking and on the basal input controls, and the token arm with the first arm.
-- [ ] Count the benchmark rows with a gene without a vector by split and screen, and decide what to do with them.
+- [ ] Run both arms at seeds 0–2 on the H20 (started 2026-12-29). Compare each with `unified_u1` and with the two symmetric-head arms on SL ranking and on the basal input controls, and the token arm with the first arm.
+- [x] Count the benchmark rows with a gene without a vector (smoke run, 2026-12-29): no test row, 49,973 of 353,604 validation rows and 202,763 of 6,390,268 training rows. The anchor has no vector in every row of Zimmermann2018 (olaparib; training and validation), Chai2020 (C9orf72) and Tuano2023, in half of van2021 (Illudin S) and in a third of Hill2019 (the pair CDC34;UBE2R2; validation). Billmann2026 has 68,264 such rows from four library genes.
+- [ ] Decide what to do with these rows: their score is 0, so the validation metric that selects the check reads them as ties.
 
 ### 1.4 Prediction and distillation
 

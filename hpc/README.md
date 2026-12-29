@@ -1219,7 +1219,8 @@ two genes. `unified_operator` keeps the default's one-token state. `unified_oper
 loads a row for each cell and reads the cells of a line as 8 tokens. A run also writes
 `scores/embedding_lethality.parquet` (the main effects with the epistasis, in no loss) and, in `metrics.json`,
 `operator` (the gate, the scale of the score, the size of the epistasis, the SL metrics of the lethality score
-and the rows with a gene without a vector for each split). Six runs:
+and the rows with a gene without a vector for each split). A run needs 56 GiB of GPU memory with one token and
+60 GiB with 8 (a row for each of the 677,095 cells is on the GPU). Six runs:
 
 ```bash
 for arm in operator operator_tokens; do
@@ -1227,6 +1228,15 @@ for arm in operator operator_tokens; do
     PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified "configs/sl/unified_${arm}.yaml" --seed "$s" --run-id "unified_${arm}_seed${s}"
   done
 done
+```
+
+The twelve runs of §1.3.3 and §1.3.4, one for each GPU, a seed at a time (port 30838, 2026-12-29):
+
+```bash
+(PYTHONPATH=data/models/stack/site setsid nohup sh -c 'for s in 0 1 2; do hpc/run.sh sl-embedding-queue \
+  --gpus 0,1,2,3 --seed $s configs/sl/unified_u1_sym_linear.yaml configs/sl/unified_u1_sym_mlp.yaml \
+  configs/sl/unified_operator.yaml configs/sl/unified_operator_tokens.yaml; done' \
+  > outputs/launches/operator_and_symmetric_heads_f543877b.log 2>&1 < /dev/null &)
 ```
 
 ### Representation studies (roadmap §1.2)
