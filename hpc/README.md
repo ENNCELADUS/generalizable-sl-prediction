@@ -1211,6 +1211,24 @@ for head in sym_linear sym_mlp; do
 done
 ```
 
+### State-transition operator (roadmap §1.3.4)
+
+Two arms replace the pair head of `unified_u1` with an operator form (`unified.form: operator`): a gene moves the
+state of the line, one readout gives GeneEffect, and the SL score is the second difference of the readout under the
+two genes. `unified_operator` keeps the default's one-token state. `unified_operator_tokens` (`unified.tokens: 8`)
+loads a row for each cell and reads the cells of a line as 8 tokens. A run also writes
+`scores/embedding_lethality.parquet` (the main effects with the epistasis, in no loss) and, in `metrics.json`,
+`operator` (the gate, the scale of the score, the size of the epistasis, the SL metrics of the lethality score
+and the rows with a gene without a vector for each split). Six runs:
+
+```bash
+for arm in operator operator_tokens; do
+  for s in 0 1 2; do
+    PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified "configs/sl/unified_${arm}.yaml" --seed "$s" --run-id "unified_${arm}_seed${s}"
+  done
+done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The

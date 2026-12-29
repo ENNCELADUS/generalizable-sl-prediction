@@ -81,6 +81,15 @@ The default head reads each pair twice (the line and a reference input without c
 - [x] Build the linear head (`configs/sl/unified_u1_sym_linear.yaml`) and the MLP head with one hidden layer of 64 (`configs/sl/unified_u1_sym_mlp.yaml`). Every other layer and the LoRA start as in `unified_u1` at the same seed ([commands](../hpc/README.md#symmetric-sl-heads-roadmap-133)).
 - [ ] Run both arms at seeds 0–2 on the H20 and compare them with `unified_u1` on SL ranking and on the basal input controls.
 
+#### 1.3.4 Can a shared state-transition operator separate epistasis from main effects?
+
+A pair head on `(V_A, V_B)` can fit SL labels with single-gene effects and memory of the training pairs. In these two arms no part of the SL score reads a gene vector or a pair directly. A gene is an operator on the state of the line: `T(u_g, Z)[k] = Z[k] + tanh(a) · M([u_g ; Z[k]])`, with `M` the adapter's two layers and one scalar gate that starts at 0.1. One readout `f` scores every state. GeneEffect is `f(Z_g) − f(Z_c)`. The SL score is `−exp(t) · e`, with `e = ½(f(Z_AB) + f(Z_BA)) − f(Z_A) − f(Z_B) + f(Z_c)`. The lethality score `−(½(f(Z_AB) + f(Z_BA)) − f(Z_c))` is not in any loss: each run writes it as a record of how far main effects alone rank the pairs. The score of a pair with a gene without a vector is 0.
+
+- [x] Build the operator on the default's one-token basal state (`configs/sl/unified_operator.yaml`): the operator, the readout and the SL score change, and the encoder path is the default's.
+- [x] Build the operator on cell-program tokens (`configs/sl/unified_operator_tokens.yaml`): one self-attention block with QK-norm over the cells of a set of 256, then 8 learned queries read them. The state is the 8 tokens. Scoring takes the mean of the tokens over a line's sets. The difference from the first arm is the encoder alone.
+- [ ] Run both arms at seeds 0–2 on the H20. Compare each with `unified_u1` and with the two symmetric-head arms on SL ranking and on the basal input controls, and the token arm with the first arm.
+- [ ] Count the benchmark rows with a gene without a vector by split and screen, and decide what to do with them.
+
 ### 1.4 Prediction and distillation
 
 - [ ] Compare predicted and measured responses for SL ranking.

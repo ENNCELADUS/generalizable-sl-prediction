@@ -380,7 +380,7 @@ from src.model.sl_embedding import (
     Line,
     pair_in_line,
 )
-from src.model.stack_encoder import TRAIN, load_stack
+from src.model.stack_encoder import SET_SIZE, TRAIN, load_stack
 from src.training.cm_mis import cm_mis_slot_losses
 from src.training.stage_one_trainer import masked_mse
 
@@ -1263,7 +1263,10 @@ def line_tokens(
     each keeps its basal mean token (the bulk read of a line with the two inputs).
     In a training step (``per_line`` is set) of the whole-model phase with the
     config's ``encoder`` (``Data.live`` is active), the row of each line comes from
-    the encoder with gradient (``LiveCells.rows``), not from ``Data.cells``."""
+    the encoder with gradient (``LiveCells.rows``), not from ``Data.cells``; with a
+    row for each cell (``LiveCells.each``), the cells of one set of the line
+    (``LiveCells.cells``). ``pooled`` with a row for each cell: each cell is
+    replaced by the mean cell of its set of ``SET_SIZE``."""
     cells = mask = prior = kept = None
     if not bulk_read:
         cells, mask, prior = cell_batch(data, lines, per_line, generator, dropout)
@@ -1274,15 +1277,30 @@ def line_tokens(
             # a training step of the whole-model phase: the row of each line that
             # has one comes from the encoder, with gradient
             has = mask[:, 0].cpu()
-            rows = live.rows(model.encoder, lines.cpu()[has], generator)
-            cells = torch.zeros(cells.shape, device=cells.device)
-            cells[has.to(cells.device), 0] = rows
+            if live.each:
+                rows, some = live.cells(model.encoder, lines.cpu()[has], generator)
+                cells = rows.new_zeros(len(lines), *rows.shape[1:])
+                mask = torch.zeros(
+                    cells.shape[:2], dtype=torch.bool, device=rows.device
+                )
+                cells[has.to(rows.device)], mask[has.to(rows.device)] = rows, some
+            else:
+                rows = live.rows(model.encoder, lines.cpu()[has], generator)
+                cells = torch.zeros(cells.shape, device=cells.device)
+                cells[has.to(cells.device), 0] = rows
     if not with_cells:
         cells = mask = prior = None
     if pooled and prior is not None:
         cells = (prior.unsqueeze(-1) * cells.float()).sum(dim=1, keepdim=True)
         mask = mask.any(dim=1, keepdim=True)
         prior = mask.to(prior.dtype)
+    elif pooled and cells is not None:
+        sets = []
+        for x, m in zip(cells.split(SET_SIZE, dim=1), mask.split(SET_SIZE, dim=1)):
+            m = m.unsqueeze(-1)
+            mean = (x.float() * m).sum(dim=1, keepdim=True) / m.sum(dim=1, keepdim=True)
+            sets.append(mean.nan_to_num().expand_as(x) * m)
+        cells = torch.cat(sets, dim=1)
     at = lines.to(data.device)
     block = model.tokens(
         data.expression[at], cells, mask,
@@ -2516,7 +2534,8 @@ def basal_input_controls(
     ``pooled_cells``, the subgroups of each line pooled to their weighted mean
     before the cell token map, so the difference from the score is what the model
     reads beyond the pooled input (the spread terms, and the change of the mapped
-    mean when the map is not linear); with a knowledge
+    mean when the map is not linear), and with cell-program tokens, each cell
+    replaced by the mean cell of its set; with a knowledge
     context, ``no_context``, the line's own input without its context token, so the
     difference from the score is what the knowledge context adds. ``every``: the row
     positions to score (None: every row)."""
@@ -2534,7 +2553,7 @@ def basal_input_controls(
         model, data, pairs, every, config,
         lambda line: one_line(model, data, line, None, None, with_cells=False),
     )  # fmt: skip
-    if data.prior is not None:
+    if data.prior is not None or getattr(model, "programs", 0):
         out["pooled_cells"] = pair_scores(
             model, data, pairs, every, config,
             lambda line: one_line(model, data, line, None, None, pooled=True),
@@ -4228,13 +4247,14 @@ def load_data(
     if config["model"].get("representation") is not None:
         counts_record["geneeffect_mask"] = study_targets(data, labelled.loc[fit])
     if live_counts is not None:
-        if len(data.cells) != len(token_lines):
+        if subgroups is not None and len(data.cells) != len(token_lines):
             raise ValueError("encoder: a line does not have one row of cells")
         data.live = LiveCells(
             counts=live_counts,
             names=list(token_lines),
             centres=torch.from_numpy(live_centres).to(device),
             cache=data.cells.clone(),
+            each=subgroups is None,
         )
     return data, base, counts_record
 

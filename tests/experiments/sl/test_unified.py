@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
@@ -39,6 +40,8 @@ ARMS = {
     "u1": arm("shared", [S, G]),
     "sym_linear": arm("shared", [S, G], head="sym_linear"),
     "sym_mlp": arm("shared", [S, G], head="sym_mlp"),
+    "op": arm("operator", [S, G], tokens=None),
+    "opk": arm("operator", [S, G], tokens=3),
     "u2": arm("shared", [S, G, R], "pcs"),
     "u4": arm("private", [S, G, R], "pcs"),
     "g0": arm("pair", [S], basal=False),
@@ -216,6 +219,152 @@ def test_a_symmetric_head_arm_starts_as_the_default_and_trains_every_part(head):
     assert {"mean_input", "other_line", "no_cells"} <= set(controls)
     assert all(np.isfinite(c).all() and c.shape == scores.shape
                for c in controls.values())  # fmt: skip
+
+
+OPERATORS = ("op", "opk")
+
+
+def operator_scores(model, data, a, b, line: int = 0) -> torch.Tensor:
+    u = model.gene_vectors()
+    tokens = embedding.one_line(model, data, line, None, None)
+    return model.pair(u[a], u[b], torch.ones(len(a)), tokens, {}, {})
+
+
+@pytest.mark.parametrize("name", OPERATORS)
+def test_the_operator_score_is_a_second_difference_of_one_readout(name: str):
+    _, data, model, _, _ = built(name)
+    randomize(model)
+    a, b = torch.tensor([0, 3, 7, 11]), torch.tensor([5, 9, 2, 7])  # gene 7: no vector
+    with torch.no_grad():
+        one = operator_scores(model, data, a, b)
+        assert torch.equal(one, operator_scores(model, data, b, a))
+        # a gene without a vector leaves the state: no score and no GeneEffect
+        assert one[[0, 1]].ne(0).all() and not one[[2, 3]].any()
+        tokens = embedding.line_tokens(model, data, torch.tensor([0, 1]), None, None)
+        genes = torch.tensor([7, 3])
+        z = model.readout(*model.read(model.gene_vectors()[genes], tokens))
+        assert z.shape == (2, 2, 1) and not z[:, 0].any() and z[:, 1].all()
+        # the bias of the readout cancels in the score, the lethality and GeneEffect
+        model.part = "lethality"
+        lethal = operator_scores(model, data, a, b)
+        model.geneeffect_head["value"][-1].bias += 3.0
+        assert torch.allclose(lethal, operator_scores(model, data, a, b), atol=1e-5)
+        model.part = "epistasis"
+        assert torch.allclose(one, operator_scores(model, data, a, b), atol=1e-5)
+        again = model.readout(*model.read(model.gene_vectors()[genes], tokens))
+        assert torch.allclose(z, again, atol=1e-5)
+        assert not torch.allclose(one, lethal, atol=1e-3)
+        # main effects alone give no score: an operator that does not read the
+        # state under a linear readout
+        model.fusion["adapter"][0].weight[:, model.width :] = 0
+        model.geneeffect_head["value"] = torch.nn.Linear(model.width, 1)
+        flat = operator_scores(model, data, a, b)
+        assert flat.abs().max() < 1e-5 < one.abs().max() / 100
+        model.part = "lethality"
+        assert operator_scores(model, data, a, b)[:2].abs().min() > 1e-3
+
+
+@pytest.mark.parametrize("name", OPERATORS)
+def test_the_sl_loss_of_the_first_update_trains_the_operator_and_the_readout(name):
+    parts, model = first_losses(name)
+    assert torch.tanh(model.operator_gate).item() == pytest.approx(GATE_START)
+    assert float(model.score_scale) == 0 and len(list(model.head.parameters())) == 0
+    trained = grads(parts[S], model)
+    names = ["operator_gate", "score_scale", "fusion.adapter.0.weight",
+             "fusion.adapter.2.weight", "geneeffect_head.value.0.weight",
+             "geneeffect_head.value.2.weight", "deviation"]  # fmt: skip
+    if name == "opk":
+        names += ["queries", "cell_token.1.weight", "cell_token.3.weight",
+                  "cell_block.q.weight", "cell_block.ff.2.weight", "pool.v.weight",
+                  "pool.temperature"]  # fmt: skip
+    assert [n for n in names if not trained[n]] == []
+    assert grads(parts[G], model)["fusion.adapter.2.weight"]
+
+
+def test_the_tokens_of_a_line_do_not_change_with_the_order_or_the_copies_of_a_cell():
+    _, data, model, _, _ = built("opk")
+    expression = data.expression[:2]
+    g = torch.Generator().manual_seed(0)
+    cells = torch.randn(2, 300, data.cells.shape[1], generator=g)
+    mask = torch.ones(2, 300, dtype=torch.bool)
+    mask[1, 5:] = False  # the second line has five cells
+    with torch.no_grad():
+        z = model.tokens(expression, cells, mask).cells
+        assert z.shape == (2, 3, model.width) and z.std(dim=1).gt(0).all()
+        order = torch.cat([torch.randperm(256, generator=g), torch.arange(256, 300)])
+        again = model.tokens(expression, cells[:, order], mask[:, order]).cells
+        assert torch.allclose(z, again, atol=1e-5)
+        # a training set: the five cells, then copies of them that the mask hides
+        copies = torch.cat([cells[1:, :5], cells[1:, torch.randint(5, (251,))]], dim=1)
+        some = torch.arange(256)[None] < 5
+        one = model.tokens(expression[1:], copies, some).cells
+        assert torch.allclose(z[1], one[0], atol=1e-5)
+        own = model.tokens(expression[1:], cells[1:, :5], mask[1:, :5]).cells
+        assert torch.allclose(z[1], own[0], atol=1e-5)
+        # more cells than a set: the mean of the sets' tokens, by their cells
+        first = model.tokens(expression[:1], cells[:1, :256], mask[:1, :256]).cells
+        rest = model.tokens(expression[:1], cells[:1, 256:], mask[:1, 256:]).cells
+        assert torch.allclose(z[0], (256 * first[0] + 44 * rest[0]) / 300, atol=1e-5)
+        # no cell: zero tokens, and the state is the basal mean token alone
+        none = model.tokens(expression, cells, torch.zeros_like(mask))
+        assert not none.cells.any()
+        state, there = model.state(none)
+        assert torch.equal(state[:, 0], none.mean) and there.sum(1).tolist() == [1, 1]
+        state, there = model.state(model.tokens(expression))
+        assert state.shape == (2, 1, model.width) and there.all()
+
+
+@pytest.mark.parametrize("name", OPERATORS)
+def test_the_gate_and_the_scale_are_the_head_group_without_weight_decay(name):
+    config, _, model, _, _ = built(name)
+    groups = unified.groups(model, config)
+    head = groups[0]
+    assert [id(p) for p in head["params"]] == [
+        id(model.operator_gate), id(model.score_scale)
+    ]  # fmt: skip
+    assert head["weight_decay"] == 0.0 and "lr" not in head
+    rate = {id(p): g.get("lr") for g in groups for p in g["params"]}
+    shared = [*model.fusion.parameters(), *model.geneeffect_head.parameters(),
+              *model.cell_token.parameters(), model.deviation]  # fmt: skip
+    if name == "opk":
+        shared += [model.queries, *model.cell_block.parameters(),
+                   *model.pool.parameters()]  # fmt: skip
+    backbone = config["stage_two"]["backbone_learning_rate"]
+    assert {rate[id(p)] for p in shared} == {backbone}
+    assert len(rate) == sum(len(g["params"]) for g in groups)
+    # the line head, which no unified arm trains
+    left = {n.split(".")[0] for n, p in model.named_parameters() if id(p) not in rate}
+    assert left == {"line_head", "in_line"}
+
+
+def test_an_operator_config_is_the_default_but_for_the_arm_and_the_cells(tmp_path):
+    default = unified.load_config(Path("configs/sl/unified_u1.yaml"))
+    for stem, tokens in (("unified_operator", None), ("unified_operator_tokens", 8)):
+        config = unified.load_config(Path(f"configs/sl/{stem}.yaml"))
+        assert config["unified"] == default["unified"] | {
+            "form": "operator", "tokens": tokens
+        }  # fmt: skip
+        assert config["model"] == default["model"] | {"head": "linear"}
+        cells = {"subgroups": None, "components": None} if tokens else {}
+        assert config["cells"] == default["cells"] | cells
+        for key in set(default) - {"unified", "model", "cells"}:
+            assert config[key] == default[key]
+    text = Path("configs/sl/unified_operator_tokens.yaml").read_text()
+    for change, message in (
+        (("  tokens: 8\n", ""), "unified.tokens"),
+        (("tokens: 8", "tokens: 0"), "unified.tokens"),
+        (("form: operator", "form: shared"), "unified.tokens"),
+        (("tasks: [sl, ge]", "tasks: [sl]"), "operator form"),
+        (("fork: null", "fork: [[sl], [sl, ge]]"), "operator form"),
+    ):
+        path = tmp_path / "bad.yaml"
+        path.write_text(text.replace(*change))
+        with pytest.raises(ValueError, match=message):
+            unified.load_config(path)
+    base = embedding.load_config(Path("configs/sl/cm_mis.yaml"))
+    lookup = base | {"model": base["model"] | {"state_norm": True}}
+    with pytest.raises(ValueError, match="unified.form operator"):
+        unified.resolve(lookup, ARMS["op"], "unified", None)
 
 
 @pytest.mark.parametrize("name", ["u4", "g3", "g5"])
@@ -416,7 +565,7 @@ def test_the_merged_weights_are_on_the_grid_and_a_tie_keeps_the_first_branch(
     assert entry["logical_updates"] == 3 and entry["branch_updates"] == 9
 
 
-@pytest.mark.parametrize("name", ["fm3", "gn", "g4"])
+@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk"])
 def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     name: str, tmp_path, monkeypatch
 ):
@@ -446,7 +595,8 @@ def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     assert again["check"] == 3 and again["best"]["check"] == whole["best"]["check"]
     resumed = unified.trainable(model)
     assert all(torch.equal(last[k], resumed[k]) for k in last)
-    for key in ("coefficients", "val_auprc_corrected", "gradnorm"):
+    record = "operator" if name == "opk" else "gradnorm"
+    for key in ("coefficients", "val_auprc_corrected", record):
         assert [e[key] for e in again["history"]] == [e[key] for e in whole["history"]]
     assert all(
         torch.equal(whole["best"]["weights"][k], v)
@@ -454,9 +604,9 @@ def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     )
 
 
-@pytest.mark.parametrize("name", ["u2", *SYMMETRIC])
+@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS])
 def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
-    data, encoder = live_world()
+    data, encoder = live_world(each=name == "opk")
     rows = distinct_world().rows
     data.rows = rows
     # a symmetric head with the SL loss alone: the encoder's gradient is the head's
@@ -475,9 +625,14 @@ def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
     assert any(k.startswith("encoder.") for k in state["best"]["weights"])
     assert not torch.equal(encoder.state_dict()["map.weight"], first["map.weight"])
     val = sorted(set(rows.loc[rows["split"] == "val", "line"]))
+    first = data.offsets.long()
+
+    def of(cells, lines):  # the rows of the lines: one of each, or one of each cell
+        return torch.cat([cells[first[m] : first[m + 1]] for m in lines])
+
     other = [i for i in range(56) if i not in val]
-    assert not torch.equal(data.cells[val], data.live.cache[val])
-    assert torch.equal(data.cells[other], data.live.cache[other])
+    assert not torch.equal(of(data.cells, val), of(data.live.cache, val))
+    assert torch.equal(of(data.cells, other), of(data.live.cache, other))
 
 
 # ------------------------------------------------------------------- the scoring
@@ -529,6 +684,37 @@ def test_the_scoring_writes_every_control_and_scores_without_each_branch(tmp_pat
     labels.write_text("other labels")
     with pytest.raises(ValueError, match="labels_sha256"):
         unified.verify(run_dir, config)
+
+
+@pytest.mark.parametrize("name", OPERATORS)
+def test_the_scoring_of_an_operator_writes_the_lethality_score_and_its_records(
+    name, tmp_path
+):
+    config, data, model, pairs, response = built(name, max_epochs=1)
+    state = unified.fit(model, data, pairs, config, response)
+    check = state["history"][0]["operator"]
+    assert 0 < check["gate"] < 1 and check["scale"] > 0
+    assert set(check["epistasis_size"]) == {"q5", "q25", "q50", "q75", "q95"}
+    scored = unified.evaluate(model, data, pairs, config, response, tmp_path, None)
+    files = {p.stem for p in (tmp_path / "scores").glob("*.parquet")}
+    controls = {"mean_input", "other_line", "no_cells", "lethality"}
+    controls |= {"pooled_cells"} if name == "opk" else set()
+    assert files == {"embedding", *(f"embedding_{c}" for c in controls)}
+    assert (name == "opk") == ("pooled_cells" in scored["sl_controls"])
+    record = scored["operator"]
+    assert set(record["lethality"]) == {"train", "val", "test"}
+    assert record["lethality"]["val"] != scored["sl"]["val"]
+    rows = record["rows_without_a_vector"]
+    assert sum(r["rows"] for r in rows.values()) == len(data.rows)
+    u = model.gene_vectors().ne(0).any(dim=1)
+    without = int((~(u[pairs.a] & u[pairs.b])).sum())
+    assert sum(r["without"] for r in rows.values()) == without > 0
+    score = pd.read_parquet(tmp_path / "scores" / "embedding.parquet")["score"]
+    assert int((score == 0).sum()) >= 1 and model.part == "epistasis"
+    assert scored["geneeffect_stop_mse"] > 0
+    assert (name == "opk") == ("tokens" in scored["representation"])
+    if name == "opk":
+        assert 1 <= scored["representation"]["tokens"]["effective_rank"] <= 3
 
 
 def test_a_changed_fixed_value_shows_in_its_marks_and_a_run_reads_one_data():

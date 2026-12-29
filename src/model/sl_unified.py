@@ -31,6 +31,27 @@ do not sum to one. GeneEffect reads ``z_ge`` and the response ``z_response``. Wi
 ``w_t``, the gates and ``s0``, and the gene vectors through ``p0``. Without a branch
 the score is ``s0``: no basal input.
 
+``operator``: a gene is an operator on the state of a line, and one readout scores
+every state (``docs/specs/2026-12-29-state-transition-operator-design.md``, local).
+``Z_c`` is the state: the line's cell tokens (k, width), each plus the basal mean token.
+
+    T(u_g, Z)[k] = Z[k] + tanh(a) M([u_g ; Z[k]])       M: the adapter's two layers
+    f(Z)         = R(mean over k of Z[k])               R: the GeneEffect MLP readout
+    Z_A = T(u_A, Z_c)      Z_AB = T(u_B, Z_A)           Z_BA = T(u_A, Z_B)
+    GeneEffect   = f(Z_g) - f(Z_c)
+    e            = (f(Z_AB) + f(Z_BA)) / 2 - (f(Z_A) + f(Z_B)) + f(Z_c)
+    s            = -exp(t) e
+
+``tanh(a)`` starts at ``GATE_START`` and ``t`` at 0; the last layer of ``M`` keeps an
+ordinary start (a zero gate and a zero layer together have no gradient). ``a`` and
+``t`` are the head parameters: the form has no pair head. A gene without a vector
+leaves the state as it is, so its GeneEffect and the score of each of its pairs are
+0. ``part = "lethality"`` makes the score ``-((f(Z_AB) + f(Z_BA)) / 2 - f(Z_c))``, the
+main effects with the epistasis (a record; no loss reads it). With ``tokens`` (K) the
+cells of a line are read by ``SetBlock``s in sets of ``SET_SIZE``: one block of
+self-attention over the cell tokens, then K learned queries read them, and the
+state is the mean of the K tokens over the sets (each with the weight of its cells).
+
 A gene without a vector has a zero ``u`` and a zero ``z`` and ``v_t`` (the mask is
 applied after each adapter, so no bias of an adapter reaches it). Every score is the
 same for (A, B) and (B, A). Each module of this file starts from a stream of its own
@@ -55,14 +76,18 @@ from src.model.sl_embedding import (
     _fusion,
     _mlp,
 )
+from src.model.stack_encoder import SET_SIZE
 
-FORMS = ("shared", "private", "pair")
+FORMS = ("shared", "private", "pair", "operator")
 #: The SL heads of the ``shared`` form.
 SHARED_HEADS = ("decoupled", *SYMMETRIC)
 TASKS = ("sl", "ge", "response")
 #: The branches of the ``pair`` form.
 BRANCHES = ("ge", "response")
 PRIVATE_HIDDEN, GATE_HIDDEN, RESPONSE_HIDDEN = 64, 32, 128
+#: Of the token encoder: the heads of its blocks and the hidden width of its cell
+#: token map (the default model's). Its sets hold ``SET_SIZE`` cells.
+TOKEN_HEADS, TOKEN_HIDDEN = 4, 1024
 #: The value of every gate of the untrained model.
 GATE_START = 0.1
 #: The stream of each module (``own_seed + STREAM * part``; the model's own use 11
@@ -71,6 +96,7 @@ PARTS = {
     "private_sl": 13, "private_ge": 14, "private_response": 15,
     "branch_response": 16, "correction_ge": 17, "correction_response": 18,
     "gate_ge": 19, "gate_response": 20, "response": 21,
+    "operator": 24, "cell_token": 25, "cell_block": 26, "pool": 27, "queries": 28,
 }  # fmt: skip
 
 
@@ -87,14 +113,54 @@ def _gate(width: int) -> nn.Sequential:
     return gate
 
 
+class SetBlock(nn.Module):
+    """One pre-norm block in which the tokens ``a`` read the set ``b``: attention in
+    ``heads`` parts with QK-norm (unit queries and keys, and one learned temperature
+    for each head), then a feed-forward layer of twice the width."""
+
+    def __init__(self, width: int, heads: int = TOKEN_HEADS) -> None:
+        super().__init__()
+        self.heads = heads
+        self.norm_a, self.norm_b, self.norm_ff = (nn.RMSNorm(width) for _ in range(3))
+        self.q, self.k, self.v, self.out = (
+            nn.Linear(width, width, bias=False) for _ in range(4)
+        )
+        # the scale of the cosines: 10 at the start
+        self.temperature = nn.Parameter(torch.full((heads, 1, 1), math.log(10.0)))
+        self.ff = nn.Sequential(
+            nn.Linear(width, 2 * width), nn.GELU(), nn.Linear(2 * width, width)
+        )
+
+    def forward(self, a: Tensor, b: Tensor, mask: Tensor) -> Tensor:
+        """``a`` (rows, n, width) after it reads ``b`` (rows, m, width) where
+        ``mask`` (rows, m) is true; a row with an empty set reads nothing."""
+
+        def parts(t: Tensor) -> Tensor:  # (rows, n, width) -> (rows, heads, n, part)
+            return t.unflatten(-1, (self.heads, -1)).transpose(1, 2)
+
+        b = self.norm_b(b)
+        q = F.normalize(parts(self.q(self.norm_a(a))), dim=-1)
+        k = F.normalize(parts(self.k(b)), dim=-1)
+        logits = q @ k.transpose(-1, -2) * self.temperature.exp()
+        some = mask.any(dim=1)
+        safe = (mask | ~some[:, None])[:, None, None, :]
+        read = logits.masked_fill(~safe, -torch.inf).softmax(dim=-1) @ parts(self.v(b))
+        read = self.out(read.transpose(1, 2).flatten(-2))
+        a = a + read * some[:, None, None].to(read.dtype)
+        return a + self.ff(self.norm_ff(a))
+
+
 class UnifiedModel(GeneLineModel):
     """``form``: one of ``FORMS`` (the module docstring). ``seed``: of the streams of
     this class's modules. ``private``: the tasks with a private adapter (the
     ``private`` form). ``branches``, ``gate``, ``detach``: of the ``pair`` form.
-    ``response``: None, or the number of outputs of the response decoder and the
-    number of source groups. The other arguments are ``GeneLineModel``'s: the adapter
-    fusion, and the ``decoupled`` head (the ``linear`` head for the ``pair`` form,
-    whose one layer is ``s0``; one of ``SHARED_HEADS`` for the ``shared`` form)."""
+    ``tokens``: of the ``operator`` form, the number of cell-program tokens (0: the
+    state is the line's own tokens). ``response``: None, or the number of outputs of
+    the response decoder and the number of source groups. The other arguments are
+    ``GeneLineModel``'s: the adapter fusion, and the ``decoupled`` head (the
+    ``linear`` head for the ``pair`` form, whose one layer is ``s0``; one of
+    ``SHARED_HEADS`` for the ``shared`` form; the ``operator`` form has no pair head
+    and needs the ``mlp`` readout)."""
 
     def __init__(
         self,
@@ -105,11 +171,13 @@ class UnifiedModel(GeneLineModel):
         branches: Sequence[str] = (),
         gate: bool = False,
         detach: bool = False,
+        tokens: int = 0,
         response: tuple[int, int] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
-        heads = {"pair": ("linear",), "shared": SHARED_HEADS}.get(form, ("decoupled",))
+        heads = {"pair": ("linear",), "operator": ("linear",), "shared": SHARED_HEADS}
+        heads = heads.get(form, ("decoupled",))
         if (
             form not in FORMS
             or self.fusion_form != "adapter"
@@ -127,10 +195,38 @@ class UnifiedModel(GeneLineModel):
             )
         if set(private) - set(TASKS) or set(branches) - set(BRANCHES):
             raise ValueError(f"private: of {TASKS}; branches: of {BRANCHES}")
+        operator = form == "operator"
+        if (tokens and not operator) or (operator and self.readout_form != "mlp"):
+            raise ValueError("tokens: of the operator form, which has the mlp readout")
         width = self.width
 
         def apart(name: str, build) -> nn.Module:
             return _apart(seed + STREAM * PARTS[name], build)
+
+        #: the number of cell-program tokens (0: the line's own tokens)
+        self.programs = int(tokens)
+        #: the part of the operator form's score that ``head_score`` gives
+        self.part = "epistasis"
+        self.queries = self.operator_gate = self.score_scale = None
+        if operator:
+            self.head = nn.Sequential()  # the score reads the readout alone
+            last = self.fusion["adapter"][-1]
+            self.fusion["adapter"][-1] = apart(
+                "operator", lambda: nn.Linear(last.in_features, width)
+            )
+            self.operator_gate = nn.Parameter(torch.tensor(math.atanh(GATE_START)))
+            self.score_scale = nn.Parameter(torch.zeros(()))
+        if tokens:
+            cell_dim = self.cell_token[0].weight.shape[0]
+            self.cell_token = apart("cell_token", lambda: nn.Sequential(
+                nn.RMSNorm(cell_dim), nn.Linear(cell_dim, TOKEN_HIDDEN), nn.GELU(),
+                nn.Linear(TOKEN_HIDDEN, width),
+            ))  # fmt: skip
+            self.cell_block = apart("cell_block", lambda: SetBlock(width))
+            self.pool = apart("pool", lambda: SetBlock(width))
+            self.queries = apart(
+                "queries", lambda: nn.Parameter(0.02 * torch.randn(tokens, width))
+            )
 
         self.form, self.gated, self.detached = form, bool(gate), bool(detach)
         self.branches = tuple(t for t in BRANCHES if t in branches)
@@ -173,12 +269,65 @@ class UnifiedModel(GeneLineModel):
         self.trace: list[dict[str, tuple[Tensor, Tensor | None]]] | None = None
 
     def head_parameters(self) -> list[nn.Parameter]:
-        """The SL head: with the ``pair`` form, also the corrections and the gates."""
+        """The SL head: with the ``pair`` form, also the corrections and the gates;
+        of the ``operator`` form, the gate and the scale of the score alone."""
+        if self.form == "operator":
+            return [self.operator_gate, self.score_scale]
         return [
             *super().head_parameters(),
             *self.correction.parameters(),
             *self.gate.parameters(),
         ]
+
+    def tokens(self, expression, cells=None, mask=None, *args, **kwargs) -> Line:
+        line = super().tokens(expression, cells, mask, *args, **kwargs)
+        if not self.programs or line.cells is None:
+            return line
+        total, weight = 0.0, 0.0
+        sets = zip(line.cells.split(SET_SIZE, dim=1), line.mask.split(SET_SIZE, dim=1))
+        for x, m in sets:
+            x = self.cell_block(x, x, m)
+            z = self.pool(self.queries.expand(len(x), -1, -1), x, m)
+            count = m.sum(dim=1)[:, None, None].to(z.dtype)
+            total, weight = total + count * z, weight + count
+        some = line.mask.any(dim=1, keepdim=True)
+        return line._replace(
+            cells=total / weight.clamp_min(1), mask=some.expand(-1, self.programs)
+        )
+
+    def state(self, line: Line) -> tuple[Tensor, Tensor]:
+        """``Z_c`` of a block of lines (lines, k, width) and its mask (lines, k): each
+        cell token plus the basal mean token; a line without cells has that token
+        alone."""
+        mean = line.mean.unsqueeze(1)
+        if line.cells is None:
+            return mean, torch.ones(len(mean), 1, dtype=torch.bool, device=mean.device)
+        mask = line.mask.clone()
+        mask[:, 0] |= ~line.mask.any(dim=1)
+        return mean + line.cells * line.mask.unsqueeze(-1).to(mean.dtype), mask
+
+    def act(self, u: Tensor, z: Tensor) -> Tensor:
+        """``T(u, Z)``: ``u`` (..., width) and ``z`` (..., k, width) broadcast over
+        the leading dimensions. A zero ``u`` (no gene) gives ``z``."""
+        u, z = torch.broadcast_tensors(u[..., None, : self.width], z)
+        step = self.fusion["adapter"](torch.cat([u, z], dim=-1))
+        there = u.ne(0).any(dim=-1, keepdim=True).to(z.dtype)
+        return z + torch.tanh(self.operator_gate) * step * there
+
+    @staticmethod
+    def pooled(z: Tensor, mask: Tensor) -> Tensor:
+        """The mean of the tokens of ``z`` (..., k, width) in ``mask`` (..., k)."""
+        mask = mask.unsqueeze(-1).to(z.dtype)
+        return (z * mask).sum(dim=-2) / mask.sum(dim=-2)
+
+    def read(self, u, line, x=None, fixed=False) -> tuple[Tensor, Tensor]:
+        """Of the ``operator`` form: the pooled state of each line (lines, 1, width)
+        and the pooled state after each gene of ``u`` (lines, genes, width)."""
+        if self.form != "operator":
+            return super().read(u, line, x, fixed)
+        z, mask = self.state(line)
+        after = self.act(u.unsqueeze(0), z.unsqueeze(1))
+        return self.pooled(z, mask).unsqueeze(1), self.pooled(after, mask.unsqueeze(1))
 
     def fuse(
         self,
@@ -218,6 +367,9 @@ class UnifiedModel(GeneLineModel):
         )
 
     def readout(self, gene: Tensor, v: Tensor) -> Tensor:
+        if self.form == "operator":
+            f = self.geneeffect_head["value"]
+            return f(v) - f(gene)
         return super().readout(gene, self.own("ge", gene, v))
 
     def respond(self, gene: Tensor, v: Tensor, group: Tensor) -> Tensor:
@@ -254,6 +406,20 @@ class UnifiedModel(GeneLineModel):
     def head_score(
         self, u_a, u_b, combinatorial, line, x_a=None, x_b=None, xr_a=None, xr_b=None
     ) -> Tensor:
+        if self.form == "operator":
+            z, mask = self.state(line.block())
+
+            def f(state: Tensor) -> Tensor:
+                return self.geneeffect_head["value"](self.pooled(state, mask))[..., 0]
+
+            z_a, z_b = self.act(u_a, z), self.act(u_b, z)
+            both = 0.5 * (f(self.act(u_b, z_a)) + f(self.act(u_a, z_b)))
+            if self.part == "lethality":
+                return -(both - f(z))
+            e = both - (f(z_a) + f(z_b)) + f(z)
+            # exactly 0 with a gene without a vector, not the rounding of the sum
+            there = u_a.ne(0).any(dim=-1) & u_b.ne(0).any(dim=-1)
+            return -torch.exp(self.score_scale) * e * there.to(e.dtype)
         if self.form != "pair":
             return super().head_score(
                 u_a, u_b, combinatorial, line, x_a, x_b, xr_a, xr_b

@@ -8,8 +8,14 @@ no GeneEffect warm-up and no checkpoint of another run. Design:
 A config names the SL model it starts from (``base``, the default
 ``configs/sl/cm_mis.yaml``) and one arm (``unified``):
 
-- ``form``: ``shared``, ``private`` (each task of the arm has a private adapter) or
-  ``pair`` (``branches``, ``gate``, ``detach``).
+- ``form``: ``shared``, ``private`` (each task of the arm has a private adapter),
+  ``pair`` (``branches``, ``gate``, ``detach``) or ``operator`` (a gene is an operator
+  on the state of the line and one readout gives GeneEffect and the SL score; design:
+  ``docs/specs/2026-12-29-state-transition-operator-design.md``, local).
+- ``tokens`` (the ``operator`` form): null, the state is the line's own cell tokens
+  (with ``cells.subgroups.count: 1``, the default's one token of the mean cell); or
+  the number of cell-program tokens that the token encoder makes
+  from the cells of a line (``Data.cells`` then holds a row for each cell).
 - ``head`` (optional, the ``shared`` form): the SL head, ``decoupled`` (the head
   without the key), ``sym_linear`` or ``sym_mlp``.
 - ``tasks``: the losses of the arm, of ``sl``, ``ge`` and ``response``; ``response``:
@@ -22,7 +28,9 @@ A config names the SL model it starts from (``base``, the default
 (the tasks of the arm alone), each from a generator of its own, and makes one AdamW
 step on the sum of the losses: the SL head at ``stage_two.learning_rate``, the other
 layers at ``backbone_learning_rate`` and the encoder's LoRA at
-``encoder.learning_rate``. A task without a batch leaves the step to the others and
+``encoder.learning_rate``. The ``operator`` form has no SL head: its gate and the
+scale of its score train at ``stage_two.learning_rate`` without weight decay. A
+task without a batch leaves the step to the others and
 is counted; a task without a batch in a whole interval stops the run.
 
 **GradNorm** (``weighting: gradnorm``): the weight of each task starts at 1. At each
@@ -106,11 +114,25 @@ SATURATED = 0.05
 
 
 def check_arm(arm: Any) -> None:
-    named = isinstance(arm, Mapping) and "head" in arm
-    require_keys(arm, ARM | {"head"} if named else ARM, "unified")
+    more = {"head", "tokens"} & set(arm) if isinstance(arm, Mapping) else set()
+    require_keys(arm, ARM | more, "unified")
     form, tasks, fork = arm["form"], arm["tasks"], arm["fork"]
-    if named and (form != "shared" or arm["head"] not in SHARED_HEADS):
+    if "head" in more and (form != "shared" or arm["head"] not in SHARED_HEADS):
         raise ValueError(f"unified.head: one of {SHARED_HEADS}, of the shared form")
+    if ("tokens" in more) != (form == "operator") or not (
+        arm.get("tokens") is None or embedding.whole(arm["tokens"])
+    ):
+        raise ValueError(
+            "unified.tokens: of the operator form, null (the state is the mean cell "
+            "token) or the number of cell-program tokens"
+        )
+    if form == "operator" and (
+        tasks != ["sl", "ge"] or fork is not None or not arm["basal"]
+    ):
+        raise ValueError(
+            "unified: the operator form has the tasks [sl, ge], the basal input and "
+            "no fork"
+        )
 
     def subset(value: Any, of: Sequence[str]) -> bool:
         return (
@@ -178,7 +200,16 @@ def resolve(
         raise ValueError("base: the adapter fusion, stage_two.cm_mis and no ema_decay")
     if arm["basal"] and arm["response"] is not None and not manifest:
         raise ValueError("response_manifest: the folder of the response targets")
-    head = "linear" if arm["form"] == "pair" else arm.get("head", "decoupled")
+    head = arm.get("head", "decoupled") if arm["form"] != "pair" else "linear"
+    cells, operator = base["cells"], arm["form"] == "operator"
+    if operator:
+        # the score is the second difference alone, and the state the cells alone
+        head, ignored = "linear", ("pair_channels", "pair_lookup", "state_norm",
+                                   "gene_context_inputs", "context_inputs")  # fmt: skip
+        if any(base["model"][key] for key in ignored):
+            raise ValueError(f"unified.form operator: no model {ignored}")
+        if arm["tokens"]:  # the model reads every cell: no row of a line at load
+            cells = cells | {"subgroups": None, "components": None}
     subgroups = base["cells"].get("subgroups")
     # the score is the head alone: no pair spread term, no pair channel
     if head in SYMMETRIC and (
@@ -200,7 +231,7 @@ def resolve(
         },
     }  # fmt: skip
     config = {**base, "kind": KIND, "task": task, "response_manifest": manifest,
-              "model": model, "unified": dict(arm)}  # fmt: skip
+              "model": model, "cells": cells, "unified": dict(arm)}  # fmt: skip
     if not arm["basal"]:
         config["encoder"] = None
     embedding.check_representation(config)
@@ -231,6 +262,7 @@ def build(
         form=arm["form"], seed=int(config["seed"]),
         private=arm["tasks"] if arm["form"] == "private" else (),
         branches=arm["branches"], gate=arm["gate"], detach=arm["detach"],
+        tokens=arm.get("tokens") or 0,
         response=None if response is None
         else (response.target.shape[1], len(response.sources)),
     )  # fmt: skip
@@ -320,6 +352,15 @@ def task_losses(
         out["response"] = unified_response.loss(
             model, data, response, response.draw(), config, response.generator
         )
+    return out
+
+
+def groups(model: UnifiedModel, config: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The optimizer's parameter groups (``embedding.pair_groups``); the gate and
+    the scale of the ``operator`` form, its head group, have no weight decay."""
+    out = embedding.pair_groups(model, config, True, False)
+    if model.form == "operator":
+        out[0]["weight_decay"] = 0.0
     return out
 
 
@@ -575,6 +616,21 @@ def correction_stats(
     return out
 
 
+def operator_stats(model: UnifiedModel, scores: np.ndarray) -> dict[str, Any] | None:
+    """Of the ``operator`` form (None for another): the gate ``tanh(a)``, the scale
+    ``exp(t)`` of the score, and the quantiles of ``|e|`` of the rows of ``scores``."""
+    if model.form != "operator":
+        return None
+    scale = float(model.score_scale.exp())
+    size = np.quantile(np.abs(scores) / scale, QUANTILES)
+    return {
+        "gate": float(torch.tanh(model.operator_gate)),
+        "scale": scale,
+        "epistasis_size": {f"q{round(100 * q)}": float(v)
+                           for q, v in zip(QUANTILES, size)},
+    }  # fmt: skip
+
+
 def validate(
     model: UnifiedModel,
     data: embedding.Data,
@@ -583,7 +639,7 @@ def validate(
 ) -> tuple[dict[str, float], dict[str, Any] | None]:
     """The validation metrics of the present weights, the validation lines read
     again from the present encoder, and ``correction_stats`` of the validation rows
-    (None without a branch). No test row is read."""
+    (without a branch: ``operator_stats``). No test row is read."""
     val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
     rows = data.rows.iloc[val]
     if data.live is not None:
@@ -594,7 +650,7 @@ def validate(
     finally:
         trace, model.trace = model.trace, None
     held = sl_metrics(rows, scores, int(config["top_k"]))["val"]
-    return held, correction_stats(trace) if trace else None
+    return held, correction_stats(trace) if trace else operator_stats(model, scores)
 
 
 def fit(
@@ -620,7 +676,7 @@ def fit(
     )
     optimizers = [
         torch.optim.AdamW(
-            embedding.pair_groups(model, config, True, False),
+            groups(model, config),
             lr=train["learning_rate"], weight_decay=train["weight_decay"],
         )
         for _ in branches
@@ -648,6 +704,8 @@ def fit(
         state = {"check": 0, "bad": 0, "done": False, "best": None, "history": [],
                  **start()}  # fmt: skip
     fixed = fixed_marks(model)
+    # the name of the second record of ``validate`` in a check's history
+    record = "operator" if model.form == "operator" else "corrections"
     if data.live is not None:
         data.live.active = True
     try:
@@ -682,7 +740,7 @@ def fit(
                 restore(model, merged(ends, coefficients))
                 held, corrections = validate(model, data, pairs, config)
                 candidates.append(
-                    {"coefficients": list(coefficients), "corrections": corrections,
+                    {"coefficients": list(coefficients), record: corrections,
                      **{f"val_{m}": held[m] for m in METRICS}}
                 )  # fmt: skip
             # the first of the highest: ``simplex`` orders the ties
@@ -766,7 +824,8 @@ def representation(
 ) -> dict[str, dict[str, float]]:
     """``spread`` of what the tasks share: ``u`` of ``PROBE_GENES`` genes with a
     vector (a seeded draw), and ``z`` of each adapter that reads the basal input,
-    for those genes in the validation lines."""
+    for those genes in the validation lines. With cell-program tokens, ``tokens``:
+    the effective rank of a validation line's tokens, the mean over the lines."""
     vectors = model.gene_vectors()[:-1]
     has = vectors.ne(0).any(dim=1).nonzero().flatten().cpu()
     order = torch.randperm(
@@ -780,6 +839,12 @@ def representation(
     if not config["unified"]["basal"]:
         return out
     tokens = embedding.line_tokens(model, data, lines, None, None)
+    if model.programs:
+        # of each line's tokens; near 1: the tokens are copies of one vector
+        values = torch.linalg.svdvals(tokens.cells.double()).square().cpu().numpy()
+        out["tokens"] = {"effective_rank": float(np.mean(
+            [spectrum_stats(v)["effective_rank"] for v in values]
+        ))}  # fmt: skip
     for route in ("ge", *model.branch):
         _, z = model.represent(route, vectors[genes], tokens, tokens.of(genes))
         out[f"z_{route}"] = spread(z.flatten(0, 1))
@@ -800,7 +865,9 @@ def evaluate(
     written again from the present encoder. Returns the SL metrics, those of each
     control and their differences from the model's, each line's metrics, the
     validation metrics without each branch of the pair form and without all
-    (no refit), ``correction_stats`` of every row, the statistics of
+    (no refit), ``correction_stats`` of every row, of the ``operator`` form
+    ``operator_stats`` with the SL metrics of the lethality score (its file:
+    ``scores/``) and each split's rows with a gene without a vector, the statistics of
     ``representation``, the GeneEffect error of the early-stop lines and the
     response error of the held targets."""
     arm, top_k, rows = config["unified"], int(config["top_k"]), data.rows
@@ -822,6 +889,27 @@ def evaluate(
     controls = embedding.basal_input_controls(model, data, pairs, config, every)
     write_scores(run_dir, rows[KEYS], {SCORER: scores})
     write_scores(run_dir, rows[KEYS], embedding.controls_named(controls))
+    operator = operator_stats(model, scores)
+    if operator is not None:
+        model.part = "lethality"
+        try:
+            lethality = embedding.pair_scores(model, data, pairs, every, config)
+        finally:
+            model.part = "epistasis"
+        write_scores(
+            run_dir, rows[KEYS], embedding.controls_named({"lethality": lethality})
+        )
+        u = model.gene_vectors().ne(0).any(dim=1)
+        without = ~(u[pairs.a] & u[pairs.b]).cpu().numpy()
+        operator |= {
+            "lethality": sl_metrics(rows, lethality, top_k, measured),
+            # the score of these rows is 0: one of their genes has no vector
+            "rows_without_a_vector": {
+                split: {"rows": int(mine.sum()), "without": int((mine & without).sum())}
+                for split in sorted(set(rows["split"]))
+                for mine in [(rows["split"] == split).to_numpy()]
+            },
+        }
     sl = sl_metrics(rows, scores, top_k, measured)
     sl_controls = {
         name: sl_metrics(rows, control, top_k, measured)
@@ -865,6 +953,7 @@ def evaluate(
         ),
         "ablations": ablations,
         "corrections": correction_stats(trace) if trace else None,
+        "operator": operator,
         "representation": representation(model, data, config),
         "geneeffect_stop_mse": embedding.stop_loss(model, data, config)
         if "ge" in arm["tasks"] else None,

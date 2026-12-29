@@ -1,0 +1,19 @@
+# State-transition operator on cell-program tokens (roadmap §1.3.4).
+# unified_operator with the token encoder: one self-attention block over the cells of
+# a line, then 8 learned queries read them; the state is the 8 tokens.
+# hpc/run.sh sl-unified configs/sl/unified_operator_tokens.yaml --run-id unified_operator_tokens_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: operator
+  tokens: 8
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

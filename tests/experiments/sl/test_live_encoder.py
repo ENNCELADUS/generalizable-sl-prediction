@@ -41,16 +41,18 @@ class CellEncoder(nn.Module):
         return x + self.set_weight * x.mean(dim=1, keepdim=True)
 
 
-def live_world() -> tuple[embedding.Data, CellEncoder]:
+def live_world(each: bool = False) -> tuple[embedding.Data, CellEncoder]:
     """The world of the embedding tests with one row of cells for each of its 56
     lines with cells (a line of 300 cells, one of 256, the others of 5 to 12), written
-    by the encoder from random counts: the frozen cache of this world."""
+    by the encoder from random counts: the frozen cache of this world. ``each``: a
+    row for each cell."""
     data, _, _ = world()
     rng = np.random.default_rng(1)
     cells = (data.offsets[1:] - data.offsets[:-1]).numpy()
     sizes = [300, 256, *cells[2:56].tolist()]
-    data.cells = torch.zeros(56, 8, dtype=torch.float16)
-    data.offsets = torch.tensor(np.concatenate([np.arange(57), np.full(40, 56)]))
+    ends = np.cumsum([0, *sizes]) if each else np.arange(57)
+    data.cells = torch.zeros(int(ends[-1]), 8, dtype=torch.float16)
+    data.offsets = torch.tensor(np.concatenate([ends, np.full(40, ends[-1])]))
     encoder = CellEncoder()
     data.live = LiveCells(
         counts=[sparse.csr_matrix(rng.poisson(2.0, size=(n, 5)).astype(np.float32))
@@ -58,6 +60,7 @@ def live_world() -> tuple[embedding.Data, CellEncoder]:
         names=data.lines[:56],
         centres=0.1 * torch.randn(56, 8, generator=torch.Generator().manual_seed(1)),
         cache=data.cells.clone(),
+        each=each,
     )  # fmt: skip
     data.live.refresh(encoder, data, range(56))
     data.live.cache = data.cells.clone()
@@ -78,6 +81,30 @@ def test_a_refreshed_row_is_the_mean_cell_of_the_line_in_the_sets_of_the_cache()
     expected = cells.mean(0) - live.centres[0]
     assert torch.allclose(data.cells[0].float(), expected, atol=2e-3)
     assert np.allclose(live.cache_cosine(data, range(56)), 1.0)
+
+
+def test_with_a_row_for_each_cell_the_cells_of_a_line_are_its_mean_row_apart():
+    data, encoder = live_world(each=True)
+    one, live = live_world()[0], data.live
+    one.live.refresh(encoder, one, range(56))  # the rows of the lines, this encoder
+    means = one.cells
+    first = data.offsets.long()
+    for line in (0, 1, 5):
+        mine = data.cells[first[line] : first[line + 1]].float()
+        assert len(mine) == live.counts[line].shape[0]
+        assert torch.allclose(mine.mean(0), means[line].float(), atol=2e-3)
+    assert np.allclose(live.cache_cosine(data, range(56)), 1.0)
+    encoder = CellEncoder(set_weight=0.0)  # a cell's row is the same in every set
+    live.refresh(encoder, data, [5])
+    cells, mask = live.cells(
+        encoder, torch.tensor([0, 5]), torch.Generator().manual_seed(0)
+    )
+    assert cells.shape == (2, 256, 8) and cells.requires_grad
+    n = live.counts[5].shape[0]
+    assert mask.sum(1).tolist() == [256, n]
+    # a line smaller than a set: its cells in the stored order, as the cache has them
+    own = data.cells[first[5] : first[6]].float()
+    assert torch.allclose(cells[1, :n], own, atol=2e-3)
 
 
 def test_a_training_row_is_one_set_of_the_line_with_gradient():

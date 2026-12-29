@@ -8,7 +8,9 @@ In a training step of the whole-model phase of stage two each line's row is
 ``rows``: one set of 256 of its cells from the raw counts, through the encoder, with
 gradient. Before a scoring ``refresh`` writes the rows of ``Data.cells`` again from
 the encoder's present weights: every cell of the line, in the sets of the frozen
-cache.
+cache. With ``LiveCells.each`` (the model reads the cells as tokens)
+``Data.cells`` holds one row for each cell, less the line's centre: a training step
+reads the set's cells (``cells``) and ``refresh`` writes every cell's row.
 
 The encoder runs over every visible GPU: the sets of a call do not read each other,
 so they are split between the GPUs and the gradient returns to the one copy of the
@@ -54,13 +56,15 @@ class LiveCells:
     (lines, width): what the frozen cache subtracts from a line's mean cell
     (``read_cells``; for a bulk-only line, ``bulk_cell_centre``); ``cache``: the rows of
     ``Data.cells`` from the frozen cache. ``active``: the training steps read
-    ``rows`` (the whole-model phase of stage two)."""
+    ``rows`` (the whole-model phase of stage two). ``each``: ``Data.cells`` holds a
+    row for each cell, not one for each line."""
 
     counts: list[Any]
     names: list[str]
     centres: Tensor
     cache: Tensor
     active: bool = False
+    each: bool = False
 
     def __post_init__(self) -> None:
         """The counts as one CSR table on the device of ``centres``: ``first``, the
@@ -102,13 +106,13 @@ class LiveCells:
             (cell, self.columns[at].long()), self.values[at], accumulate=True
         )
 
-    def rows(
+    def sets(
         self, encoder: nn.Module, lines: Tensor, generator: torch.Generator | None
-    ) -> Tensor:
-        """The row of each line of ``lines`` (lines, width), with gradient: one set of
-        256 of its cells drawn without replacement (a smaller line: its cells, then
-        draws with replacement from them), the mean over the set's different cells,
-        less the line's centre."""
+    ) -> tuple[Tensor, list[int]]:
+        """One set of each line of ``lines`` through the encoder (lines, 256, width),
+        with gradient: 256 of its cells drawn without replacement (a smaller line:
+        its cells, then draws with replacement from them); and the number of
+        different cells of each set, which are its first."""
         sets, different = [], []
         for line in lines.tolist():
             n = self.counts[line].shape[0]
@@ -120,15 +124,33 @@ class LiveCells:
             sets.append(self.first[line] + ids)
             different.append(min(n, SET_SIZE))
         out = embed(encoder, self.dense(torch.cat(sets)).view(len(sets), SET_SIZE, -1))
+        return out, different
+
+    def rows(
+        self, encoder: nn.Module, lines: Tensor, generator: torch.Generator | None
+    ) -> Tensor:
+        """The row of each line of ``lines`` (lines, width), with gradient: the mean
+        over the different cells of its set (``sets``), less the line's centre."""
+        out, different = self.sets(encoder, lines, generator)
         means = torch.stack([row[:k].mean(dim=0) for row, k in zip(out, different)])
         return means - self.centres[lines.to(self.centres.device)]
+
+    def cells(
+        self, encoder: nn.Module, lines: Tensor, generator: torch.Generator | None
+    ) -> tuple[Tensor, Tensor]:
+        """The cells of the set of each line of ``lines`` (lines, 256, width), with
+        gradient, each less the line's centre, and the mask of the different cells."""
+        out, different = self.sets(encoder, lines, generator)
+        count = torch.tensor(different, device=out.device)
+        mask = torch.arange(SET_SIZE, device=out.device) < count[:, None]
+        return out - self.centres[lines.to(self.centres.device)][:, None], mask
 
     @torch.no_grad()
     def refresh(self, encoder: nn.Module, data: Any, lines: Sequence[int]) -> None:
         """Writes the row of ``Data.cells`` of each line of ``lines`` again from the
         encoder's present weights, as the frozen cache computes it: every cell of the
         line in the sets of ``line_sets``, the first copy of a cell, the mean over the
-        cells, less the line's centre."""
+        cells, less the line's centre; with ``each``, the row of every cell."""
         gpus = max(1, torch.cuda.device_count() if data.cells.is_cuda else 1)
         for line in lines:
             n = self.counts[line].shape[0]
@@ -139,20 +161,26 @@ class LiveCells:
                 dense = self.dense(self.first[line] + torch.from_numpy(ids.ravel()))
                 out = embed(encoder, dense.view(len(ids), SET_SIZE, -1))
                 rows.append(out.reshape(-1, out.shape[-1]).cpu().numpy())
-            mean = first_copies(np.concatenate(rows), sets.ravel(), n).mean(axis=0)
-            row = torch.from_numpy(mean).to(self.centres.device) - self.centres[line]
-            data.cells[int(data.offsets[line])] = row.to(data.cells.dtype)
+            cells = first_copies(np.concatenate(rows), sets.ravel(), n)
+            if not self.each:
+                cells = cells.mean(axis=0, keepdims=True)
+            row = torch.from_numpy(cells).to(self.centres.device) - self.centres[line]
+            first = int(data.offsets[line])
+            data.cells[first : first + len(row)] = row.to(data.cells.dtype)
 
     def cache_cosine(self, data: Any, lines: Sequence[int]) -> np.ndarray:
         """The cosine of each line's row of ``Data.cells`` with its row of the frozen
-        cache."""
-        # offsets are float64 when every line has cells (np.concatenate with [])
-        at = data.offsets[torch.as_tensor(lines)].long().to(data.cells.device)
-        return (
-            F.cosine_similarity(data.cells[at].float(), self.cache[at].float(), dim=1)
-            .cpu()
-            .numpy()
-        )
+        cache; with ``each``, of the means of its cells' rows."""
+
+        def mean(cells: Tensor, line: int) -> Tensor:
+            # offsets are float64 when every line has cells (np.concatenate with [])
+            rows = cells[int(data.offsets[line]) : int(data.offsets[line + 1])]
+            return rows.float().mean(dim=0)
+
+        return np.array([
+            float(F.cosine_similarity(mean(data.cells, m), mean(self.cache, m), dim=0))
+            for m in lines
+        ])  # fmt: skip
 
 
 def read_counts(root: Path, lines: Sequence[str], cells: np.ndarray) -> list[Any]:
