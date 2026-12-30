@@ -258,7 +258,10 @@ def test_the_operator_score_is_a_second_difference_of_one_readout(name: str):
         tokens = embedding.line_tokens(model, data, torch.tensor([0, 1]), None, None)
         genes = torch.tensor([7, 3])
         z = model.readout(*model.read(model.gene_vectors()[genes], tokens))
-        assert z.shape == (2, 2, 1) and not z[:, 0].any() and z[:, 1].all()
+        # f(state) - f(state) from two batch shapes: zero to rounding (1.5e-8 on
+        # some CPUs of the GitHub runners), not bit for bit
+        assert z.shape == (2, 2, 1) and z[:, 0].abs().max() < 1e-6
+        assert z[:, 1].abs().min() > 1e-4
         # the bias of the readout cancels in the score, the lethality and GeneEffect
         model.part = "lethality"
         lethal = operator_scores(model, data, a, b)
