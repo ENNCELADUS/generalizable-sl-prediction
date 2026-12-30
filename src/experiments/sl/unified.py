@@ -16,6 +16,14 @@ A config names the SL model it starts from (``base``, the default
   (with ``cells.subgroups.count: 1``, the default's one token of the mean cell); or
   the number of cell-program tokens that the token encoder makes
   from the cells of a line (``Data.cells`` then holds a row for each cell).
+- ``encoders`` (optional, the ``shared`` form): the sizes of the two token
+  encoders of the unified transformer backbone (``src/model/token_encoders.py``;
+  design: ``docs/specs/2026-12-30-unified-transformer-backbone-design.md``, local).
+  ``gene_layers``: the layers of the stack over the tokens of a gene's sources,
+  whose output is the gene vector, without a free deviation. ``cell_layers`` and
+  ``programs``: the layers of the cell-state encoder and the number of program
+  tokens that it makes beside the mean cell token (``Data.cells`` then holds a row
+  for each cell). ``dropout``: of the two stacks. Their width is ``model.width``.
 - ``head`` (optional, the ``shared`` form): the SL head, ``decoupled`` (the head
   without the key), ``sym_linear``, ``sym_mlp``, ``decoupled_mlp`` or
   ``decoupled_res_mlp`` (``src.model.sl_embedding``).
@@ -97,6 +105,9 @@ KIND = "sl_unified"
 FILE = {"kind", "base", "task", "response_manifest", "unified"}
 ARM = {"form", "tasks", "response", "branches", "gate", "detach", "basal",
        "weighting", "fork"}  # fmt: skip
+#: The keys that an arm can have.
+OPTIONAL = {"head", "tokens", "encoders"}
+ENCODERS = {"gene_layers", "cell_layers", "programs", "dropout"}
 WEIGHTINGS = ("sum", "gradnorm")
 READOUT_HIDDEN = 128
 ALPHA, GRADNORM_RATE, GRADNORM_FLOOR = 1.5, 1e-3, 1e-4
@@ -115,9 +126,24 @@ SATURATED = 0.05
 
 
 def check_arm(arm: Any) -> None:
-    more = {"head", "tokens"} & set(arm) if isinstance(arm, Mapping) else set()
+    more = set(arm) & OPTIONAL if isinstance(arm, Mapping) else set()
     require_keys(arm, ARM | more, "unified")
     form, tasks, fork = arm["form"], arm["tasks"], arm["fork"]
+    if "encoders" in more:
+        sizes = arm["encoders"]
+        require_keys(sizes, ENCODERS, "unified.encoders")
+        rate = sizes["dropout"]
+        if (
+            form != "shared"
+            or not all(embedding.whole(sizes[k]) for k in ENCODERS - {"dropout"})
+            or isinstance(rate, bool)
+            or not isinstance(rate, (int, float))
+            or not 0 <= rate < 1
+        ):
+            raise ValueError(
+                "unified.encoders: of the shared form, with whole numbers of "
+                "layers and program tokens and a dropout in [0, 1)"
+            )
     if "head" in more and (form != "shared" or arm["head"] not in SHARED_HEADS):
         raise ValueError(f"unified.head: one of {SHARED_HEADS}, of the shared form")
     if ("tokens" in more) != (form == "operator") or not (
@@ -209,8 +235,9 @@ def resolve(
                                    "gene_context_inputs", "context_inputs")  # fmt: skip
         if any(base["model"][key] for key in ignored):
             raise ValueError(f"unified.form operator: no model {ignored}")
-        if arm["tokens"]:  # the model reads every cell: no row of a line at load
-            cells = cells | {"subgroups": None, "components": None}
+    if arm.get("tokens") or "encoders" in arm:
+        # the model reads every cell: no row of a line at load
+        cells = cells | {"subgroups": None, "components": None}
     subgroups = base["cells"].get("subgroups")
     # the score is the head alone: no pair spread term, no pair channel
     if head in PLAIN and (
@@ -264,6 +291,7 @@ def build(
         private=arm["tasks"] if arm["form"] == "private" else (),
         branches=arm["branches"], gate=arm["gate"], detach=arm["detach"],
         tokens=arm.get("tokens") or 0,
+        encoders=arm.get("encoders"),
         response=None if response is None
         else (response.target.shape[1], len(response.sources)),
     )  # fmt: skip
@@ -367,10 +395,16 @@ def groups(model: UnifiedModel, config: Mapping[str, Any]) -> list[dict[str, Any
 
 def probes(model: UnifiedModel) -> dict[str, list[torch.nn.Parameter]]:
     """The weights that every task reads, where the task gradients are compared:
-    the gene encoder; with a shared adapter, also its last layer."""
-    out = {"gene_encoder": [*model.gene_encoder.parameters(), model.deviation]}
+    the gene encoder; with a shared adapter, also its last layer; with a cell-state
+    encoder, also that."""
+    out = {"gene_encoder": [
+        *model.gene_encoder.parameters(),
+        *([] if model.deviation is None else [model.deviation]),
+    ]}  # fmt: skip
     if model.form != "pair":
         out["adapter"] = [model.fusion["adapter"][-1].weight]
+    if model.cell_state is not None:
+        out["cell_state"] = list(model.cell_state.parameters())
     return out
 
 
@@ -841,8 +875,9 @@ def representation(
         return out
     tokens = embedding.line_tokens(model, data, lines, None, None)
     if model.programs:
-        # of each line's tokens; near 1: the tokens are copies of one vector
-        values = torch.linalg.svdvals(tokens.cells.double()).square().cpu().numpy()
+        # of each line's program tokens; near 1: they are copies of one vector
+        programs = tokens.cells[:, -model.programs :].double()
+        values = torch.linalg.svdvals(programs).square().cpu().numpy()
         out["tokens"] = {"effective_rank": float(np.mean(
             [spectrum_stats(v)["effective_rank"] for v in values]
         ))}  # fmt: skip

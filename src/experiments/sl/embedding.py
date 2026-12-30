@@ -1018,6 +1018,9 @@ class Data:
     paired_held: Tensor | None = None
     paired_check: Tensor | None = None
     bulk_stop: Tensor | None = None
+    #: (lines, bool) the lines whose cells are real cells, not pseudo-cells of a
+    #: bulk profile; None: no line has pseudo-cells
+    real: Tensor | None = None
     live: LiveCells | None = None
     tracker: Tracker | None = None
     gene_means: GeneMeans | None = None
@@ -1309,6 +1312,7 @@ def line_tokens(
         kept,
         prior,
         None if data.knowledge is None else data.knowledge[at],
+        real=None if data.real is None else data.real[at],
     )  # fmt: skip
     return block._replace(genes={n: t[at] for n, t in data.gene_context_inputs.items()})
 
@@ -4119,6 +4123,7 @@ def load_data(
         expression=torch.tensor(expression.to_numpy(np.float32), device=device),
         cells=torch.from_numpy(cells).to(device),
         offsets=torch.tensor(offsets),
+        real=torch.arange(len(lines), device=device) < len(cell_lines),
         targets=targets.to(device),
         fit=torch.tensor([position[m] for m in fit], device=device),
         stop=torch.tensor([position[m] for m in stop], device=device),

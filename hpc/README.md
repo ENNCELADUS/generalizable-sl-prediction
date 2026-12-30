@@ -1269,6 +1269,24 @@ for s in 0 1 2; do (CUDA_VISIBLE_DEVICES=$s PYTHONPATH=data/models/stack/site se
   > outputs/launches/unified_diagnostics_seed$s.log 2>&1 < /dev/null &); done
 ```
 
+### Unified transformer backbone (roadmap §1.3.5)
+
+`unified_encoders` is `unified_u1` with the two token encoders (`unified.encoders`): the gene vector is the output of
+a stack over the tokens of the gene's sources, and a line is the token of its mean cell and `programs` program tokens.
+Like `unified_operator_tokens`, it loads a row for each cell. Its GPU memory and run time are not measured.
+
+The encoders need `x-transformers` (2.35.31 in `uv.lock`). `.venv-tx1` reads the packages of `.venv`, so install it
+without its dependencies, then install only those that the import reports as missing (`assoc-scan`,
+`accelerated-scan`, `einops`, `einx`, `frozendict`, `loguru`, `torch-einops-utils`). It needs torch 2.5 or later.
+
+```bash
+UV_HTTP_TIMEOUT=300 uv pip install --python .venv-tx1/bin/python --no-deps x-transformers==2.35.31
+.venv-tx1/bin/python -c "from x_transformers import Encoder"
+for s in 0 1 2; do
+  PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified configs/sl/unified_encoders.yaml --seed "$s" --run-id "unified_encoders_seed${s}"
+done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The

@@ -931,6 +931,7 @@ class GeneLineModel(nn.Module):
         keep_mean: Tensor | None = None,
         prior: Tensor | None = None,
         context: Tensor | None = None,
+        real: Tensor | None = None,
     ) -> Line:
         """A block of lines: ``expression`` (lines, genes), the padded ``cells``
         (lines, k, cell_dim) with their ``mask``, and each context input of ``inputs``
@@ -938,8 +939,10 @@ class GeneLineModel(nn.Module):
         is false has a zero basal mean token and reads its cells alone. ``prior``
         (lines, k): the weights of the cells when they are soft subgroups.
         ``context`` (lines, width): the input of the knowledge context, its last
-        value the presence flag (None: the lines read none). ``genes`` of the result
-        is not set."""
+        value the presence flag (None: the lines read none). ``real`` (lines, bool):
+        the lines whose cells are real cells, not pseudo-cells of a bulk profile; only
+        a cell-state encoder reads it (``UnifiedModel``). ``genes`` of the result is
+        not set."""
         mean = self.mean_token(self.mean_norm(expression))
         if keep_mean is not None:
             mean = mean * keep_mean.unsqueeze(-1).to(mean.dtype)

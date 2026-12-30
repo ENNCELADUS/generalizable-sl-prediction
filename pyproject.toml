@@ -32,6 +32,7 @@ dependencies = [
     "httpx[socks]>=0.28.1",
     "pyxlsb>=1.0.10",
     "optuna>=4.0",
+    "x-transformers>=2.35.31",
 ]
 
 [project.optional-dependencies]

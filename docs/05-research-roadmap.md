@@ -95,6 +95,16 @@ A pair head on `(V_A, V_B)` can fit SL labels with single-gene effects and memor
 - [x] Count the benchmark rows with a gene without a vector (smoke run, 2026-12-29): no test row, 49,973 of 353,604 validation rows and 202,763 of 6,390,268 training rows. The anchor has no vector in every row of Zimmermann2018 (olaparib; training and validation), Chai2020 (C9orf72) and Tuano2023, in half of van2021 (Illudin S) and in a third of Hill2019 (the pair CDC34;UBE2R2; validation). Billmann2026 has 68,264 such rows from four library genes.
 - [ ] Decide what to do with these rows: their score is 0, so the validation metric that selects the check reads them as ties.
 
+#### 1.3.5 Do standard transformer encoders, a centred pair term and an operator on the state improve SL ranking?
+
+The operator arms of §1.3.4 had hand-made blocks that were used one time each, and their 8 tokens were one vector. Three models replace these blocks with stacks of one standard pre-norm transformer layer (`x-transformers`: QK-norm, RMSNorm, a final norm, dropout). The baseline is `unified_u1` on two new encoders. The gene encoder is a stack over a gene token and one token for each source of the gene, with no learned vector for each gene. The cell-state encoder gives the token of the mean cell and K program tokens that read the cells less their mean; a bulk-only line has its mean cell token alone. One arm reads `[V_A + V_B ; D_A * D_B]` in the SL head, with `D_g` the gene-in-line vector less its mean over a fixed panel of genes. The other arm replaces the read and the adapter with an operator stack: the state tokens read a "no gene" token and the gene token, and the gene-in-line vector reads the change of the state against the pass without a gene. An Optuna search with a cross-validation over lines sets the width, the layers, K and the dropout of the baseline and of the operator arm.
+
+- [x] Build the two encoders, with their sizes as config keys (`unified.encoders`: `gene_layers`, `cell_layers`, `programs`, `dropout`; the width is `model.width`), on the default's read, adapter and SL head (`configs/sl/unified_encoders.yaml`, `src/model/token_encoders.py`, [commands](../hpc/README.md#unified-transformer-backbone-roadmap-135)).
+- [ ] Build the SL head without the flag input, the panel centre and the contrast head.
+- [ ] Build the operator on the state tokens.
+- [ ] Make the cross-validated search (`src/experiments/sl/search.py`) run the unified fit.
+- [ ] Run the size search of the baseline and of the operator arm on the H20 (24 trials of 5 folds each), then the three models at seeds 0–2. Compare the baseline with `unified_u1`, and each arm with the baseline, on SL ranking and on the basal input controls.
+
 ### 1.4 Prediction and distillation
 
 - [ ] Compare predicted and measured responses for SL ranking.

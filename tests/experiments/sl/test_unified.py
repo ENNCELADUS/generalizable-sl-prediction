@@ -5,6 +5,7 @@ scoring. No test needs Stack's weights or the H20's data."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ import torch
 from src.experiments.sl import embedding, embedding_queue, unified, unified_response
 from src.model.sl_embedding import PLAIN, SYMMETRIC
 from src.model.sl_unified import GATE_START
+from src.model.token_encoders import CellStateEncoder, GeneTokenEncoder, mod_drop
 from tests.experiments.sl.test_embedding import CM_MIS, distinct_world, stage_two
 from tests.experiments.sl.test_live_encoder import live_world
 
@@ -44,6 +46,11 @@ ARMS = {
     "decoupled_res_mlp": arm("shared", [S, G], head="decoupled_res_mlp"),
     "op": arm("operator", [S, G], tokens=None),
     "opk": arm("operator", [S, G], tokens=3),
+    "enc": arm(
+        "shared",
+        [S, G],
+        encoders={"gene_layers": 1, "cell_layers": 1, "programs": 3, "dropout": 0.1},
+    ),  # fmt: skip
     "u2": arm("shared", [S, G, R], "pcs"),
     "u4": arm("private", [S, G, R], "pcs"),
     "g0": arm("pair", [S], basal=False),
@@ -374,7 +381,7 @@ def test_an_operator_config_is_the_default_but_for_the_arm_and_the_cells(tmp_pat
         unified.resolve(lookup, ARMS["op"], "unified", None)
 
 
-@pytest.mark.parametrize("name", ["u4", "g3", "g5"])
+@pytest.mark.parametrize("name", ["u4", "g3", "g5", "enc"])
 def test_a_score_is_the_same_for_the_two_orders_of_a_pair(name: str):
     _, data, model, _, _ = built(name)
     randomize(model)
@@ -572,7 +579,7 @@ def test_the_merged_weights_are_on_the_grid_and_a_tie_keeps_the_first_branch(
     assert entry["logical_updates"] == 3 and entry["branch_updates"] == 9
 
 
-@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk"])
+@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk", "enc"])
 def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     name: str, tmp_path, monkeypatch
 ):
@@ -611,9 +618,9 @@ def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     )
 
 
-@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS])
+@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS, "enc"])
 def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
-    data, encoder = live_world(each=name == "opk")
+    data, encoder = live_world(each=name in ("opk", "enc"))
     rows = distinct_world().rows
     data.rows = rows
     # a symmetric head with the SL loss alone: the encoder's gradient is the head's
@@ -735,3 +742,181 @@ def test_a_changed_fixed_value_shows_in_its_marks_and_a_run_reads_one_data():
     assert digest == unified.data_digest(distinct_world())
     data.targets[0, 0] += 1.0
     assert digest != unified.data_digest(data)
+
+
+# ------------------------------------------------------------------- the token encoders
+
+
+def test_mod_drop_takes_at_most_one_source_and_never_the_last():
+    torch.manual_seed(0)
+    present = torch.rand(500, 3) < 0.6
+    count = present.sum(1)
+    assert torch.equal(mod_drop(present, 0.0), present)
+    kept = mod_drop(present, 1.0)
+    assert not (kept & ~present).any()  # no source is added
+    assert torch.equal(kept.sum(1), count - (count > 1).long())
+    some = mod_drop(present, 0.15).sum(1)
+    assert 0 < (some < count).sum() < (count > 1).sum()
+
+
+def test_the_gene_token_encoder_reads_only_the_sources_that_a_gene_has():
+    torch.manual_seed(0)
+    encoder = GeneTokenEncoder({"a": 5, "b": 7, "c": 4}, 16, 2, 0.1).eval()
+    vectors = {"a": torch.randn(6, 5), "b": torch.randn(6, 7), "c": torch.randn(6, 4)}
+    present = {
+        "a": torch.tensor([1, 1, 0, 0, 1, 0], dtype=torch.bool),
+        "b": torch.tensor([1, 0, 1, 0, 1, 0], dtype=torch.bool),
+        "c": torch.tensor([1, 0, 0, 0, 0, 1], dtype=torch.bool),
+    }
+    with torch.no_grad():
+        out = encoder(vectors, present)
+        assert out.shape == (6, 16) and not out[3].any()  # gene 3 has no source
+        assert out[[0, 1, 2, 4, 5]].abs().sum(1).gt(0).all()
+        other = {n: torch.where(present[n][:, None], v, torch.randn_like(v))
+                 for n, v in vectors.items()}  # fmt: skip
+        assert torch.allclose(encoder(other, present), out, atol=1e-6)
+        moved = {n: v + 1.0 for n, v in vectors.items()}
+        assert not torch.allclose(encoder(moved, present)[0], out[0], atol=1e-3)
+    assert not any(p.shape[0] == 6 for p in encoder.parameters())  # none for a gene
+    with pytest.raises(ValueError, match="multiple of 4"):
+        GeneTokenEncoder({"a": 5}, 18, 1, 0.0)
+
+
+def test_the_state_tokens_of_a_line_do_not_change_with_its_cells_order_or_copies():
+    torch.manual_seed(0)
+    encoder = CellStateEncoder(8, 16, 3, 2, 0.1).eval()
+    cells = torch.randn(4, 12, 8)
+    mask = torch.ones(4, 12, dtype=torch.bool)
+    mask[1, 5:] = False  # five cells
+    mask[2] = False  # no cell
+    real = torch.tensor([True, True, True, False])  # the last: a bulk-only line
+    tokens, keep = encoder(cells, mask, real)
+    assert tokens.shape == (4, 4, 16) and torch.isfinite(tokens).all()
+    assert keep.tolist() == [[True] * 4, [True] * 4, [False] * 4,
+                             [True, False, False, False]]  # fmt: skip
+    assert not tokens[2].any() and not tokens[3, 1:].any() and tokens[3, 0].any()
+    # the program tokens of a line are not copies of one vector
+    assert (
+        torch.nn.functional.cosine_similarity(tokens[0, 1], tokens[0, 2], dim=0) < 0.99
+    )
+    order = torch.randperm(12)
+    again, _ = encoder(cells[:, order], mask[:, order], real)
+    assert torch.allclose(tokens, again, atol=1e-5)
+    # copies that the mask hides, and every cell two times
+    hidden = torch.cat([cells[1:2, :5], cells[1:2, torch.randint(5, (7,))]], dim=1)
+    one, _ = encoder(hidden, mask[1:2])
+    assert torch.allclose(tokens[1], one[0], atol=1e-5)
+    twice, _ = encoder(cells[:1].repeat(1, 2, 1), mask[:1].repeat(1, 2))
+    assert torch.allclose(tokens[0], twice[0], atol=1e-5)
+    own, _ = encoder(cells[1:2, :5], mask[1:2, :5])
+    assert torch.allclose(tokens[1], own[0], atol=1e-5)
+    # a block with a line without cells has finite gradients
+    tokens.square().sum().backward()
+    assert all(torch.isfinite(p.grad).all() for p in encoder.parameters())
+
+
+def test_the_encoder_arm_has_no_free_gene_vector_and_reads_the_state_tokens():
+    config, data, model, pairs, _ = built("enc")
+    assert (
+        config["cells"]["subgroups"] is None and config["cells"]["components"] is None
+    )
+    assert model.deviation is None and model.programs == 3
+    names = set(model.state_dict())
+    assert "deviation" not in names and not any(
+        n.startswith("cell_token") for n in names
+    )
+    basal = {id(p) for p in model.basal_parameters()}
+    assert all(id(p) in basal for p in model.cell_state.parameters())
+    assert set(unified.probes(model)) == {"gene_encoder", "adapter", "cell_state"}
+    randomize(model)
+    model.eval()
+    u = model.gene_vectors()
+    assert u.shape == (len(data.genes) + 1, model.width)
+    assert not u[7].any() and not u[-1].any() and u[3].any()  # gene 7: no vector
+    lines = torch.tensor([0, 1])
+    tokens = embedding.line_tokens(model, data, lines, None, None)
+    assert tokens.cells.shape == (2, 4, model.width) and tokens.mask.all()
+    for task in (S, G):
+        gene, z = model.represent(task, u[torch.tensor([7, 3])], tokens)
+        assert not z[:, 0].any() and z[:, 1].any()
+    # a bulk-only line: its mean cell token alone
+    bulk = dataclasses.replace(data, real=torch.arange(len(data.lines)) != 1)
+    alone = embedding.line_tokens(model, bulk, lines, None, None)
+    assert alone.mask.tolist() == [[True] * 4, [True, False, False, False]]
+    assert torch.equal(alone.cells[0], tokens.cells[0])
+    assert torch.equal(alone.cells[1, 0], tokens.cells[1, 0])
+    assert not alone.cells[1, 1:].any()
+    # the reference input and the controls of the basal input
+    every = np.arange(len(data.rows))
+    scores = embedding.pair_scores(model, bulk, pairs, every, config)
+    controls = embedding.basal_input_controls(model, data, pairs, config, every)
+    assert np.isfinite(scores).all() and scores.std() > 0
+    assert {"mean_input", "other_line", "no_cells"} <= set(controls)
+    assert all(np.isfinite(c).all() for c in controls.values())
+
+
+def test_each_loss_trains_the_two_encoders_of_the_encoder_arm():
+    config, data, model, pairs, _ = built("enc")
+    randomize(model)  # the adapter's last layer starts at zero
+    generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
+    batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
+    for task in (S, G):
+        parts = unified.task_losses(
+            model, data, pairs, config, batch, generators, None, [S, G]
+        )
+        assert torch.isfinite(parts[task])
+        seen = grads(parts[task], model)
+        for part in ("gene_encoder.", "cell_state.", "query.", "fusion."):
+            assert any(v for k, v in seen.items() if k.startswith(part)), (task, part)
+        ours = ("gene_encoder.", "cell_state.")
+        missing = [k for k, v in seen.items() if k.startswith(ours) and not v]
+        assert missing == [], (task, missing)
+
+
+@pytest.mark.parametrize(
+    ("width", "sizes"),
+    [
+        (64, {"gene_layers": 1, "cell_layers": 1, "programs": 1, "dropout": 0.0}),
+        (384, {"gene_layers": 4, "cell_layers": 4, "programs": 8, "dropout": 0.3}),
+    ],
+)
+def test_the_ends_of_the_size_space_build_a_model_with_finite_losses(width, sizes):
+    base = BASE | {"model": BASE["model"] | {"width": width}}
+    config = unified.resolve(base, ARMS["enc"] | {"encoders": sizes}, "unified", "m")
+    data = distinct_world()
+    torch.manual_seed(0)
+    model = unified.build(config, data, None)
+    assert model.width == width and model.programs == sizes["programs"]
+    assert len(model.gene_encoder.stack.layers) == 2 * sizes["gene_layers"]
+    assert len(model.cell_state.stack.layers) == 3 * sizes["cell_layers"]
+    pairs = embedding.pair_rows(data, config)
+    generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
+    batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
+    parts = unified.task_losses(
+        model, data, pairs, config, batch, generators, None, [S, G]
+    )
+    assert all(torch.isfinite(parts[t]) for t in (S, G))
+
+
+def test_the_encoder_config_is_the_default_but_for_the_encoders_and_the_cells(tmp_path):
+    default = unified.load_config(Path("configs/sl/unified_u1.yaml"))
+    path = Path("configs/sl/unified_encoders.yaml")
+    config = unified.load_config(path)
+    sizes = {"gene_layers": 2, "cell_layers": 2, "programs": 8, "dropout": 0.1}
+    assert config["unified"] == default["unified"] | {"encoders": sizes}
+    assert config["cells"] == default["cells"] | {"subgroups": None, "components": None}
+    for key in set(default) - {"unified", "cells"}:
+        assert config[key] == default[key]
+    text = path.read_text()
+    for change in (
+        ("    programs: 8\n", ""),
+        ("programs: 8", "programs: 0"),
+        ("gene_layers: 2", "gene_layers: 2.5"),
+        ("dropout: 0.1", "dropout: 1.0"),
+        ("dropout: 0.1", "dropout: 0.1\n    heads: 8"),
+        ("form: shared", "form: private"),
+    ):
+        wrong = tmp_path / "wrong.yaml"
+        wrong.write_text(text.replace(*change))
+        with pytest.raises(ValueError, match="unified.encoders"):
+            unified.load_config(wrong)
