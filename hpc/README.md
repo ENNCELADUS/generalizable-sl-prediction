@@ -1276,7 +1276,10 @@ a stack over the tokens of the gene's sources, and a line is the token of its me
 Its SL head has a flag input of zero. `unified_encoders_contrast` (`unified.contrast: true`) centres the pair term of
 the head over a fixed panel of 512 genes. `unified_encoders_operator` (`unified.encoders.operator_layers`) has an
 operator on the state tokens in the place of the read and the adapter. Like `unified_operator_tokens`, each loads a
-row for each cell. Their GPU memory and run time are not measured. A run writes `scores/embedding_no_pair_term.parquet`
+row for each cell. At the sizes of the configs, on one H20 GPU (20 updates, 2026-12-30): the baseline and the
+contrast arm train at 1.1 updates a second with 63 GiB of GPU memory, and their scoring takes 9 and 15 minutes;
+the operator arm trains at 0.7 updates a second with 79 GiB (88 GiB in scoring), and its scoring takes 30
+minutes. A run writes `scores/embedding_no_pair_term.parquet`
 and, in `metrics.json` under `representation` and under `sizes` of each check of `history`, `tokens` (effective
 rank and cosine of the program tokens), `head_input` and, for the operator, `state_change`.
 

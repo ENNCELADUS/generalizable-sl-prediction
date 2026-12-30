@@ -3,7 +3,8 @@
 #   ssh -p PORT root@HOST 'cd /2023533015/VCC_Project && hpc/pull.sh'
 # No SSH agent forwarding and no GitHub key: the repository is public. The container's DNS sometimes
 # answers github.com with an address that does not connect, so each try goes to one of GitHub's own
-# addresses in turn (every third try asks the DNS), and a try that hangs stops after 40 s.
+# addresses in turn (every third try asks the DNS), and a fetch that hangs stops after 40 s. The merge has
+# no time limit: a stop in the middle of it leaves an empty file and a lock in the checkout.
 # shortcut: fixed addresses; if they stop working, take new ones from https://api.github.com/meta ("web").
 set -uo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -20,7 +21,7 @@ for address in 20.27.177.113 20.205.243.166 dns 20.200.245.247 140.82.112.3 dns 
   pin=http.curloptResolve=github.com:443:$address
   [[ $address == dns ]] && pin=http.curloptResolve=
   if timeout 40 "$git" -c "$pin" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
-      pull --ff-only origin "$branch"; then
+      fetch origin "$branch" && "$git" merge --ff-only FETCH_HEAD; then
     "$git" log -1 --oneline
     exit 0
   fi
