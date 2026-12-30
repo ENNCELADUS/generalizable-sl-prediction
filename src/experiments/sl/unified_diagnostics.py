@@ -61,6 +61,9 @@ log = logging.getLogger(__name__)
 GRID_GENES, SEED = 64, 0
 #: The stream of the loader of ``gradient_record``.
 GRADIENT_PART = 31
+#: The rows of one traced pass (the range of the first-step values of
+#: ``operator_record`` is of the rows of one pass).
+CHUNK = 16384
 #: The scales of the second part of the head in two parts (``head_record``).
 SCALES = (0.5, 2.0, 4.0)
 
@@ -100,7 +103,7 @@ class OperatorPass(nn.Module):
         two = one + self.second(step(u.flip(0), there.flip(0), self.second_in(one)))
         pooled = self.pooled(m.pooled(torch.cat([start[:1], one, two]), mask))
         value = self.value(m.geneeffect_head["value"](pooled)[..., 0])
-        e = 0.5 * (value[3] + value[4]) - value[1] - value[2] + value[0]
+        e = 0.5 * (value[3] + value[4]) - (value[1] + value[2]) + value[0]
         return -torch.exp(m.score_scale) * e * there[0, :, 0, 0] * there[1, :, 0, 0]
 
 
@@ -188,9 +191,10 @@ class Held:
         out = [value((self.line == line) & keep) for line in np.unique(self.line)]
         return float(np.nanmean(out)) if out else float("nan")
 
-    def agreement(self, a: np.ndarray, b: np.ndarray, rank: bool = True) -> float:
+    def agreement(self, a, b, rank: bool = True, keep=None) -> float:
         """The correlation of ``a`` and ``b`` in a line (of the ranks with
-        ``rank``), the mean over the lines with a spread of both."""
+        ``rank``; of the rows of ``keep``), the mean over the lines with a spread of
+        both."""
 
         def one(rows: np.ndarray) -> float:
             x, y = a[rows], b[rows]
@@ -198,7 +202,7 @@ class Held:
                 return float("nan")
             return float(spearmanr(x, y)[0] if rank else np.corrcoef(x, y)[0, 1])
 
-        return self.lines(one)
+        return self.lines(one, keep)
 
     def score(self, score: np.ndarray, base: np.ndarray | None = None) -> dict:
         out = {"metric": self.metric(score)}
@@ -229,7 +233,6 @@ def operator_record(
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
     line_of, u = pairs.line[at], model.gene_vectors()
-    chunk = int(config["eval"]["rows_per_chunk"])
     traced = NNsight(OperatorPass(model))
     readout = model.geneeffect_head["value"]
     scale = float(model.score_scale.exp())
@@ -245,8 +248,15 @@ def operator_record(
     other = embedding.other_lines(data, config)[0]
     held_lines = sorted(set(line_of.tolist()))
     k = model.programs
-    trained = torch.stack([model.pooled(*state(int(i))) for i in data.training_lines])
-    mean_state = trained.mean(dim=0)
+    trained = [state(int(i)) for i in data.training_lines]
+    # with cell-program tokens: the mean of each token over the lines that have them
+    mean_state = (
+        torch.stack([z for z, _ in trained if len(z) == k]).mean(dim=0)
+        if k else None
+    )  # fmt: skip
+    trained = torch.stack([model.pooled(z, mask) for z, mask in trained])
+    if mean_state is None:
+        mean_state = trained.mean(dim=0, keepdim=True)
 
     def like(line: int, z: Tensor) -> Tensor:
         """``z`` as a state of ``line``: its mean token at each token when the two
@@ -277,7 +287,7 @@ def operator_record(
     rows = Rows(len(at))
     patches: dict[str, Any] = {
         "other_line": lambda line: {"state_": like(line, state(other[line])[0])},
-        "mean_state": lambda line: {"state_": like(line, mean_state[None])},
+        "mean_state": lambda line: {"state_": like(line, mean_state)},
         "additive": lambda line: {"additive": True},
     }
     if k > 1:
@@ -298,7 +308,7 @@ def operator_record(
 
             patches[f"token_{t}_knocked"] = knocked
             patches[f"token_{t}_other_line"] = crossed
-    for line, where in blocks(line_of, chunk):
+    for line, where in blocks(line_of, CHUNK):
         base = passed(line, where)
         own = at[where]
         tokens = embedding.one_line(model, data, line, None, None)
@@ -356,6 +366,9 @@ def operator_record(
     def median(x: np.ndarray) -> float:
         return held.lines(lambda r: np.median(x[r]) if r.any() else np.nan, both)
 
+    def mean(x: np.ndarray) -> float:
+        return held.lines(lambda r: x[r].mean() if r.any() else np.nan, both)
+
     def quadratic(r: np.ndarray) -> float:
         if r.sum() < 8:
             return float("nan")
@@ -364,7 +377,7 @@ def operator_record(
         return 1.0 - rest.var() / max(e[r].var(), 1e-30)
 
     def together(a: np.ndarray, b: np.ndarray) -> float:
-        return held.agreement(np.where(both, a, 0.0), np.where(both, b, 0.0), False)
+        return held.agreement(a, b, False, both)
 
     pooled_lines = torch.cat(
         [torch.stack([model.pooled(*state(line)) for line in held_lines]), trained]
@@ -409,9 +422,9 @@ def operator_record(
             "move_one_over_line_distance": median(rows["move_one"]) / max(apart, 1e-30),
             "move_two_over_move_one": median(rows["move_two"])
             / max(median(rows["move_one"]), 1e-30),
-            "hidden_sign_change_first_step": median(rows["flip_one"]),
-            "hidden_sign_change_second_step": median(rows["flip_two"]),
-            "second_step_outside_first_range": median(rows["outside"]),
+            "hidden_sign_change_first_step": mean(rows["flip_one"]),
+            "hidden_sign_change_second_step": mean(rows["flip_two"]),
+            "second_step_outside_first_range": mean(rows["outside"]),
             "operator_change_with_state": median(rows["with_state"]),
             "operator_change_with_line": median(rows["with_line"]),
             "operator_change_with_gene": median(rows["with_gene"]),
@@ -474,6 +487,9 @@ def token_record(
                 read = traced.model.pool.out.output.save()
                 tokens = traced.output.save()
             keep = mask[0]
+            if keep.any():
+                set_tokens.append(tokens[0])
+                counts.append(float(keep.sum()))
             if keep.sum() < 3:
                 continue
             logits = F.normalize(parts(q), dim=-1) @ F.normalize(parts(key), dim=-1).mT
@@ -498,8 +514,6 @@ def token_record(
             own["token_cosine"].append(cosines(tokens[0]))
             own["read_cosine"].append(cosines(read[0]))
             own["read_norm"].append(float(norm(read[0]).mean()))
-            set_tokens.append(tokens[0])
-            counts.append(float(keep.sum()))
         for name, items in own.items():
             values[name].append(float(np.mean(items)))
         if set_tokens:
@@ -549,7 +563,7 @@ def head_activations(
     def absent(x: Mapping[str, Tensor] | None) -> dict[str, Tensor] | None:
         return x and {n: torch.zeros_like(t) for n, t in x.items()}
 
-    for line, where in blocks(line_of, int(config["eval"]["rows_per_chunk"])):
+    for line, where in blocks(line_of, CHUNK):
         rows = at[where]
         tokens = embedding.one_line(model, data, line, None, None)
         if tokens.head is not None:
@@ -711,10 +725,16 @@ def swap_record(
         }
         for head, (model, _) in runs.items()
     }
+
+    def both(acts: Mapping[str, Tensor]) -> Tensor:
+        return torch.cat([acts["v_a"], acts["v_b"]])
+
+    def agree(x: Tensor, y: Tensor) -> float:
+        there = x.ne(0).any(dim=-1) & y.ne(0).any(dim=-1)
+        return float(F.cosine_similarity(x[there], y[there], dim=-1).mean())
+
     cosine = {
-        f"{a} / {b}": float(
-            F.cosine_similarity(runs[a][1]["v_a"], runs[b][1]["v_a"], dim=-1).mean()
-        )
+        f"{a} / {b}": agree(both(runs[a][1]), both(runs[b][1]))
         for a, b in itertools.combinations(runs, 2)
     }
     return {"head_on_backbone": grid, "cosine_of_v": cosine}
@@ -811,9 +831,15 @@ def gradient_record(
         ]  # fmt: skip
     found = defaultdict(list)
     for batch in itertools.islice(loader, steps):
-        parts = unified.task_losses(
-            model, data, pairs, config, batch, generators, None, ("sl", "ge")
-        )
+        if data.live is not None:  # the cells of a step through the encoder
+            data.live.active = True
+        try:
+            parts = unified.task_losses(
+                model, data, pairs, config, batch, generators, None, ("sl", "ge")
+            )
+        finally:
+            if data.live is not None:
+                data.live.active = False
         if "ge" in parts:
             for name, value in unified.gradients(parts, groups).items():
                 found[name].append(value)
@@ -867,7 +893,8 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
         pairs = embedding.pair_rows(data, config)
         if data.live is not None:  # every line that a pass reads, from this encoder
             lines = {*data.rows["line"].tolist(), *data.training_lines.tolist()}
-            data.live.refresh(model.encoder, data, sorted(lines))
+            lines = sorted(m for m in lines if m < len(data.live.counts))
+            data.live.refresh(model.encoder, data, lines)
         record: dict[str, Any] = {
             "run": run_dir.name, "git": git_revision(), "check": kept["check"],
             "form": model.form, "head": model.head_form,
