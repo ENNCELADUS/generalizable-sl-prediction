@@ -1,0 +1,26 @@
+# unified_encoders with the state operator (roadmap §1.3.5) in the place of the
+# default's read and adapter: the state tokens of the line read a "no gene" token
+# and the gene token, and the gene-in-line vector is the gene vector plus a map of
+# the change of the state against the pass without a gene. Every other setting is
+# unified_encoders'.
+# hpc/run.sh sl-unified configs/sl/unified_encoders_operator.yaml --run-id unified_encoders_operator_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  encoders:
+    gene_layers: 2
+    cell_layers: 2
+    programs: 8
+    dropout: 0.1
+    operator_layers: 4
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

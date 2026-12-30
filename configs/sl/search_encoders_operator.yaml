@@ -1,0 +1,22 @@
+# The size search of the state operator arm (roadmap §1.3.5; src/experiments/sl/search.py): the width, the
+# layers, the program tokens, the dropout and the backbone learning rate in one study of Optuna's TPE. Each trial is
+# scored by a 5-fold cross-validation over the training and validation lines, one sl-unified run for a fold (the mean of
+# the four metrics on the held-out lines; no test line is read). The base's own values are the first trial.
+# hpc/run.sh sl-search configs/sl/search_encoders_operator.yaml --gpus 0,1,2,3 --trials 24
+kind: sl_search
+base: configs/sl/unified_encoders_operator.yaml
+folds: 5
+# the finished trials before TPE: random draws, about three of each choice of a name
+startup_trials: 12
+space:
+  # the width of every stack, of a gene vector and of V
+  model.width: {choices: [64, 128, 256, 384]}
+  unified.encoders.gene_layers: {choices: [1, 2, 3, 4]}
+  unified.encoders.cell_layers: {choices: [1, 2, 3, 4]}
+  # the program tokens beside the mean cell token
+  unified.encoders.programs: {choices: [1, 2, 4, 8]}
+  # of the attention and of the feed-forward layer of each stack
+  unified.encoders.dropout: {choices: [0.0, 0.1, 0.2, 0.3]}
+  # of the encoders, the read and the adapter (or the operator) and the GeneEffect readout
+  stage_two.backbone_learning_rate: {low: 2.0e-5, high: 2.0e-4, log: true}
+  unified.encoders.operator_layers: {choices: [1, 2, 3, 4]}

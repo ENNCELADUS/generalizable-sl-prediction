@@ -37,6 +37,7 @@ def arm(form, tasks, response=None, branches=(), **changes) -> dict:
             "basal": True, "weighting": "sum", "fork": None} | changes  # fmt: skip
 
 
+SIZES = {"gene_layers": 1, "cell_layers": 1, "programs": 3, "dropout": 0.1}
 ARMS = {
     "u0": arm("shared", [S]),
     "u1": arm("shared", [S, G]),
@@ -46,11 +47,9 @@ ARMS = {
     "decoupled_res_mlp": arm("shared", [S, G], head="decoupled_res_mlp"),
     "op": arm("operator", [S, G], tokens=None),
     "opk": arm("operator", [S, G], tokens=3),
-    "enc": arm(
-        "shared",
-        [S, G],
-        encoders={"gene_layers": 1, "cell_layers": 1, "programs": 3, "dropout": 0.1},
-    ),  # fmt: skip
+    "enc": arm("shared", [S, G], encoders=SIZES),
+    "con": arm("shared", [S, G], encoders=SIZES, contrast=True),
+    "ops": arm("shared", [S, G], encoders=SIZES | {"operator_layers": 2}),
     "u2": arm("shared", [S, G, R], "pcs"),
     "u4": arm("private", [S, G, R], "pcs"),
     "g0": arm("pair", [S], basal=False),
@@ -98,6 +97,8 @@ def randomize(model) -> None:
                    model.correction):  # fmt: skip
         for parameter in module.parameters():
             torch.nn.init.normal_(parameter, std=0.3)
+    if model.transition is not None:
+        torch.nn.init.normal_(model.transition.out.weight, std=0.3)
 
 
 def grads(loss, model) -> dict[str, bool]:
@@ -381,10 +382,12 @@ def test_an_operator_config_is_the_default_but_for_the_arm_and_the_cells(tmp_pat
         unified.resolve(lookup, ARMS["op"], "unified", None)
 
 
-@pytest.mark.parametrize("name", ["u4", "g3", "g5", "enc"])
+@pytest.mark.parametrize("name", ["u4", "g3", "g5", "enc", "con", "ops"])
 def test_a_score_is_the_same_for_the_two_orders_of_a_pair(name: str):
     _, data, model, _, _ = built(name)
     randomize(model)
+    if name in ("con", "ops"):  # in training each call has its own dropout draw
+        model.eval()
     u = model.gene_vectors()
     a, b = torch.tensor([0, 3, 7, 11]), torch.tensor([5, 9, 2, 7])
     flag = torch.ones(4)
@@ -579,7 +582,7 @@ def test_the_merged_weights_are_on_the_grid_and_a_tie_keeps_the_first_branch(
     assert entry["logical_updates"] == 3 and entry["branch_updates"] == 9
 
 
-@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk", "enc"])
+@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk", "enc", "con", "ops"])
 def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     name: str, tmp_path, monkeypatch
 ):
@@ -618,9 +621,9 @@ def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     )
 
 
-@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS, "enc"])
+@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS, "enc", "ops"])
 def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
-    data, encoder = live_world(each=name in ("opk", "enc"))
+    data, encoder = live_world(each=name in ("opk", "enc", "ops"))
     rows = distinct_world().rows
     data.rows = rows
     # a symmetric head with the SL loss alone: the encoder's gradient is the head's
@@ -828,6 +831,7 @@ def test_the_encoder_arm_has_no_free_gene_vector_and_reads_the_state_tokens():
     basal = {id(p) for p in model.basal_parameters()}
     assert all(id(p) in basal for p in model.cell_state.parameters())
     assert set(unified.probes(model)) == {"gene_encoder", "adapter", "cell_state"}
+    assert model.transition is None and not model.contrast
     randomize(model)
     model.eval()
     u = model.gene_vectors()
@@ -890,11 +894,17 @@ def test_each_loss_trains_the_two_encoders_of_the_encoder_arm():
         assert missing == [], (task, missing)
 
 
+SMALL = {"gene_layers": 1, "cell_layers": 1, "programs": 1, "dropout": 0.0}
+LARGE = {"gene_layers": 4, "cell_layers": 4, "programs": 8, "dropout": 0.3}
+
+
 @pytest.mark.parametrize(
     ("width", "sizes"),
     [
         (64, {"gene_layers": 1, "cell_layers": 1, "programs": 1, "dropout": 0.0}),
         (384, {"gene_layers": 4, "cell_layers": 4, "programs": 8, "dropout": 0.3}),
+        (64, SMALL | {"operator_layers": 1}),
+        (384, LARGE | {"operator_layers": 4}),
     ],
 )
 def test_the_ends_of_the_size_space_build_a_model_with_finite_losses(width, sizes):
@@ -906,6 +916,8 @@ def test_the_ends_of_the_size_space_build_a_model_with_finite_losses(width, size
     assert model.width == width and model.programs == sizes["programs"]
     assert len(model.gene_encoder.stack.layers) == 2 * sizes["gene_layers"]
     assert len(model.cell_state.stack.layers) == 3 * sizes["cell_layers"]
+    if "operator_layers" in sizes:
+        assert len(model.transition.stack.layers) == 3 * sizes["operator_layers"]
     pairs = embedding.pair_rows(data, config)
     generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
     batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
@@ -936,4 +948,169 @@ def test_the_encoder_config_is_the_default_but_for_the_encoders_and_the_cells(tm
         wrong = tmp_path / "wrong.yaml"
         wrong.write_text(text.replace(*change))
         with pytest.raises(ValueError, match="unified.encoders"):
+            unified.load_config(wrong)
+
+
+def line_of(model, data, line: int = 0):
+    return embedding.one_line(
+        model, data, int(data.rows["line"].iloc[line]), None, None
+    )
+
+
+def test_the_head_of_an_encoder_arm_has_a_flag_input_of_zero():
+    a, b = torch.tensor([0, 3, 11]), torch.tensor([5, 9, 2])
+    for name, same in (("u1", False), ("enc", True), ("con", True), ("ops", True)):
+        _, data, model, _, _ = built(name)
+        randomize(model)
+        model.eval()
+        u, tokens = model.gene_vectors(), line_of(model, data)
+        with torch.no_grad():
+            one = model.pair(u[a], u[b], torch.ones(3), tokens)
+            none = model.pair(u[a], u[b], torch.zeros(3), tokens)
+        assert torch.equal(one, none) == same, name
+
+
+def test_the_contrast_term_has_no_mean_over_the_panel_and_no_gene_without_a_vector():
+    config, data, model, pairs, _ = built("con")
+    start = built("enc")[2].state_dict()
+    assert set(model.state_dict()) - set(start) == {"panel"}
+    assert all(torch.equal(v, start[k]) for k, v in model.state_dict().items()
+               if k != "panel")  # fmt: skip
+    randomize(model)
+    model.eval()
+    u = model.gene_vectors()
+    has = u[:-1].ne(0).any(dim=1).nonzero().flatten()
+    assert sorted(model.panel.tolist()) == has.tolist()  # fewer than PANEL: all
+    tokens = line_of(model, data)
+    with torch.no_grad():
+        panel = model.panel_vectors()
+        assert torch.allclose(panel, u[model.panel], atol=1e-6)
+        for line in (tokens, tokens.reference):
+            gene = u[[3]].expand(len(panel), -1)
+            v_a, v_b, _ = model.gene_pair(gene, panel, line)
+            term = model.centred(v_a, v_b, line, panel)
+            assert term.abs().mean() > 1e-4
+            # a linear read of the term has no part that is of gene A alone
+            assert term.mean(dim=0).abs().max() < 1e-5 * term.abs().mean()
+            plain = v_a * v_b
+            assert plain.mean(dim=0).abs().max() > 1e-3 * plain.abs().mean()
+        v_a, v_b, _ = model.gene_pair(u[[7, 3]], u[[3, 7]], tokens)  # 7: no vector
+        assert not model.centred(v_a, v_b, tokens, panel).any()
+        a, b = torch.tensor([0, 3, 11]), torch.tensor([5, 9, 2])
+        score = model.pair(u[a], u[b], torch.ones(3), tokens)
+        model.contrast = False
+        assert not torch.allclose(score, model.pair(u[a], u[b], torch.ones(3), tokens))
+        model.contrast = True
+    every = np.arange(len(data.rows))
+    scores = embedding.pair_scores(model, data, pairs, every, config)
+    model.no_pair_term = True
+    without = embedding.pair_scores(model, data, pairs, every, config)
+    model.no_pair_term = False
+    assert np.isfinite(scores).all() and not np.allclose(scores, without)
+    record = unified.representation(model, data, config)["head_input"]
+    assert set(record) == {"sum", "pair"} and record["pair"]["0.5"] > 0
+    for wrong in (
+        ARMS["con"] | {"contrast": False},
+        ARMS["u1"] | {"contrast": True},
+        ARMS["con"] | {"head": "sym_linear"},
+    ):
+        with pytest.raises(ValueError, match="unified.contrast"):
+            unified.check_arm(wrong)
+
+
+def test_the_state_operator_gives_the_gene_vector_plus_the_change_of_the_state():
+    config, data, model, pairs, _ = built("ops")
+    names = set(model.state_dict())
+    assert not any(n.startswith(("query.", "fusion.", "deviation")) for n in names)
+    assert set(unified.probes(model)) == {
+        "gene_encoder", "cell_state", "operator_first", "operator_last"
+    }  # fmt: skip
+    basal = {id(p) for p in model.basal_parameters()}
+    assert all(id(p) in basal for p in model.transition.parameters())
+    model.eval()
+    lines = torch.tensor([0, 1, 2])
+    real = torch.arange(len(data.lines)) != 1  # line 1: bulk-only
+    bulk = dataclasses.replace(data, real=real)
+    with torch.no_grad():
+        u = model.gene_vectors()
+        tokens = embedding.line_tokens(model, bulk, lines, None, None)
+        genes = torch.tensor([7, 3, 5, 9])  # 7: no vector
+        own = u[genes].expand(3, -1, -1)
+        gene, v = model.read(u[genes], tokens)
+        # the untrained operator changes nothing: V is the gene vector
+        assert torch.equal(v, own) and gene.shape == (1, 4, model.width)
+        randomize(model)
+        gene, v = model.read(u[genes], tokens)
+        assert torch.isfinite(v).all() and not v[:, 0].any()
+        assert not torch.allclose(v[:, 1:], own[:, 1:], atol=1e-3)
+        assert not torch.allclose(v[0], v[2], atol=1e-4)  # the line changes V
+        change = model.transition.change(u[genes], tokens.cells, tokens.mask)
+        assert change.shape == (3, 4, 4, model.width)
+        assert change[:, 0].abs().max() < 1e-5 and change[:, 1].abs().max() > 1e-3
+        # a gene alone and in a block with other genes; a pair of one line
+        alone = model.read(u[[3]], tokens)[1]
+        assert torch.allclose(alone[:, 0], v[:, 1], atol=1e-5)
+        v_a, v_b, _ = model.gene_pair(u[[3, 7]], u[[5, 3]], tokens.one(2))
+        assert torch.allclose(v_a[0], v[2, 1], atol=1e-5) and not v_a[1].any()
+        assert torch.allclose(v_b[0], v[2, 2], atol=1e-5)
+        # without cells: the gene vector
+        none = model.read(u[genes], model.tokens(data.expression[:3]))[1]
+        assert torch.equal(none, own)
+        empty = tokens._replace(mask=torch.zeros_like(tokens.mask))
+        assert torch.allclose(model.read(u[genes], empty)[1], own)
+    record = unified.representation(model, data, config)
+    assert record["state_change"]["0.5"] > 0
+    assert set(record["head_input"]) == {"sum", "pair"}
+    model.train()
+    generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
+    batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
+    for task in (S, G):
+        parts = unified.task_losses(
+            model, data, pairs, config, batch, generators, None, [S, G]
+        )
+        seen = grads(parts[task], model)
+        ours = ("gene_encoder.", "cell_state.", "transition.")
+        missing = [k for k, v in seen.items() if k.startswith(ours) and not v]
+        assert missing == [], (task, missing)
+    with pytest.raises(ValueError, match="operator_layers"):
+        unified.check_arm(ARMS["ops"] | {"weighting": "gradnorm"})
+
+
+def test_the_evaluation_of_an_encoder_arm_writes_the_score_without_the_pair_term(
+    tmp_path,
+):
+    config, data, model, pairs, _ = built("con", max_epochs=1)
+    unified.fit(model, data, pairs, config, None)
+    scored = unified.evaluate(model, data, pairs, config, None, tmp_path, None)
+    files = {p.stem for p in (tmp_path / "scores").glob("*.parquet")}
+    assert {"embedding", "embedding_no_pair_term", "embedding_no_cells"} <= files
+    assert set(scored["sl_controls"]["no_pair_term"]) == {"train", "val", "test"}
+    assert {"tokens", "head_input"} <= set(scored["representation"])
+    assert set(scored["representation"]["tokens"]) == {"effective_rank", "cosine"}
+    assert not model.no_pair_term
+
+
+@pytest.mark.parametrize(
+    ("stem", "more", "sizes", "change"),
+    [
+        ("contrast", {"contrast": True}, {}, ("contrast: true", "contrast: false")),
+        ("operator", {}, {"operator_layers": 4},
+         ("operator_layers: 4", "operator_layers: 0")),
+    ],
+)  # fmt: skip
+def test_an_arm_config_is_the_encoder_config_but_for_its_key(
+    stem, more, sizes, change, tmp_path
+):
+    base = unified.load_config(Path("configs/sl/unified_encoders.yaml"))
+    path = Path(f"configs/sl/unified_encoders_{stem}.yaml")
+    config = unified.load_config(path)
+    arm = base["unified"] | more
+    assert config["unified"] == arm | {"encoders": arm["encoders"] | sizes}
+    for key in set(base) - {"unified"}:
+        assert config[key] == base[key]
+    text = path.read_text()
+    for old, new in (change, ("form: shared", "form: private")):
+        wrong = tmp_path / "wrong.yaml"
+        wrong.write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match="unified.(encoders|contrast)"):
             unified.load_config(wrong)

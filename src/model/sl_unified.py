@@ -59,7 +59,14 @@ The ``shared`` form can take the token encoders of the unified transformer backb
 reads the tokens of the gene's sources, and there is no free deviation. The line's
 tokens are the token of its mean cell and K program tokens that read the cells
 less their mean; a bulk-only line has its mean cell token alone. The default's
-query and adapter read these tokens.
+query and adapter read these tokens, and the SL head has a flag input of zero.
+With ``operator_layers`` a ``StateOperator`` is in the place of the query and the
+adapter: the state tokens read the gene, and ``V`` is the gene vector plus a map
+of the change of the state against a pass without a gene; a line without cells
+has ``V = u``. With ``contrast`` the second half of the head input is
+``D_A * D_B`` in the place of ``V_A * V_B``, where ``D_g`` is ``V`` of the gene less
+the mean ``V`` of a fixed panel of genes in the same line (``PANEL`` genes with a
+vector, one seeded draw); it is zero with a gene without a vector.
 
 A gene without a vector has a zero ``u`` and a zero ``z`` and ``v_t`` (the mask is
 applied after each adapter, so no bias of an adapter reaches it). Every score is the
@@ -89,7 +96,7 @@ from src.model.sl_embedding import (
     _mlp,
 )
 from src.model.stack_encoder import SET_SIZE
-from src.model.token_encoders import CellStateEncoder, GeneTokenEncoder
+from src.model.token_encoders import CellStateEncoder, GeneTokenEncoder, StateOperator
 
 FORMS = ("shared", "private", "pair", "operator")
 #: The SL heads of the ``shared`` form.
@@ -103,6 +110,9 @@ PRIVATE_HIDDEN, GATE_HIDDEN, RESPONSE_HIDDEN = 64, 32, 128
 TOKEN_HEADS, TOKEN_HIDDEN = 4, 1024
 #: The value of every gate of the untrained model.
 GATE_START = 0.1
+#: The genes of the contrast head's panel, and the seed of their draw (the same
+#: panel for every seed of a study).
+PANEL, PANEL_SEED = 512, 0
 #: The stream of each module (``own_seed + STREAM * part``; the model's own use 11
 #: and 12).
 PARTS = {
@@ -110,7 +120,7 @@ PARTS = {
     "branch_response": 16, "correction_ge": 17, "correction_response": 18,
     "gate_ge": 19, "gate_response": 20, "response": 21,
     "operator": 24, "cell_token": 25, "cell_block": 26, "pool": 27, "queries": 28,
-    "gene_tokens": 29, "cell_state": 30,
+    "gene_tokens": 29, "cell_state": 30, "transition": 31,
 }  # fmt: skip
 
 
@@ -171,7 +181,9 @@ class UnifiedModel(GeneLineModel):
     ``tokens``: of the ``operator`` form, the number of cell-program tokens (0: the
     state is the line's own tokens). ``encoders``: of the ``shared`` form, None or the
     sizes of the two token encoders: ``gene_layers``, ``cell_layers``, ``programs``
-    (the number of program tokens) and ``dropout``. ``response``: None, or the
+    (the number of program tokens) and ``dropout``, and optionally
+    ``operator_layers`` (the ``StateOperator``). ``contrast``: with ``encoders``,
+    the centred pair term. ``response``: None, or the
     number of outputs of
     the response decoder and the number of source groups. The other arguments are
     ``GeneLineModel``'s: the adapter fusion, and the ``decoupled`` head (the
@@ -190,6 +202,7 @@ class UnifiedModel(GeneLineModel):
         detach: bool = False,
         tokens: int = 0,
         encoders: Mapping[str, Any] | None = None,
+        contrast: bool = False,
         response: tuple[int, int] | None = None,
         **kwargs,
     ) -> None:
@@ -220,6 +233,8 @@ class UnifiedModel(GeneLineModel):
             raise ValueError("encoders: of the shared form")
         if encoders is not None and self.knowledge_form in TOKEN_FORMS:
             raise ValueError("encoders: no knowledge context that reads tokens")
+        if contrast and (encoders is None or self.head_form not in TWO_PART):
+            raise ValueError("contrast: with encoders and a head in two parts")
         width = self.width
 
         def apart(name: str, build) -> nn.Module:
@@ -250,7 +265,7 @@ class UnifiedModel(GeneLineModel):
                 "queries", lambda: nn.Parameter(0.02 * torch.randn(tokens, width))
             )
 
-        self.cell_state = None
+        self.cell_state = self.transition = None
         if encoders is not None:
             sizes, rate = encoders, float(encoders["dropout"])
             cell_dim = self.cell_token[0].weight.shape[0]
@@ -267,6 +282,24 @@ class UnifiedModel(GeneLineModel):
                 dims, width, sizes["gene_layers"], rate
             ))  # fmt: skip
             self.deviation = None
+            if encoders.get("operator_layers"):
+                # the operator is in the place of the query and the adapter
+                self.query, self.fusion = nn.Identity(), nn.ModuleDict()
+                self.transition = apart("transition", lambda: StateOperator(
+                    width, sizes["operator_layers"], rate
+                ))  # fmt: skip
+        #: the second half of the head input is the centred product
+        self.contrast = bool(contrast)
+        #: a control (no refit): the second half of the head input is zero
+        self.no_pair_term = False
+        if contrast:
+            has = torch.stack(
+                [getattr(self, f"present_{name}") for name in self.source_names]
+            ).any(dim=0).nonzero().flatten()  # fmt: skip
+            order = torch.randperm(
+                len(has), generator=torch.Generator().manual_seed(PANEL_SEED)
+            )
+            self.register_buffer("panel", has[order[:PANEL].to(has.device)])
 
         self.form, self.gated, self.detached = form, bool(gate), bool(detach)
         self.branches = tuple(t for t in BRANCHES if t in branches)
@@ -320,8 +353,8 @@ class UnifiedModel(GeneLineModel):
         ]
 
     def basal_parameters(self) -> list[nn.Parameter]:
-        more = [] if self.cell_state is None else self.cell_state.parameters()
-        return [*super().basal_parameters(), *more]
+        more = [m for m in (self.cell_state, self.transition) if m is not None]
+        return [*super().basal_parameters(), *(p for m in more for p in m.parameters())]
 
     def gene_vectors(self) -> Tensor:
         if self.deviation is None:  # the gene encoder of tokens: no free deviation
@@ -380,9 +413,22 @@ class UnifiedModel(GeneLineModel):
         mask = mask.unsqueeze(-1).to(z.dtype)
         return (z * mask).sum(dim=-2) / mask.sum(dim=-2)
 
+    def transit(self, u: Tensor, line: Line) -> Tensor:
+        """``V`` (lines, genes, width) of the ``StateOperator`` for the gene vectors
+        ``u`` (genes, width) in a block ``line``; ``u`` in a line without cells, zero
+        for a gene without a vector."""
+        if line.cells is None:
+            return u.expand(len(line.mean), -1, -1)
+        v = self.transition(u, line.cells, line.mask)
+        return v * u.ne(0).any(dim=-1, keepdim=True).to(v.dtype)
+
     def read(self, u, line, x=None, fixed=False) -> tuple[Tensor, Tensor]:
         """Of the ``operator`` form: the pooled state of each line (lines, 1, width)
-        and the pooled state after each gene of ``u`` (lines, genes, width)."""
+        and the pooled state after each gene of ``u`` (lines, genes, width). With a
+        ``StateOperator``: ``u`` (1, genes, width) and ``transit``."""
+        if self.transition is not None:
+            u = u[..., : self.width]
+            return u.unsqueeze(0), self.transit(u.detach() if fixed else u, line)
         if self.form != "operator":
             return super().read(u, line, x, fixed)
         z, mask = self.state(line)
@@ -418,12 +464,46 @@ class UnifiedModel(GeneLineModel):
             self.route = "ge"
 
     def gene_pair(self, u_a, u_b, line, x_a=None, x_b=None):
-        v_a, v_b, cell = super().gene_pair(u_a, u_b, line, x_a, x_b)
         width = self.width
+        if self.transition is not None:
+            both = torch.cat([u_a[..., :width], u_b[..., :width]])
+            v_a, v_b = self.transit(both, line.block())[0].chunk(2)
+            cell = torch.zeros_like(v_a)
+        else:
+            v_a, v_b, cell = super().gene_pair(u_a, u_b, line, x_a, x_b)
         return (
             self.own("sl", u_a[..., :width], v_a),
             self.own("sl", u_b[..., :width], v_b),
             cell,
+        )
+
+    def panel_vectors(self) -> Tensor:
+        """The gene vectors of the panel (``PANEL``, width)."""
+        names = self.source_names
+        return self.gene_encoder(
+            {n: getattr(self, f"vectors_{n}")[self.panel] for n in names},
+            {n: getattr(self, f"present_{n}")[self.panel] for n in names},
+        )
+
+    def centred(self, v_a: Tensor, v_b: Tensor, line: Line, panel: Tensor) -> Tensor:
+        """``D_A * D_B`` of rows (A, B) of one ``line``: each ``V`` less the mean
+        ``V`` of the ``panel`` vectors in the line. Zero with a gene without a
+        vector. Over the partners of the panel, its mean is zero for each gene."""
+        centre = self.gene_pair(panel, panel, line)[0].mean(dim=0)
+        there = v_a.ne(0).any(dim=-1, keepdim=True) & v_b.ne(0).any(
+            dim=-1, keepdim=True
+        )
+        return (v_a - centre) * (v_b - centre) * there.to(v_a.dtype)
+
+    def pair_terms(self, v_a, v_b, r_a, r_b, line) -> tuple[Tensor, Tensor]:
+        if self.no_pair_term:
+            return torch.zeros_like(v_a), torch.zeros_like(r_a)
+        if not self.contrast:
+            return super().pair_terms(v_a, v_b, r_a, r_b, line)
+        panel = self.panel_vectors()
+        return (
+            self.centred(v_a, v_b, line, panel),
+            self.centred(r_a, r_b, line.reference, panel),
         )
 
     def readout(self, gene: Tensor, v: Tensor) -> Tensor:
@@ -480,6 +560,8 @@ class UnifiedModel(GeneLineModel):
             # exactly 0 with a gene without a vector, not the rounding of the sum
             there = u_a.ne(0).any(dim=-1) & u_b.ne(0).any(dim=-1)
             return -torch.exp(self.score_scale) * e * there.to(e.dtype)
+        if self.cell_state is not None:  # the head has a flag input of zero
+            combinatorial = torch.zeros_like(combinatorial)
         if self.form != "pair":
             return super().head_score(
                 u_a, u_b, combinatorial, line, x_a, x_b, xr_a, xr_b

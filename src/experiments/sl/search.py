@@ -9,6 +9,12 @@ from a dotted name of the base config (``stage_two.learning_rate``; a number for
 place in a list, ``stage_two.geneeffect_weights.0``) to ``{low, high, log}`` (a
 number) or ``{choices}``.
 
+The ``base`` can also be a config of the unified study (``kind: sl_unified``,
+``src.experiments.sl.unified``). A name is then of that config's SL base config or,
+under ``unified.``, of its arm (``unified.encoders.gene_layers``), and a run is one
+of ``sl-unified``. A trial's fold has two files: the SL base config with the trial's
+values (``<run id>_base.yaml``) and the unified config that names it.
+
 A fold is a split file (``fold_splits``). The lines of the base's split with a
 labelled SL row on its training and validation sides are dealt into the folds, the
 lines of one patient together. In fold ``k`` its lines are the validation side and
@@ -20,9 +26,12 @@ over the folds of the mean of the four metrics (``METRICS``) on the held-out lin
 
 The study is ``<output_root>/search/<config stem>/``: ``journal.log`` (Optuna's
 storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
-``configs/`` and ``logs/`` of the fold runs, ``results.md`` (every finished trial) and
+``configs/`` and ``logs/`` of the fold runs, ``results.md`` (every finished trial with
+the trained weights of its model, and the mean of the trials at each choice of a
+name) and
 ``best.yaml`` (the base config with the best trial's values, on the base's own
-split), both written again after each trial. The base config's own values are the
+split; of a unified base, its SL base config with the arm under ``unified``), both
+written again after each trial. The base config's own values are the
 first trial. One process is one worker: it runs ``--trials`` trials on its
 ``--gpus``, one GPU for a run. The folds of a trial run at the same time, and the
 worker keeps enough trials at once that no GPU waits for the last fold of a trial
@@ -55,11 +64,13 @@ from optuna.trial import TrialState
 from src.data.io import write_json, write_text
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
+from src.experiments.sl import unified
 from src.experiments.sl.benchmark_baselines import METRICS
 from src.experiments.sl.embedding import load_config
 from src.experiments.sl.embedding_queue import THREADS
 
 KIND = "sl_search"
+WEIGHTS = "Trained weights"
 
 
 def fold_splits(
@@ -180,7 +191,12 @@ def load_search(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     require_keys(search, {"kind", "base", "folds", "startup_trials", "space"}, "config")
     if search["kind"] != KIND:
         raise ValueError(f"{path} is a {search['kind']} config")
-    base = load_config(Path(search["base"]))
+    file = read_yaml(Path(search["base"]))
+    if isinstance(file, Mapping) and file.get("kind") == unified.KIND:
+        unified.load_config(Path(search["base"]))  # its strict checks
+        base = load_config(Path(file["base"])) | {"unified": file["unified"]}
+    else:
+        base = load_config(Path(search["base"]))
     for name, spec in search["space"].items():
         own = value_at(base, name)
         if "choices" in spec:
@@ -200,9 +216,34 @@ def held_out_mean(metrics: Mapping[str, Any]) -> float:
     return float(np.mean([metrics["sl"]["val"][m] for m in METRICS]))
 
 
-def run_fold(root: Path, gpus: queue.Queue[str], config: Path, run_id: str) -> None:
-    """One ``sl-embedding`` run on the next free GPU of the worker; its log is
-    ``<study>/logs/<run id>.log``. A failed run raises."""
+def write_trial(
+    search: Mapping[str, Any], config: Mapping[str, Any], path: Path
+) -> str:
+    """Writes the config of a trial's fold at ``path`` and returns the task of its
+    run. With an arm (``unified``), the SL base config goes to ``<stem>_base.yaml``
+    and ``path`` is the unified config that names it."""
+    if "unified" not in config:
+        path.write_text(yaml.safe_dump(dict(config), sort_keys=False), encoding="utf-8")
+        return config["task"]
+    file = read_yaml(Path(search["base"]))
+    inner = path.with_name(f"{path.stem}_base.yaml")
+    own = {k: v for k, v in config.items() if k != "unified"}
+    inner.write_text(yaml.safe_dump(own, sort_keys=False), encoding="utf-8")
+    outer = dict(file) | {"base": str(inner), "unified": config["unified"]}
+    path.write_text(yaml.safe_dump(outer, sort_keys=False), encoding="utf-8")
+    return file["task"]
+
+
+def run_fold(
+    root: Path,
+    gpus: queue.Queue[str],
+    config: Path,
+    run_id: str,
+    module: str = "src.experiments.sl.embedding",
+) -> None:
+    """One run of ``module`` (``sl-embedding``; ``sl-unified`` for a unified base) on
+    the next free GPU of the worker; its log is ``<study>/logs/<run id>.log``. A
+    failed run raises."""
     logs = root / "logs"
     logs.mkdir(exist_ok=True)
     threads = {"OMP_NUM_THREADS": THREADS, "MKL_NUM_THREADS": THREADS}
@@ -210,7 +251,7 @@ def run_fold(root: Path, gpus: queue.Queue[str], config: Path, run_id: str) -> N
     try:
         with open(logs / f"{run_id}.log", "a") as handle:
             subprocess.run(
-                [sys.executable, "-m", "src.experiments.sl.embedding", str(config),
+                [sys.executable, "-m", module, str(config),
                  "--run-id", run_id, "--device", "cuda"],
                 stdout=handle,
                 stderr=subprocess.STDOUT,
@@ -243,16 +284,18 @@ def objective(
         run_id = f"{root.name}_trial{trial.number:03d}_fold{k}"
         path = root / "configs" / f"{run_id}.yaml"
         config = with_values(base, values) | {"split": str(splits[k])}
-        path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-        run_dir = Path(base["output_root"]) / base["task"] / run_id
+        run_dir = Path(base["output_root"]) / write_trial(search, config, path)
+        run_dir = run_dir / run_id
         run(path, run_id)
         # a fold's checkpoint (0.5 GB with the encoder) has no use after its score
         (run_dir / "best.pt").unlink(missing_ok=True)
-        return held_out_mean(json.loads((run_dir / "metrics.json").read_text()))
+        metrics = json.loads((run_dir / "metrics.json").read_text())
+        return held_out_mean(metrics), metrics.get("parameters", {}).get("trained")
 
     with ThreadPoolExecutor(len(splits)) as pool:
-        scores = list(pool.map(fold, range(len(splits))))
-    trial.set_user_attr("folds", scores)
+        scores, weights = zip(*pool.map(fold, range(len(splits))))
+    trial.set_user_attr("folds", list(scores))
+    trial.set_user_attr("trained_weights", weights[0])
     return float(np.mean(scores))
 
 
@@ -280,14 +323,31 @@ def results_markdown(
         f"{count}-fold cross-validation over the training and validation lines, and "
         "its mean over the folds. No test line is read.",
         "",
-        "| " + " | ".join(["Trial", "Mean", *folds, *names]) + " |",
-        "| " + " | ".join(["---"] + ["---:"] * (1 + count + len(names))) + " |",
+        "| " + " | ".join(["Trial", "Mean", *folds, *names, WEIGHTS]) + " |",
+        "| " + " | ".join(["---"] + ["---:"] * (2 + count + len(names))) + " |",
     ]
     for trial in done:
         name = f"{trial.number}" + (" (base)" if trial.params == own else "")
         cells = [f"{v:.4f}" for v in (trial.value, *trial.user_attrs["folds"])]
         cells += [f"{trial.params[n]:.3g}" for n in names]
+        weights = trial.user_attrs.get("trained_weights")
+        cells.append("" if weights is None else f"{weights:,}")
         lines.append("| " + " | ".join([name, *cells]) + " |")
+    chosen = [n for n in names if "choices" in search["space"][n]]
+    if chosen and done:
+        # one trial has the noise of one seed: a choice is read over its trials
+        lines += [
+            "",
+            "The mean over the finished trials at each choice of a name.",
+            "",
+            "| Name | Choice | Trials | Mean |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+        for n in chosen:
+            for choice in search["space"][n]["choices"]:
+                values = [t.value for t in done if t.params[n] == choice]
+                mean = f"{np.mean(values):.4f}" if values else ""
+                lines.append(f"| {n} | {choice:.3g} | {len(values)} | {mean} |")
     return "\n".join(lines) + "\n"
 
 
@@ -322,6 +382,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     root.mkdir(parents=True, exist_ok=True)
     bind(root, {"search": search, "base": base})
     splits = write_folds(root, base, int(search["folds"]))
+    module = "unified" if "unified" in base else "embedding"
+    module = f"src.experiments.sl.{module}"
     gpus: queue.Queue[str] = queue.Queue()
     for gpu in args.gpus.split(","):
         gpus.put(gpu)
@@ -343,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     study.optimize(
         functools.partial(
             objective, search=search, base=base, splits=splits, root=root,
-            run=functools.partial(run_fold, root, gpus),
+            run=functools.partial(run_fold, root, gpus, module=module),
         ),
         n_trials=args.trials,
         # enough trials at once that no GPU waits for the last fold of a trial

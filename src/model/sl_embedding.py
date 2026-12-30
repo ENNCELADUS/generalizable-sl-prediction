@@ -1291,6 +1291,13 @@ class GeneLineModel(nn.Module):
         v_a, v_b = self.embed(u_a, block, x_a), self.embed(u_b, block, x_b)
         return torch.cat([(v_a + v_b).mean(0), (v_a * v_b).mean(0)], dim=-1)
 
+    def pair_terms(
+        self, v_a: Tensor, v_b: Tensor, r_a: Tensor, r_b: Tensor, line: Line
+    ) -> tuple[Tensor, Tensor]:
+        """The second half of the input of a head in two parts, on the line and on
+        its reference input: the products of the two genes' vectors."""
+        return v_a * v_b, r_a * r_b
+
     def head_score(
         self,
         u_a: Tensor,
@@ -1327,9 +1334,10 @@ class GeneLineModel(nn.Module):
             r_a, r_b, _ = self.gene_pair(
                 u_a, u_b, line.reference, absent(x_a), absent(x_b)
             )
-            part = torch.cat([v_a + v_b - r_a - r_b, v_a * v_b - r_a * r_b], dim=-1)
+            e, e_r = self.pair_terms(v_a, v_b, r_a, r_b, line)
+            part = torch.cat([v_a + v_b - r_a - r_b, e - e_r], dim=-1)
             if form == "decoupled_mlp":
-                reference = torch.cat([r_a + r_b, r_a * r_b], dim=-1)
+                reference = torch.cat([r_a + r_b, e_r], dim=-1)
                 return (f[0](reference) + f[1](part)).squeeze(-1)
         flag = combinatorial.unsqueeze(-1).to(v_a.dtype)
 
@@ -1353,7 +1361,7 @@ class GeneLineModel(nn.Module):
         if form == "linear":
             return f[0](film(phi)).squeeze(-1)
         if form in TWO_PART:
-            parts[:2] = [r_a + r_b, r_a * r_b]
+            parts[:2] = [r_a + r_b, e_r]
             prior = f[0](film(torch.cat(parts, dim=-1)))
             score = prior.squeeze(-1) + f[1](part).squeeze(-1)
             if form == "decoupled_res_mlp":

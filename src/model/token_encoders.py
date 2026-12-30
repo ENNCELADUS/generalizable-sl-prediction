@@ -10,6 +10,10 @@ the stack's output at the gene token is the gene vector.
 
 ``CellStateEncoder``: a line is the token of its mean cell and K program tokens, the
 outputs of K learned tokens that read each other and the cells less their mean.
+
+``StateOperator``: the state tokens of a line read each other and the perturbation
+tokens (a "no gene" token and the gene token); the gene-in-line vector is the gene
+vector plus a linear map of the change of the state against the pass without a gene.
 """
 
 from __future__ import annotations
@@ -122,3 +126,47 @@ class CellStateEncoder(nn.Module):
         keep = torch.cat([some[:, None], own[:, None].expand(-1, len(self.latents))], 1)
         tokens = torch.cat([self.norm(mean).unsqueeze(1), programs], dim=1)
         return tokens * keep.unsqueeze(-1).to(tokens.dtype), keep
+
+
+class StateOperator(nn.Module):
+    """``V(g, c) = p_g + W_e mean_k(F(Z_c ; [none, p_g]) - F(Z_c ; [none]))``: one
+    stack ``F`` whose tokens are the state tokens ``Z_c``; each layer reads them, then
+    the perturbation tokens. ``W_e`` starts at zero, so ``V = p_g`` at the start."""
+
+    def __init__(self, width: int, layers: int, dropout: float) -> None:
+        super().__init__()
+        self.none = nn.Parameter(0.02 * torch.randn(width))
+        self.stack = stack(width, layers, dropout, cross_attend=True)
+        self.out = nn.Linear(width, width, bias=False)
+        nn.init.zeros_(self.out.weight)
+
+    def change(self, p: Tensor, state: Tensor, mask: Tensor) -> Tensor:
+        """The change of the state (lines, genes, k, width) that each gene of ``p``
+        (genes, width) causes in each line of ``state`` (lines, k, width) where
+        ``mask`` (lines, k) is true. A zero ``p`` (no gene) is not read: its pass is
+        the pass without a gene."""
+        lines, k, width = state.shape
+        genes = len(p)
+        # a line without a state token reads one zero token: its change is not used
+        seen = mask.clone()
+        seen[:, 0] |= ~mask.any(dim=1)
+        none = self.none.expand(lines, 1, -1)
+        control = self.stack(state, context=none, mask=seen)
+        each = state[:, None].expand(-1, genes, -1, -1).reshape(-1, k, width)
+        tokens = torch.stack(
+            [self.none.expand(lines * genes, -1), p.repeat(lines, 1)], dim=1
+        )
+        present = p.ne(0).any(dim=-1).repeat(lines)
+        after = self.stack(
+            each,
+            context=tokens,
+            mask=seen[:, None].expand(-1, genes, -1).reshape(-1, k),
+            context_mask=torch.stack([torch.ones_like(present), present], dim=1),
+        )
+        return after.view(lines, genes, k, width) - control[:, None]
+
+    def forward(self, p: Tensor, state: Tensor, mask: Tensor) -> Tensor:
+        """``V`` (lines, genes, width); ``p`` in a line without a state token."""
+        there = mask[:, None, :, None].to(state.dtype)
+        change = (self.change(p, state, mask) * there).sum(dim=2)
+        return p + self.out(change / there.sum(dim=2).clamp_min(1))

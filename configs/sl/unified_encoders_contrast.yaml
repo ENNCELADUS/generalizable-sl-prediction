@@ -1,0 +1,25 @@
+# unified_encoders with the contrast head (roadmap §1.3.5): the second half of the
+# SL head's input is the product of the two gene-in-line vectors, each less its mean
+# over a fixed panel of 512 genes in the line. Every other setting is
+# unified_encoders'.
+# hpc/run.sh sl-unified configs/sl/unified_encoders_contrast.yaml --run-id unified_encoders_contrast_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  encoders:
+    gene_layers: 2
+    cell_layers: 2
+    programs: 8
+    dropout: 0.1
+  contrast: true
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

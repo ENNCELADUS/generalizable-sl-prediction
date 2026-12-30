@@ -1273,7 +1273,12 @@ for s in 0 1 2; do (CUDA_VISIBLE_DEVICES=$s PYTHONPATH=data/models/stack/site se
 
 `unified_encoders` is `unified_u1` with the two token encoders (`unified.encoders`): the gene vector is the output of
 a stack over the tokens of the gene's sources, and a line is the token of its mean cell and `programs` program tokens.
-Like `unified_operator_tokens`, it loads a row for each cell. Its GPU memory and run time are not measured.
+Its SL head has a flag input of zero. `unified_encoders_contrast` (`unified.contrast: true`) centres the pair term of
+the head over a fixed panel of 512 genes. `unified_encoders_operator` (`unified.encoders.operator_layers`) has an
+operator on the state tokens in the place of the read and the adapter. Like `unified_operator_tokens`, each loads a
+row for each cell. Their GPU memory and run time are not measured. A run writes `scores/embedding_no_pair_term.parquet`
+and, in `metrics.json` under `representation`, `tokens` (effective rank and cosine of the program tokens),
+`head_input` and, for the operator, `state_change`.
 
 The encoders need `x-transformers` (2.35.31 in `uv.lock`). `.venv-tx1` reads the packages of `.venv`, so install it
 without its dependencies, then install only those that the import reports as missing (`assoc-scan`,
@@ -1282,8 +1287,26 @@ without its dependencies, then install only those that the import reports as mis
 ```bash
 UV_HTTP_TIMEOUT=300 uv pip install --python .venv-tx1/bin/python --no-deps x-transformers==2.35.31
 .venv-tx1/bin/python -c "from x_transformers import Encoder"
-for s in 0 1 2; do
-  PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified configs/sl/unified_encoders.yaml --seed "$s" --run-id "unified_encoders_seed${s}"
+```
+
+The size search comes first: one study for the baseline and one for the operator arm, 24 trials of 5 folds each
+(a worker runs `--trials` trials; more workers on the same study share its journal). `results.md` of a study has
+each trial, the trained weights of its model, and the mean of the trials at each choice of a name; `best.yaml` has
+the best trial's values. A person chooses the sizes from the table and writes them into the three configs (the
+contrast arm takes the baseline's).
+
+```bash
+PYTHONPATH=data/models/stack/site hpc/run.sh sl-search configs/sl/search_encoders.yaml --gpus 0,1,2,3 --trials 24
+PYTHONPATH=data/models/stack/site hpc/run.sh sl-search configs/sl/search_encoders_operator.yaml --gpus 0,1,2,3 --trials 24
+```
+
+Then the nine runs:
+
+```bash
+for arm in encoders encoders_contrast encoders_operator; do
+  for s in 0 1 2; do
+    PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified "configs/sl/unified_${arm}.yaml" --seed "$s" --run-id "unified_${arm}_seed${s}"
+  done
 done
 ```
 

@@ -23,7 +23,12 @@ A config names the SL model it starts from (``base``, the default
   whose output is the gene vector, without a free deviation. ``cell_layers`` and
   ``programs``: the layers of the cell-state encoder and the number of program
   tokens that it makes beside the mean cell token (``Data.cells`` then holds a row
-  for each cell). ``dropout``: of the two stacks. Their width is ``model.width``.
+  for each cell). ``dropout``: of the stacks. Their width is ``model.width``. The SL
+  head then has a flag input of zero. ``operator_layers`` (optional): the layers of
+  the state operator, which is in the place of the default's read and adapter.
+- ``contrast`` (optional, ``true``, with ``encoders`` and a head in two parts): the
+  second half of the head input is the product of the two gene-in-line vectors,
+  each less its mean over a fixed panel of genes in the line.
 - ``head`` (optional, the ``shared`` form): the SL head, ``decoupled`` (the head
   without the key), ``sym_linear``, ``sym_mlp``, ``decoupled_mlp`` or
   ``decoupled_res_mlp`` (``src.model.sl_embedding``).
@@ -95,7 +100,7 @@ from src.experiments.sl.conditional import KEYS, write_scores
 from src.experiments.sl.embedding import SCORER, SELECT
 from src.experiments.sl.representation_audit import spectrum_stats
 from src.experiments.sl.tracking import Tracker
-from src.model.sl_embedding import ADAPTER_HIDDEN, PLAIN, STREAM
+from src.model.sl_embedding import ADAPTER_HIDDEN, PLAIN, STREAM, TWO_PART
 from src.model.sl_unified import BRANCHES, FORMS, SHARED_HEADS, TASKS, UnifiedModel
 from src.model.stack_encoder import CHECKPOINT
 
@@ -106,7 +111,7 @@ FILE = {"kind", "base", "task", "response_manifest", "unified"}
 ARM = {"form", "tasks", "response", "branches", "gate", "detach", "basal",
        "weighting", "fork"}  # fmt: skip
 #: The keys that an arm can have.
-OPTIONAL = {"head", "tokens", "encoders"}
+OPTIONAL = {"head", "tokens", "encoders", "contrast"}
 ENCODERS = {"gene_layers", "cell_layers", "programs", "dropout"}
 WEIGHTINGS = ("sum", "gradnorm")
 READOUT_HIDDEN = 128
@@ -131,11 +136,14 @@ def check_arm(arm: Any) -> None:
     form, tasks, fork = arm["form"], arm["tasks"], arm["fork"]
     if "encoders" in more:
         sizes = arm["encoders"]
-        require_keys(sizes, ENCODERS, "unified.encoders")
+        own = {"operator_layers"} & set(sizes) if isinstance(sizes, Mapping) else set()
+        require_keys(sizes, ENCODERS | own, "unified.encoders")
         rate = sizes["dropout"]
         if (
             form != "shared"
-            or not all(embedding.whole(sizes[k]) for k in ENCODERS - {"dropout"})
+            or not all(
+                embedding.whole(sizes[k]) for k in (ENCODERS | own) - {"dropout"}
+            )
             or isinstance(rate, bool)
             or not isinstance(rate, (int, float))
             or not 0 <= rate < 1
@@ -144,6 +152,20 @@ def check_arm(arm: Any) -> None:
                 "unified.encoders: of the shared form, with whole numbers of "
                 "layers and program tokens and a dropout in [0, 1)"
             )
+    if (
+        "encoders" in more
+        and "operator_layers" in arm["encoders"]
+        and (arm["weighting"] != "sum")
+    ):
+        raise ValueError("unified.encoders.operator_layers: with weighting sum")
+    if "contrast" in more and (
+        arm["contrast"] is not True
+        or "encoders" not in more
+        or arm.get("head", "decoupled") not in TWO_PART
+    ):
+        raise ValueError(
+            "unified.contrast: true, with unified.encoders and a head in two parts"
+        )
     if "head" in more and (form != "shared" or arm["head"] not in SHARED_HEADS):
         raise ValueError(f"unified.head: one of {SHARED_HEADS}, of the shared form")
     if ("tokens" in more) != (form == "operator") or not (
@@ -292,6 +314,7 @@ def build(
         branches=arm["branches"], gate=arm["gate"], detach=arm["detach"],
         tokens=arm.get("tokens") or 0,
         encoders=arm.get("encoders"),
+        contrast=arm.get("contrast", False),
         response=None if response is None
         else (response.target.shape[1], len(response.sources)),
     )  # fmt: skip
@@ -396,12 +419,18 @@ def groups(model: UnifiedModel, config: Mapping[str, Any]) -> list[dict[str, Any
 def probes(model: UnifiedModel) -> dict[str, list[torch.nn.Parameter]]:
     """The weights that every task reads, where the task gradients are compared:
     the gene encoder; with a shared adapter, also its last layer; with a cell-state
-    encoder, also that."""
+    encoder, also that; with a state operator, its first and its last layer in the
+    place of the adapter."""
     out = {"gene_encoder": [
         *model.gene_encoder.parameters(),
         *([] if model.deviation is None else [model.deviation]),
     ]}  # fmt: skip
-    if model.form != "pair":
+    if model.transition is not None:
+        # a layer of the stack: self-attention, cross-attention, feed-forward
+        layers = model.transition.stack.layers
+        out["operator_first"] = list(layers[:3].parameters())
+        out["operator_last"] = list(layers[-3:].parameters())
+    elif model.form != "pair":
         out["adapter"] = [model.fusion["adapter"][-1].weight]
     if model.cell_state is not None:
         out["cell_state"] = list(model.cell_state.parameters())
@@ -844,6 +873,12 @@ def fit(
 # ------------------------------------------------------------------- the scoring
 
 
+def quantiles(x: Tensor) -> dict[str, float]:
+    """The ``QUANTILES`` of the values of ``x``."""
+    values = np.quantile(x.double().flatten().cpu().numpy(), QUANTILES)
+    return dict(zip(map(str, QUANTILES), values.tolist()))
+
+
 def spread(x: Tensor) -> dict[str, float]:
     """The total variance of the rows of ``x`` and ``spectrum_stats`` of their
     covariance."""
@@ -861,7 +896,12 @@ def representation(
     vector (a seeded draw), and ``z`` of each adapter that reads the basal input,
     for those genes in the validation lines. With cell-program tokens, ``tokens``:
     the effective rank of a validation line's program tokens, the mean over the
-    lines that have them."""
+    lines that have them; with the cell-state encoder, also the mean cosine of two
+    program tokens of a line. With the token encoders, ``head_input``: the
+    quantiles (``QUANTILES``) of the norm of each half of the SL head's input, for
+    pairs of the probe genes in the validation lines; with a state operator,
+    ``state_change``: those of the norm of the mean change of the state over the
+    norm of the mean state token."""
     vectors = model.gene_vectors()[:-1]
     has = vectors.ne(0).any(dim=1).nonzero().flatten().cpu()
     order = torch.randperm(
@@ -885,9 +925,39 @@ def representation(
         out["tokens"] = {"effective_rank": float(np.mean(
             [spectrum_stats(v)["effective_rank"] for v in values]
         ))}  # fmt: skip
+        if model.cell_state is not None and model.programs > 1:
+            unit = F.normalize(programs, dim=-1)
+            apart = ~torch.eye(model.programs, dtype=torch.bool, device=unit.device)
+            out["tokens"]["cosine"] = float(
+                (unit @ unit.transpose(1, 2))[:, apart].mean()
+            )
     for route in ("ge", *model.branch):
         _, z = model.represent(route, vectors[genes], tokens, tokens.of(genes))
         out[f"z_{route}"] = spread(z.flatten(0, 1))
+    if model.cell_state is None:
+        return out
+    gene, v = model.represent("sl", vectors[genes], tokens, tokens.of(genes))
+    v = model.own("sl", gene, v)
+    a, b = v[:, 0 : len(genes) - 1 : 2], v[:, 1::2]
+    panel = model.panel_vectors() if model.contrast else None
+    pair = [
+        a[i] * b[i] if panel is None
+        else model.centred(a[i], b[i], tokens.one(i), panel)
+        for i in range(len(lines))
+    ]  # fmt: skip
+    out["head_input"] = {
+        "sum": quantiles((a + b).norm(dim=-1)),
+        "pair": quantiles(torch.stack(pair).norm(dim=-1)),
+    }
+    if model.transition is not None:
+        there = tokens.mask[:, None, :, None].to(v.dtype)
+        change = model.transition.change(vectors[genes], tokens.cells, tokens.mask)
+        change = (change * there).sum(dim=2) / there.sum(dim=2).clamp_min(1)
+        state = (tokens.cells * there[:, 0]).sum(dim=1) / there[:, 0].sum(dim=1)
+        kept = tokens.mask.any(dim=1)
+        out["state_change"] = quantiles(
+            (change.norm(dim=-1) / state.norm(dim=-1, keepdim=True))[kept]
+        )
     return out
 
 
@@ -901,7 +971,8 @@ def evaluate(
     measured: Sequence[str] | None,
 ) -> dict[str, Any]:
     """Scores the model's present weights once: every row and every control of
-    ``embedding.basal_input_controls`` (``scores/``), with every line that is read
+    ``embedding.basal_input_controls`` (``scores/``; with the token encoders and a
+    head in two parts, also ``no_pair_term``), with every line that is read
     written again from the present encoder. Returns the SL metrics, those of each
     control and their differences from the model's, each line's metrics, the
     validation metrics without each branch of the pair form and without all
@@ -927,6 +998,15 @@ def evaluate(
     finally:
         trace, model.trace = model.trace, None
     controls = embedding.basal_input_controls(model, data, pairs, config, every)
+    if model.cell_state is not None and model.head_form in TWO_PART:
+        # the score without the second half of the head input (no refit)
+        model.no_pair_term = True
+        try:
+            controls["no_pair_term"] = embedding.pair_scores(
+                model, data, pairs, every, config
+            )
+        finally:
+            model.no_pair_term = False
     write_scores(run_dir, rows[KEYS], {SCORER: scores})
     write_scores(run_dir, rows[KEYS], embedding.controls_named(controls))
     operator = operator_stats(model, scores)

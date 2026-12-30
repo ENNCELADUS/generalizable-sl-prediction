@@ -16,7 +16,7 @@ import yaml
 from src.data.extra_lines import load_bulk_lines
 from src.data.io import write_json
 from src.data.splits import SPLIT_SCHEMA_VERSION, load_geneeffect_split
-from src.experiments.sl import search
+from src.experiments.sl import search, unified
 from src.experiments.sl.benchmark_baselines import METRICS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -117,7 +117,10 @@ def test_a_study_scores_the_held_out_lines_and_writes_the_best_config(
             "val": dict.fromkeys(METRICS, value),
             "test": dict.fromkeys(METRICS, 9),
         }
-        (run_dir / "metrics.json").write_text(json.dumps({"sl": sides}))
+        weights = {"trained": 1000 * trial["encoder"]["rank"]}
+        (run_dir / "metrics.json").write_text(
+            json.dumps({"sl": sides, "parameters": weights})
+        )
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     study = optuna.create_study(
@@ -142,8 +145,14 @@ def test_a_study_scores_the_held_out_lines_and_writes_the_best_config(
     )
     assert best["split"] == "the base's split"
     table = (root / "results.md").read_text()
-    assert "| 0 (base) | 0.5100 | 0.0100 | 1.0100 | 0.001 | 8 |" in table
-    assert table.count("\n| ") == 2 + 5
+    assert "| 0 (base) | 0.5100 | 0.0100 | 1.0100 | 0.001 | 8 | 8,000 |" in table
+    # the trials, then the mean of the trials at each choice of the rank
+    ranks = [t.params["encoder.rank"] for t in study.trials]
+    assert table.count("\n| ") == 2 + 5 + 2 + 2
+    for rank in (4, 8):
+        values = [t.value for t in study.trials if t.params["encoder.rank"] == rank]
+        mean = f"{sum(values) / len(values):.4f}" if values else ""
+        assert f"| encoder.rank | {rank} | {ranks.count(rank)} | {mean} |" in table
 
 
 def test_a_fold_run_takes_a_free_gpu_and_gives_it_back(tmp_path: Path, monkeypatch):
@@ -161,3 +170,70 @@ def test_a_fold_run_takes_a_free_gpu_and_gives_it_back(tmp_path: Path, monkeypat
     with pytest.raises(subprocess.CalledProcessError):
         search.run_fold(tmp_path, gpus, Path("config.yaml"), "bad")
     assert seen == ["2", "2"] and gpus.get_nowait() == "2"
+
+
+def test_a_study_of_a_unified_config_changes_the_arm_and_its_base(tmp_path: Path):
+    """A name under ``unified.`` is of the arm, another name is of the SL base config;
+    a fold is a unified config that names its own base file."""
+    config, base = search.load_search(
+        REPO_ROOT / "configs/sl/search_encoders_operator.yaml"
+    )
+    assert config["folds"] == 5 and config["startup_trials"] == 12
+    assert base["unified"]["encoders"]["operator_layers"] == 4
+    assert set(config["space"]) - set(
+        search.load_search(REPO_ROOT / "configs/sl/search_encoders.yaml")[0]["space"]
+    ) == {"unified.encoders.operator_layers"}
+    base = base | {"output_root": str(tmp_path)}
+    root = tmp_path / "search" / "study"
+    root.mkdir(parents=True)
+    splits = [root / "fold0_split.json", root / "fold1_split.json"]
+    seen = []
+
+    def run(path: Path, run_id: str) -> None:
+        outer = yaml.safe_load(path.read_text())
+        inner = yaml.safe_load(Path(outer["base"]).read_text())
+        assert outer["kind"] == "sl_unified" and "unified" not in inner
+        assert Path(outer["base"]).name == f"{run_id}_base.yaml"
+        seen.append((outer["unified"]["encoders"], inner["model"]["width"]))
+        # the two files are a config that sl-unified loads, with the trial's values
+        loaded = unified.load_config(path)
+        assert loaded["unified"]["encoders"] == outer["unified"]["encoders"]
+        assert loaded["model"]["width"] == inner["model"]["width"]
+        assert loaded["split"] == str(splits[int(run_id[-1])])
+        layers = outer["unified"]["encoders"]["operator_layers"]
+        run_dir = tmp_path / outer["task"] / run_id
+        run_dir.mkdir(parents=True)
+        sides = {"val": dict.fromkeys(METRICS, layers + inner["model"]["width"] / 1000)}
+        (run_dir / "metrics.json").write_text(
+            json.dumps({"sl": sides, "parameters": {"trained": 7}})
+        )
+
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    study = optuna.create_study(
+        direction="maximize", sampler=optuna.samplers.TPESampler(seed=0)
+    )
+    study.enqueue_trial({n: search.value_at(base, n) for n in config["space"]})
+    study.optimize(
+        lambda trial: search.objective(trial, config, base, splits, root, run),
+        n_trials=3,
+        callbacks=[lambda study, _: search.report(study, config, base, root)],
+    )
+    first = study.trials[0]
+    assert (
+        first.value == pytest.approx(4.256) and first.user_attrs["trained_weights"] == 7
+    )
+    assert seen[0][0]["operator_layers"] == 4 and seen[0][1] == 256
+    for trial in study.trials:
+        sizes = [s for s in seen if s[1] == trial.params["model.width"]]
+        assert any(
+            s[0]["gene_layers"] == trial.params["unified.encoders.gene_layers"]
+            for s in sizes
+        )
+    best = yaml.safe_load((root / "best.yaml").read_text())
+    assert (
+        best["unified"]["encoders"]["operator_layers"]
+        == study.best_params["unified.encoders.operator_layers"]
+    )
+    assert (
+        "| unified.encoders.operator_layers | 4 |" in (root / "results.md").read_text()
+    )
