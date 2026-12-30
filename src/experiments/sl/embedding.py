@@ -348,6 +348,7 @@ from src.experiments.sl.benchmark_baselines import (
     line_records,
     list_records,
     sl_metrics,
+    study_lists,
 )
 from src.experiments.sl.cm_mis_monitor import CMMISMonitor, gradient_cosine
 from src.experiments.sl.conditional import (
@@ -1918,8 +1919,9 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
                 "a cross_line loss is set, but no study has two training lines "
                 "that differ on a pair: no cross-line example"
             )
-    keep = training_rows(rows)
-    chosen = rows[keep]
+    ranking = study_lists(rows) if "unified" in config else rows
+    keep = training_rows(ranking)
+    chosen = ranking[keep]
     positive, negative = soft_weights(chosen, chosen["label"].to_numpy(float))
     weight = pd.Series(positive + negative, index=np.flatnonzero(keep))
     draws = {
@@ -1940,7 +1942,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         sampler = two["cm_mis"]
         cm_mis = HierarchicalRankingDataset(
             cm_mis_screens(
-                rows, keep,
+                ranking, keep,
                 weight.cpu().double().numpy() if sampler["confidence_weighted"]
                 else None,
                 negative_strata(rows, keep) if sampler["stratified_negatives"]
@@ -4225,7 +4227,9 @@ def load_data(
         "gene_source_coverage": {n: int(p.sum()) for n, (_, p) in data.sources.items()},
         "rows": {s: int((rows["split"] == s).sum()) for s in ("train", "val", "test")}
         | dropped,
-        "training_rows": int(training_rows(rows).sum()),
+        "training_rows": int(
+            training_rows(study_lists(rows) if "unified" in config else rows).sum()
+        ),
         "bulk_training_lines": len(bulk_sl),
         "held_rows_seen_only_in_bulk_training_lines": seen_only_in(rows, bulk_sl),
         "in_line_coverage": {

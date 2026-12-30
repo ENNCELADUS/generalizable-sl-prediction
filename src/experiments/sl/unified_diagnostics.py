@@ -51,7 +51,12 @@ from src.data.cm_mis import make_cm_mis_loader
 from src.data.io import write_json
 from src.experiments.run_dir import git_revision
 from src.experiments.sl import embedding, unified
-from src.experiments.sl.benchmark_baselines import LIST_KEYS, METRICS, sl_metrics
+from src.experiments.sl.benchmark_baselines import (
+    LIST_KEYS,
+    METRICS,
+    sl_metrics,
+    study_lists,
+)
 from src.model.sl_embedding import SYMMETRIC
 from src.model.sl_unified import SET_SIZE, UnifiedModel, phi
 
@@ -182,7 +187,9 @@ class Held:
 
     def metric(self, score: np.ndarray) -> float:
         """The four-metric mean of ``score`` on the validation lines."""
-        held = sl_metrics(self.rows, np.asarray(score, np.float64), self.top_k)["val"]
+        held = sl_metrics(
+            study_lists(self.rows), np.asarray(score, np.float64), self.top_k
+        )["val"]
         return float(np.mean([held[m] for m in METRICS]))
 
     def lines(self, value, keep: np.ndarray | None = None) -> float:
@@ -674,7 +681,9 @@ def head_record(
     first, second = model.head[0].weight[0].detach(), model.head[1].weight[0].detach()
     tied = head_scores(model, acts, "tied")
     flag = acts["flag"].cpu().numpy()
-    lists = held.rows.assign(flag=flag).groupby(LIST_KEYS)["flag"].nunique()
+    lists = (
+        study_lists(held.rows).assign(flag=flag).groupby(LIST_KEYS)["flag"].nunique()
+    )
     record["weights"] = {
         "prior_norm": float(first[: 2 * width].norm()),
         "delta_norm": float(second.norm()),
@@ -877,6 +886,8 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
             raise FileExistsError(f"{out} has {run_dir.name}; use a new --out")
         kept = torch.load(run_dir / "best.pt", map_location="cpu", weights_only=False)
         config = kept["config"]
+        if config.get("ranking_unit") != "line_study":
+            raise ValueError(f"{run_dir}: expected a line_study checkpoint")
         # the inputs of a run: everything but its arm, its head and its folder
         inputs = json.dumps(
             {k: v for k, v in config.items() if k not in ("unified", "model", "task")},

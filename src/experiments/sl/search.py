@@ -25,6 +25,7 @@ fold. A trial is one run of ``sl-embedding`` for each fold, unchanged: the run s
 its epoch and phase on the fold's held-out lines. The value of a trial is the mean
 over the folds of the mean of the four metrics (``METRICS``) on the held-out lines.
 
+Unified searches append ``_line_study`` to the config stem to isolate the journal.
 The study is ``<output_root>/search/<config stem>/``: ``journal.log`` (Optuna's
 storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
 ``configs/`` and ``logs/`` of the fold runs, ``results.md`` (every finished trial with
@@ -388,6 +389,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     search, base = load_search(args.config)
     root = Path(base["output_root"]) / "search" / args.config.stem
+    if "unified" in base:
+        root = root.with_name(f"{root.name}_line_study")
     root.mkdir(parents=True, exist_ok=True)
     bind(root, {"search": search, "base": base})
     splits = write_folds(root, base, int(search["folds"]))

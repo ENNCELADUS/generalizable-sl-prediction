@@ -1292,6 +1292,10 @@ UV_HTTP_TIMEOUT=300 uv pip install --python .venv-tx1/bin/python --no-deps x-tra
 .venv-tx1/bin/python -c "from x_transformers import Encoder"
 ```
 
+Use a separate checkout for new runs while older search workers still start fold processes.
+New unified searches use `outputs/sl/search/<config stem>_line_study/`. Keep the old journals and
+checkpoints separate. Use a new run ID or queue tag for training with pooled studies.
+
 The size search comes first: one study for the baseline and one for the operator arm, 24 trials of 5 folds each
 (a worker runs `--trials` trials; more workers on the same study share its journal). `results.md` of a study has
 each trial, the trained weights of its model, and the mean of the trials at each choice of a name; `best.yaml` has

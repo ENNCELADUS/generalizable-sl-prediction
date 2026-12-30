@@ -107,6 +107,11 @@ The operator arms of §1.3.4 had hand-made blocks that were used one time each, 
 - [x] Make the cross-validated search (`src/experiments/sl/search.py`) run a unified config: a name under `unified.` is of the arm, a trial's table has the trained weights of its model, and the table has the mean of the trials at each choice (`configs/sl/search_encoders.yaml`, `configs/sl/search_encoders_operator.yaml`).
 - [ ] Run the size search of the baseline and of the operator arm on the H20 (24 trials of 5 folds each; started 2026-12-30, studies `outputs/sl/search/search_encoders` and `outputs/sl/search/search_encoders_operator`), then the three models at seeds 0–2. Compare the baseline with `unified_u1`, and each arm with the baseline, on SL ranking and on the basal input controls.
 
+#### 1.3.6 Does pooling screens within a line and study reduce differences in split difficulty?
+
+- [x] Use one list per line and study for unified CM-MIS training, validation and evaluation. Preserve the original screen for evidence weights and score keys. Keep the earlier searches separate.
+- [x] Compare the same pair lookup on the five development folds and 100 patient splits under both ranking rules. The mean range across random folds changed little. Keep the official test set separate. See local record `sl_study_split_difficulty`.
+
 ### 1.4 Prediction and distillation
 
 - [ ] Compare predicted and measured responses for SL ranking.

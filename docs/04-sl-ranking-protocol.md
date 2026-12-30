@@ -36,11 +36,12 @@ Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2026-12-1
 split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, [methods §5](data/sl-benchmark-methods.md#5-cell-line-split)) puts every Perturb-seq line and its patient
 on the training side; do not compare validation or test scores across it or across the label rebuild of 2026-12-12.
 
-- **Four ranking metrics** (computed per screen, averaged over screens, studies, then lines; `src/experiments/sl/benchmark_baselines.py`):
-  1. **Normalized AUPRC** (chance-corrected AUPRC): $(\mathrm{AUPRC} - \pi) / (1 - \pi)$, where $\pi$ is the screen's
+- **Ranking unit for unified runs** (`ranking_unit: line_study`). Within a split, pool the labelled genetic rows of each (cell line, study) across screens and designs. Keep each observation. Require both classes after pooling. Compute the four metrics once per pool, average pools equally per line, then average lines equally. Use this rule for validation, controls and test. The earlier screen results and the separate two-stage baselines use one list per screen. Keep these results separate.
+- **Four ranking metrics** (`src/experiments/sl/benchmark_baselines.py`)
+  1. **Normalized AUPRC** (chance-corrected AUPRC): $(\mathrm{AUPRC} - \pi) / (1 - \pi)$, where $\pi$ is the ranking list's
      positive rate (0 for random, 1 for perfect).
   2. **AUROC**.
-  3. **Recall @ top 10%**: share of SL pairs in the top 10% of the screen, divided by $\min(\text{SL pairs}, \text{top 10\%})$
+  3. **Recall @ top 10%**: share of SL pairs in the top 10% of the ranking list, divided by $\min(\text{SL pairs}, \text{top 10\%})$
      so a perfect ranking always scores 1.
   4. **NDCG @ top 10%**: top-10% recall with each place weighted by $1/\log_2(\text{place}+1)$, divided by the ideal
      ranking (replaced recall at 10% FPR on 2026-12-02).
@@ -71,8 +72,7 @@ all genetic observations together within each of five pools. The [Table II displ
 uses only global seen and global new on test lines. The other pools remain in the diagnostic record.
 
 [Table III](../model-status.html#t3) uses Table I scoring on all pairs in the three test lines
-without measured GeneEffect. Average genetic screens with both classes within each study,
-studies within each line and then lines equally. This subgroup is descriptive.
+without measured GeneEffect. For unified runs use the same pooled lists and average studies within each line and then lines equally. This subgroup is descriptive.
 
 | Pool | Membership |
 |---|---|
@@ -224,7 +224,7 @@ test difference of about 0.02 between two arms is training noise (§10). The pai
 
 [Unified multitask Stack-Large LoRA](../configs/sl/unified_u1.yaml) (`unified_u1`) trains SL ranking and DepMap
 GeneEffect regression jointly from the first update on a shared conditional adapter, using the CM-MIS sampler and
-within-screen pairwise loss ([trainer](../src/experiments/sl/unified.py), [model](../src/model/sl_unified.py)).
+pairwise loss within a line and study ([trainer](../src/experiments/sl/unified.py), [model](../src/model/sl_unified.py)).
 The [launch instructions](../hpc/README.md#the-default-sl-protocol-26) use the same configuration for each seed. It
 inherits its data, encoder, sampler and optimizer settings from `configs/sl/cm_mis.yaml` (the previous two-stage
 default from 2026-12-15).
@@ -250,21 +250,21 @@ default from 2026-12-15).
   fit lines (373 with cells, 68 of them SL training lines; 36 patient-disjoint early-stop lines held out; no validation
   or test line or patient enters the fit or statistics).
 - **Single-stage joint training.** There is no separate GeneEffect pretraining stage and no frozen-head phase. Each
-  update draws one CM-MIS SL batch across the 76 SL training lines (168 coverage slots, 88 replay slots, stratified
-  negatives within each screen) and one GeneEffect block (32 lines × 512 genes) from independent seeded generators, and
+  update draws one CM-MIS SL batch across eligible training lines (168 coverage slots, 88 replay slots, stratified
+  negatives within each line and study) and one GeneEffect block (32 lines × 512 genes) from independent seeded generators, and
   takes one AdamW step on the unit-weighted sum $\mathcal{L}_\text{SL} + \mathcal{L}_\text{GE}$. Learning rates:
   SL head $6.06 \times 10^{-4}$, remaining backbone and GE readout $4.55 \times 10^{-5}$, Stack-Large LoRA $10^{-4}$.
   Validation is scored every 200 updates (at most 30 checks, patience 5).
 - **SL objective.** For each positive score $s_+$, the [pairwise loss](../src/training/cm_mis.py) compares
-  negatives from the same screen using $\operatorname{softplus}(s_- - s_+)$. Each term carries the
+  negatives from the same line and study, including other screens, using $\operatorname{softplus}(s_- - s_+)$. Each term carries the
   negative's evidence weight and stratum correction. The loss averages the slot sums with their
   multiple importance weights. The evidence weight is 1 when the score is missing. For a scored negative,
-  its within-class percentile $q$ in that screen gives weight $1-2a t(q)$. The config sets the scale $a$
+  its within-class percentile $q$ in the original experimental screen gives weight $1-2a t(q)$. The config sets the scale $a$
   and the interpolation knots for $t$. The [sampler](../src/data/cm_mis.py) sets those weights.
 - **Selection and outputs.** Validation normalized AUPRC selects the checkpoint (§3). A run writes `run_manifest.json`,
   `states/initial.pt`, `resume.pt`, `best.pt`, `scores/` (including `mean_input`, `other_line`, `no_cells` and
   `pooled_cells` controls), `predictions.parquet` and `metrics.json` under `outputs/sl/unified/<run_id>/`.
-- **Result.** On the 2026-12-13 split, the mean of the four metrics over seeds 0–2 is 0.5411 on validation,
+- **Earlier screen result.** On the 2026-12-13 split, the mean of the four metrics over seeds 0–2 is 0.5411 on validation,
   0.5513 on all 20 test lines (normalized AUPRC 0.3054, AUROC 0.8274, Recall@10% 0.5655, NDCG@10% 0.5071) and 0.6954
   on the 3 test lines without measured GeneEffect (normalized AUPRC 0.5008, AUROC 0.9262, Recall@10% 0.6791, NDCG@10%
   0.6758). Matched minus mean basal input lift is +0.0575 on validation, +0.0204 on all 20 test lines and +0.0514 on

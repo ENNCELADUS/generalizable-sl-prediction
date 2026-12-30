@@ -1124,3 +1124,31 @@ def test_an_arm_config_is_the_encoder_config_but_for_its_key(
         wrong.write_text(text.replace(old, new))
         with pytest.raises(ValueError, match="unified.(encoders|contrast)"):
             unified.load_config(wrong)
+
+
+def test_study_ranking_can_join_single_class_screens_only_in_one_line_and_study(
+    monkeypatch,
+):
+    config, data, model, _, _ = built("u1")
+    # Each source screen has one class. The two studies have opposite rankings.
+    rows = data.rows.iloc[:8].copy().reset_index(drop=True)
+    rows["line"] = [0] * 4 + [1] * 4
+    rows["model_id"] = ["first"] * 4 + ["second"] * 4
+    rows["split"] = ["train"] * 4 + ["val"] * 4
+    rows["study_id"] = ["A", "A", "B", "B"] * 2
+    rows["design"] = ["anchor", "combinatorial"] * 4
+    rows["label"] = [1, 0] * 4
+    rows["list_id"] = list("abcdefgh")
+    data.rows = rows
+    pairs = embedding.pair_rows(data, config)
+    groups = pairs.cm_mis
+    assert [
+        (list(groups.positives[g]), list(groups.negatives[g])) for g in groups.screens
+    ] == [([0], [1]), ([2], [3])]
+    assert pairs.combinatorial.tolist() == [False, True] * 4
+    scores = np.array([0.9, 0.8, 0.2, 0.95])
+    monkeypatch.setattr(embedding, "pair_scores", lambda *args: scores)
+    held, _ = unified.validate(model, data, pairs, config)
+    assert held["auroc"] == pytest.approx(0.5)
+    assert held["auprc_corrected"] == pytest.approx(0.5)
+    assert rows.list_id.tolist() == list("abcdefgh")

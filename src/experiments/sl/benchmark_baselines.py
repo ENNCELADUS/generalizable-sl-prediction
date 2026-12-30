@@ -708,6 +708,18 @@ def ranking_metrics(label: np.ndarray, score: np.ndarray, k: int) -> dict[str, A
     }
 
 
+def study_lists(rows: pd.DataFrame) -> pd.DataFrame:
+    """One ranking list per split, condition, line and study. Keep row order.
+
+    Use this view only for ranking. The source design and list identify observations
+    in score files and set the scale for experimental confidence weights.
+    """
+    ranking = rows.copy(deep=False)
+    ranking["design"] = "pooled"
+    ranking["list_id"] = rows["study_id"]
+    return ranking
+
+
 def list_records(scores: pd.DataFrame, k: int) -> pd.DataFrame:
     """Per held-out list and scorer: the known positives' summed top-10% credit and
     percentile, the list's NDCG in the top 10%, and the ranking metrics (AUPRC and

@@ -1,4 +1,4 @@
-"""Within-screen CM-MIS ranking loss for deduplicated model scores."""
+"""Within-group CM-MIS ranking loss for deduplicated model scores."""
 
 import torch
 from torch import Tensor
@@ -19,7 +19,7 @@ def cm_mis_pairwise_loss(
 def cm_mis_slot_losses(
     pos_scores: Tensor, neg_scores: Tensor, batch: CMMISBatch
 ) -> Tensor:
-    """Each slot's within-screen loss estimate, before its MIS weight, in slot order
+    """Each slot's within-group loss estimate, before its MIS weight, in slot order
     (the first ``batch.b_cov_t`` slots are the coverage stream)."""
     if (
         pos_scores.shape != batch.unique_pos_ids.shape

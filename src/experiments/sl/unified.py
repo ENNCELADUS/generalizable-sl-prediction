@@ -95,7 +95,7 @@ from src.data.io import jsonable, read_json, replace_with, write_json
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import assert_bound, bind, git_revision
 from src.experiments.sl import embedding, unified_response
-from src.experiments.sl.benchmark_baselines import METRICS, sl_metrics
+from src.experiments.sl.benchmark_baselines import METRICS, sl_metrics, study_lists
 from src.experiments.sl.conditional import KEYS, write_scores
 from src.experiments.sl.embedding import SCORER, SELECT
 from src.experiments.sl.representation_audit import spectrum_stats
@@ -282,8 +282,16 @@ def resolve(
             "fusion_hidden": ADAPTER_HIDDEN,
         },
     }  # fmt: skip
-    config = {**base, "kind": KIND, "task": task, "response_manifest": manifest,
-              "model": model, "cells": cells, "unified": dict(arm)}  # fmt: skip
+    config = {
+        **base,
+        "ranking_unit": "line_study",
+        "kind": KIND,
+        "task": task,
+        "response_manifest": manifest,
+        "model": model,
+        "cells": cells,
+        "unified": dict(arm),
+    }
     if not arm["basal"]:
         config["encoder"] = None
     embedding.check_representation(config)
@@ -715,7 +723,7 @@ def validate(
         scores = embedding.pair_scores(model, data, pairs, val, config)
     finally:
         trace, model.trace = model.trace, None
-    held = sl_metrics(rows, scores, int(config["top_k"]))["val"]
+    held = sl_metrics(study_lists(rows), scores, int(config["top_k"]))["val"]
     return held, correction_stats(trace) if trace else operator_stats(model, scores)
 
 
@@ -989,6 +997,7 @@ def evaluate(
     ``representation``, the GeneEffect error of the early-stop lines and the
     response error of the held targets."""
     arm, top_k, rows = config["unified"], int(config["top_k"]), data.rows
+    ranking = study_lists(rows)
     every = np.arange(len(rows))
     encoder = None
     if data.live is not None:
@@ -1029,7 +1038,7 @@ def evaluate(
         u = model.gene_vectors().ne(0).any(dim=1)
         without = ~(u[pairs.a] & u[pairs.b]).cpu().numpy()
         operator |= {
-            "lethality": sl_metrics(rows, lethality, top_k, measured),
+            "lethality": sl_metrics(ranking, lethality, top_k, measured),
             # the score of these rows is 0: one of their genes has no vector
             "rows_without_a_vector": {
                 split: {"rows": int(mine.sum()), "without": int((mine & without).sum())}
@@ -1037,9 +1046,9 @@ def evaluate(
                 for mine in [(rows["split"] == split).to_numpy()]
             },
         }
-    sl = sl_metrics(rows, scores, top_k, measured)
+    sl = sl_metrics(ranking, scores, top_k, measured)
     sl_controls = {
-        name: sl_metrics(rows, control, top_k, measured)
+        name: sl_metrics(ranking, control, top_k, measured)
         for name, control in controls.items()
     }
     others = [name for name in controls if name.startswith("other_line")]
@@ -1065,7 +1074,7 @@ def evaluate(
         try:
             for model.ablated in off:
                 ablations["+".join(sorted(model.ablated))] = sl_metrics(
-                    rows.iloc[val],
+                    ranking.iloc[val],
                     embedding.pair_scores(model, data, pairs, val, config), top_k,
                 )["val"]  # fmt: skip
         finally:
@@ -1074,7 +1083,7 @@ def evaluate(
         "sl": sl,
         "sl_controls": sl_controls,
         "sl_control_differences": differences,
-        "sl_lines": embedding.line_table(rows, scores, top_k),
+        "sl_lines": embedding.line_table(ranking, scores, top_k),
         "line_dependence": embedding.line_dependence(
             rows, scores, controls["other_line"]
         ),
