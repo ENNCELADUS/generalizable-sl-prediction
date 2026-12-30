@@ -199,7 +199,10 @@ def test_a_study_of_a_unified_config_changes_the_arm_and_its_base(tmp_path: Path
     config, base = search.load_search(
         REPO_ROOT / "configs/sl/search_encoders_operator.yaml"
     )
-    assert config["folds"] == 5 and config["startup_trials"] == 12
+    assert config["folds"] == 1 and config["startup_trials"] == 12
+    # one fold: a trial runs on the base's own split and no fold file is written
+    assert search.study_splits(tmp_path, base, 1) == [Path(base["split"])]
+    assert not list(tmp_path.iterdir())
     assert base["unified"]["encoders"]["operator_layers"] == 4
     assert set(config["space"]) - set(
         search.load_search(REPO_ROOT / "configs/sl/search_encoders.yaml")[0]["space"]
@@ -258,6 +261,6 @@ def test_a_study_of_a_unified_config_changes_the_arm_and_its_base(tmp_path: Path
         best["unified"]["encoders"]["operator_layers"]
         == study.best_params["unified.encoders.operator_layers"]
     )
-    assert (
-        "| unified.encoders.operator_layers | 4 |" in (root / "results.md").read_text()
-    )
+    table = (root / "results.md").read_text()
+    assert "| unified.encoders.operator_layers | 4 |" in table
+    assert "validation lines of the base's split" in table and "Fold 0" not in table

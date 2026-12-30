@@ -25,6 +25,9 @@ fold. A trial is one run of ``sl-embedding`` for each fold, unchanged: the run s
 its epoch and phase on the fold's held-out lines. The value of a trial is the mean
 over the folds of the mean of the four metrics (``METRICS``) on the held-out lines.
 
+With ``folds: 1`` there is no cross-validation: a trial is one run on the base's own
+split, and its value is of the validation side of that split.
+
 Unified searches append ``_line_study`` to the config stem to isolate the journal.
 The study is ``<output_root>/search/<config stem>/``: ``journal.log`` (Optuna's
 storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
@@ -169,6 +172,12 @@ def write_folds(root: Path, base: Mapping[str, Any], count: int) -> list[Path]:
     for path, split in zip(paths, splits):
         write_json(path, split)
     return paths
+
+
+def study_splits(root: Path, base: Mapping[str, Any], count: int) -> list[Path]:
+    """The split of each run of a trial: the study's fold files, or the base's own
+    split for one fold."""
+    return write_folds(root, base, count) if count > 1 else [Path(base["split"])]
 
 
 def value_at(config: Mapping[str, Any], name: str) -> Any:
@@ -320,23 +329,29 @@ def results_markdown(
         key=lambda t: -t.value,
     )
     states = pd.Series([t.state.name for t in study.trials]).value_counts().to_dict()
-    folds = [f"Fold {k}" for k in range(count)]
+    # one fold is the trial's value itself
+    folds = [f"Fold {k}" for k in range(count)] if count > 1 else []
+    held = (
+        f"held-out lines of each fold of the {count}-fold cross-validation over the "
+        "training and validation lines, and its mean over the folds"
+        if count > 1
+        else "validation lines of the base's split, one run for a trial"
+    )
     lines = [
         f"# Hyperparameter search {study.study_name}",
         "",
         f"Base config: `{search['base']}`. Trials by state: {states}.",
         "",
         f"Mean of the four metrics (normalized AUPRC, AUROC, recall and NDCG in the "
-        f"top 10%; higher is better) on the held-out lines of each fold of the "
-        f"{count}-fold cross-validation over the training and validation lines, and "
-        "its mean over the folds. No test line is read.",
+        f"top 10%; higher is better) on the {held}. No test line is read.",
         "",
         "| " + " | ".join(["Trial", "Mean", *folds, *names, WEIGHTS]) + " |",
-        "| " + " | ".join(["---"] + ["---:"] * (2 + count + len(names))) + " |",
+        "| " + " | ".join(["---"] + ["---:"] * (2 + len(folds) + len(names))) + " |",
     ]
     for trial in done:
         name = f"{trial.number}" + (" (base)" if trial.params == own else "")
-        cells = [f"{v:.4f}" for v in (trial.value, *trial.user_attrs["folds"])]
+        scores = trial.user_attrs["folds"] if folds else []
+        cells = [f"{v:.4f}" for v in (trial.value, *scores)]
         cells += [f"{trial.params[n]:.3g}" for n in names]
         weights = trial.user_attrs.get("trained_weights")
         cells.append("" if weights is None else f"{weights:,}")
@@ -393,7 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         root = root.with_name(f"{root.name}_line_study")
     root.mkdir(parents=True, exist_ok=True)
     bind(root, {"search": search, "base": base})
-    splits = write_folds(root, base, int(search["folds"]))
+    splits = study_splits(root, base, int(search["folds"]))
     module = "unified" if "unified" in base else "embedding"
     module = f"src.experiments.sl.{module}"
     gpus: queue.Queue[str] = queue.Queue()

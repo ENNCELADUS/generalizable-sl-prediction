@@ -1296,11 +1296,12 @@ Use a separate checkout for new runs while older search workers still start fold
 New unified searches use `outputs/sl/search/<config stem>_line_study/`. Keep the old journals and
 checkpoints separate. Use a new run ID or queue tag for training with pooled studies.
 
-The size search comes first: one study for the baseline and one for the operator arm, 24 trials of 5 folds each
+The size search comes first: one study for the baseline and one for the operator arm, 24 trials each. A trial is
+one fit on the fixed SL split (`folds: 1`), scored on the validation lines, so a worker runs one trial on each GPU
 (a worker runs `--trials` trials; more workers on the same study share its journal). `results.md` of a study has
 each trial, the trained weights of its model, and the mean of the trials at each choice of a name; `best.yaml` has
-the best trial's values as a config that `sl-unified` runs (with `best_base.yaml`). A fold run ends after its fit
-(`sl-unified --fit-only`): the selected check has the fold's validation metrics, and the run writes no score. A person chooses the sizes from the table and writes them into the three configs (the
+the best trial's values as a config that `sl-unified` runs (with `best_base.yaml`). A trial's run ends after its fit
+(`sl-unified --fit-only`): the selected check has the validation metrics, and the run writes no score and reads no test line. A person chooses the sizes from the table and writes them into the three configs (the
 contrast arm takes the baseline's).
 
 ```bash
