@@ -13,9 +13,9 @@ space:
   model.width: {choices: [64, 128, 256, 384]}
   unified.encoders.gene_layers: {choices: [1, 2, 3, 4]}
   unified.encoders.cell_layers: {choices: [1, 2, 3, 4]}
-  # the program tokens beside the mean cell token. 1 and 2 are out: in the stopped 5-fold study of this arm
+  # the program tokens beside the mean cell token. From 8 up: in the stopped 5-fold study of this arm
   # (outputs/sl/search/search_encoders, 8 trials) the three trials with 8 tokens were the best three
-  unified.encoders.programs: {choices: [4, 8]}
+  unified.encoders.programs: {choices: [8, 12, 16, 24]}
   # of the attention and of the feed-forward layer of each stack
   unified.encoders.dropout: {choices: [0.0, 0.1, 0.2, 0.3]}
   # of the encoders, the read and the adapter (or the operator) and the GeneEffect readout
