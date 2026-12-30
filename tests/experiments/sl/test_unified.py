@@ -1089,6 +1089,9 @@ def test_the_evaluation_of_an_encoder_arm_writes_the_score_without_the_pair_term
     state = unified.fit(model, data, pairs, config, None)
     assert all(set(e["sizes"]) == {"tokens", "head_input"} for e in state["history"])
     scored = unified.evaluate(model, data, pairs, config, None, tmp_path, None)
+    # a fit-only run (a fold of the search) reads the check, not the scoring
+    held = unified.selected_validation(state)
+    assert held == {m: scored["sl"]["val"][m] for m in unified.METRICS}
     files = {p.stem for p in (tmp_path / "scores").glob("*.parquet")}
     assert {"embedding", "embedding_no_pair_term", "embedding_no_cells"} <= files
     assert set(scored["sl_controls"]["no_pair_term"]) == {"train", "val", "test"}

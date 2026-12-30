@@ -12,7 +12,8 @@ number) or ``{choices}``.
 The ``base`` can also be a config of the unified study (``kind: sl_unified``,
 ``src.experiments.sl.unified``). A name is then of that config's SL base config or,
 under ``unified.``, of its arm (``unified.encoders.gene_layers``), and a run is one
-of ``sl-unified``. A trial's fold has two files: the SL base config with the trial's
+of ``sl-unified --fit-only``: it ends after the fit, with no scoring step and no
+test row. A trial's fold has two files: the SL base config with the trial's
 values (``<run id>_base.yaml``) and the unified config that names it.
 
 A fold is a split file (``fold_splits``). The lines of the base's split with a
@@ -256,7 +257,9 @@ def run_fold(
         with open(logs / f"{run_id}.log", "a") as handle:
             subprocess.run(
                 [sys.executable, "-m", module, str(config),
-                 "--run-id", run_id, "--device", "cuda"],
+                 "--run-id", run_id, "--device", "cuda",
+                 # the fit's selected check has the fold's validation metrics
+                 *(["--fit-only"] if module.endswith(".unified") else [])],
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 env={**threads, **os.environ, "CUDA_VISIBLE_DEVICES": gpu},

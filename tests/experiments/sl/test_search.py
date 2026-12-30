@@ -178,6 +178,8 @@ def test_a_fold_run_takes_a_free_gpu_and_gives_it_back(tmp_path: Path, monkeypat
 
     def process(command, env, check, **_):
         seen.append(env["CUDA_VISIBLE_DEVICES"])
+        # a fold of a unified study has no scoring step after its fit
+        assert ("--fit-only" in command) == ("src.experiments.sl.unified" in command)
         if "bad" in command:
             raise subprocess.CalledProcessError(1, command)
 
@@ -185,7 +187,10 @@ def test_a_fold_run_takes_a_free_gpu_and_gives_it_back(tmp_path: Path, monkeypat
     search.run_fold(tmp_path, gpus, Path("config.yaml"), "good")
     with pytest.raises(subprocess.CalledProcessError):
         search.run_fold(tmp_path, gpus, Path("config.yaml"), "bad")
-    assert seen == ["2", "2"] and gpus.get_nowait() == "2"
+    search.run_fold(
+        tmp_path, gpus, Path("config.yaml"), "good", "src.experiments.sl.unified"
+    )
+    assert seen == ["2", "2", "2"] and gpus.get_nowait() == "2"
 
 
 def test_a_study_of_a_unified_config_changes_the_arm_and_its_base(tmp_path: Path):

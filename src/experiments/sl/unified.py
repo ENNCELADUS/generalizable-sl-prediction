@@ -1162,13 +1162,25 @@ def verify(run_dir: Path, config: Mapping[str, Any]) -> None:
         )
 
 
-def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
+def selected_validation(state: Mapping[str, Any]) -> dict[str, float]:
+    """The validation metrics of the selected check of a fit. The scoring of the
+    selected weights gives the same numbers."""
+    check = state["best"]["check"]
+    chosen = next(e for e in state["history"] if e["check"] == check)
+    return {m: chosen[f"val_{m}"] for m in METRICS}
+
+
+def run(
+    config: Mapping[str, Any], run_id: str, device: str, fit_only: bool = False
+) -> Path:
     """One run, or the rest of a run that stopped (``resume.pt``). Writes
     ``run_manifest.json`` (the digests of the config, of the inputs as files and as
     loaded and of the weights as built, and the code revision of the first start; a
     run goes on only under the same digests), ``states/initial.pt`` and ``best.pt``
     (the weights that train, as built and as selected), the scores and
-    ``metrics.json``."""
+    ``metrics.json``. With ``fit_only`` (a fold of the search) the run ends after the
+    fit: no ``best.pt``, no score and no test row, and ``metrics.json`` holds the
+    fit's record with the validation metrics of the selected check."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
         raise FileExistsError(f"{run_dir} is finished; use a new --run-id")
@@ -1225,6 +1237,17 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
             start,
         )  # fmt: skip
         best, scoring = state["best"], time.monotonic()
+        if fit_only:
+            write_json(run_dir / "metrics.json", jsonable({
+                "run_id": run_id, "arm": arm, "fit_only": True,
+                "sl": {"val": selected_validation(state)},
+                "selection": {k: best[k] for k in ("check", "score", "coefficients")},
+                "history": state["history"],
+                "parameters": parameter_counts(model),
+                "resources": {"seconds": time.monotonic() - started},
+            }))  # fmt: skip
+            data.tracker.close()
+            return run_dir
         torch.save(
             {"weights": best["weights"], "config": jsonable(config),
              "check": best["check"], "coefficients": best["coefficients"]},
@@ -1324,6 +1347,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a check of the code path, not a result: two checks of this many "
         "updates, written under the task <task>_smoke",
     )  # fmt: skip
+    parser.add_argument(
+        "--fit-only", action="store_true",
+        help="end after the fit, with the validation metrics of the selected check "
+        "and no scoring step (a fold of sl-search)",
+    )  # fmt: skip
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
@@ -1336,8 +1364,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         config["stage_two"] = config["stage_two"] | {
             "steps_per_epoch": args.smoke, "max_epochs": 2,
         }  # fmt: skip
-    print(f"unified SL multitask run: {run(config, args.run_id, args.device)}",
-          flush=True)  # fmt: skip
+    run_dir = run(config, args.run_id, args.device, args.fit_only)
+    print(f"unified SL multitask run: {run_dir}", flush=True)
     return 0
 
 
