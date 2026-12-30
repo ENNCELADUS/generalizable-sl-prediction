@@ -839,6 +839,17 @@ def test_the_encoder_arm_has_no_free_gene_vector_and_reads_the_state_tokens():
     for task in (S, G):
         gene, z = model.represent(task, u[torch.tensor([7, 3])], tokens)
         assert not z[:, 0].any() and z[:, 1].any()
+    # the rank record reads the program tokens, not the mean cell token
+    wide = model.cell_state.norm.weight
+    rank = unified.representation(model, data, config)["tokens"]["effective_rank"]
+    with torch.no_grad():
+        wide.mul_(100.0)  # the mean cell token alone
+    again = unified.representation(model, data, config)["tokens"]["effective_rank"]
+    with torch.no_grad():
+        wide.div_(100.0)
+    assert 1 < rank <= 3 and again == pytest.approx(rank)
+    none = dataclasses.replace(data, real=torch.zeros(len(data.lines), dtype=bool))
+    assert "tokens" not in unified.representation(model, none, config)
     # a bulk-only line: its mean cell token alone
     bulk = dataclasses.replace(data, real=torch.arange(len(data.lines)) != 1)
     alone = embedding.line_tokens(model, bulk, lines, None, None)
@@ -853,6 +864,12 @@ def test_the_encoder_arm_has_no_free_gene_vector_and_reads_the_state_tokens():
     assert np.isfinite(scores).all() and scores.std() > 0
     assert {"mean_input", "other_line", "no_cells"} <= set(controls)
     assert all(np.isfinite(c).all() for c in controls.values())
+    # a score has no dropout and no lost source, also from a model that trains
+    model.train()
+    assert np.array_equal(
+        embedding.pair_scores(model, bulk, pairs, every, config), scores
+    )
+    assert model.training and model.gene_encoder.training
 
 
 def test_each_loss_trains_the_two_encoders_of_the_encoder_arm():

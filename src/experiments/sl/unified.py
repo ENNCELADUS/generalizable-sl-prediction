@@ -860,7 +860,8 @@ def representation(
     """``spread`` of what the tasks share: ``u`` of ``PROBE_GENES`` genes with a
     vector (a seeded draw), and ``z`` of each adapter that reads the basal input,
     for those genes in the validation lines. With cell-program tokens, ``tokens``:
-    the effective rank of a validation line's tokens, the mean over the lines."""
+    the effective rank of a validation line's program tokens, the mean over the
+    lines that have them."""
     vectors = model.gene_vectors()[:-1]
     has = vectors.ne(0).any(dim=1).nonzero().flatten().cpu()
     order = torch.randperm(
@@ -874,9 +875,12 @@ def representation(
     if not config["unified"]["basal"]:
         return out
     tokens = embedding.line_tokens(model, data, lines, None, None)
-    if model.programs:
+    # the cell-state encoder's tokens are the mean cell token, then the programs
+    first = 0 if model.cell_state is None else 1
+    if model.programs and tokens.mask[:, first].any():
         # of each line's program tokens; near 1: they are copies of one vector
-        programs = tokens.cells[:, -model.programs :].double()
+        kept = tokens.mask[:, first]
+        programs = tokens.cells[kept, first : first + model.programs].double()
         values = torch.linalg.svdvals(programs).square().cpu().numpy()
         out["tokens"] = {"effective_rank": float(np.mean(
             [spectrum_stats(v)["effective_rank"] for v in values]
