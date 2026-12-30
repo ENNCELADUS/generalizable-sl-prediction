@@ -13,7 +13,7 @@ import pytest
 import torch
 
 from src.experiments.sl import embedding, embedding_queue, unified, unified_response
-from src.model.sl_embedding import SYMMETRIC
+from src.model.sl_embedding import PLAIN, SYMMETRIC
 from src.model.sl_unified import GATE_START
 from tests.experiments.sl.test_embedding import CM_MIS, distinct_world, stage_two
 from tests.experiments.sl.test_live_encoder import live_world
@@ -40,6 +40,8 @@ ARMS = {
     "u1": arm("shared", [S, G]),
     "sym_linear": arm("shared", [S, G], head="sym_linear"),
     "sym_mlp": arm("shared", [S, G], head="sym_mlp"),
+    "decoupled_mlp": arm("shared", [S, G], head="decoupled_mlp"),
+    "decoupled_res_mlp": arm("shared", [S, G], head="decoupled_res_mlp"),
     "op": arm("operator", [S, G], tokens=None),
     "opk": arm("operator", [S, G], tokens=3),
     "u2": arm("shared", [S, G, R], "pcs"),
@@ -152,8 +154,11 @@ def test_the_queue_holds_24_strict_configs_and_each_of_72_runs_once(tmp_path):
         unified.check_arm(forked)
 
 
-@pytest.mark.parametrize("head", SYMMETRIC)
-def test_a_symmetric_head_config_is_the_default_but_for_the_head(head, tmp_path):
+HEAD_ARMS = (*SYMMETRIC, "decoupled_mlp", "decoupled_res_mlp")
+
+
+@pytest.mark.parametrize("head", HEAD_ARMS)
+def test_a_head_arm_config_is_the_default_but_for_the_head(head, tmp_path):
     path = Path(f"configs/sl/unified_u1_{head}.yaml")
     default = unified.load_config(Path("configs/sl/unified_u1.yaml"))
     config = unified.load_config(path)
@@ -182,19 +187,20 @@ def test_a_symmetric_head_config_is_the_default_but_for_the_head(head, tmp_path)
         BASE | {"model": BASE["model"] | {"pair_lookup": {"by_study": False}}},
         BASE | {"model": BASE["model"] | {"pair_channels": {"x": {}}}},
     ):
-        with pytest.raises(ValueError, match=f"unified.head {head}"):
-            unified.resolve(wrong, ARMS[head], "t", None)
+        if head in PLAIN:
+            with pytest.raises(ValueError, match=f"unified.head {head}"):
+                unified.resolve(wrong, ARMS[head], "t", None)
         unified.resolve(wrong, ARMS["u1"], "t", None)  # the default head takes them
 
 
 # ------------------------------------------------------------------- the model
 
 
-@pytest.mark.parametrize("head", SYMMETRIC)
-def test_a_symmetric_head_arm_starts_as_the_default_and_trains_every_part(head):
+@pytest.mark.parametrize("head", HEAD_ARMS)
+def test_a_head_arm_starts_as_the_default_and_trains_every_part(head):
     """The arm is the default model but for its head: one start, the head at the
     stage's learning rate, an SL gradient at the head and the backbone, and every
-    control of the basal input with no reference input."""
+    control of the basal input (a symmetric head: with no reference input)."""
     config, data, model, pairs, _ = built(head)
     default = built("u1")[2].state_dict()
     for name, value in model.state_dict().items():
@@ -212,7 +218,8 @@ def test_a_symmetric_head_arm_starts_as_the_default_and_trains_every_part(head):
     seen = grads(parts[G], model)
     assert not any(v for k, v in seen.items() if k.startswith("head."))
     line = int(data.rows["line"].iloc[0])
-    assert embedding.one_line(model, data, line, None, None).reference is None
+    reference = embedding.one_line(model, data, line, None, None).reference
+    assert (reference is None) == (head in SYMMETRIC)
     every = np.arange(len(data.rows))
     scores = embedding.pair_scores(model, data, pairs, every, config)
     controls = embedding.basal_input_controls(model, data, pairs, config, every)

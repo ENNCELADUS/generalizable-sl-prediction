@@ -1211,6 +1211,20 @@ for head in sym_linear sym_mlp; do
 done
 ```
 
+Two more arms keep the two parts of the default's head and add an MLP with one hidden layer of `model.head_hidden`.
+`decoupled_mlp` is `MLP_p(phi2(Vr)) + MLP_d(phi2(V) - phi2(Vr))` with no flag. `decoupled_res_mlp` is the default's
+head plus `MLP_d(phi2(V) - phi2(Vr))`. The last layer of `MLP_d` starts at zero. Six runs, one for each GPU, the
+runs of seed 2 after those of seed 0 (port 30838, 2026-12-30):
+
+```bash
+run() { CUDA_VISIBLE_DEVICES=$1 OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 PYTHONPATH=data/models/stack/site hpc/run.sh \
+  sl-unified "configs/sl/unified_u1_$2.yaml" --seed "$3" --run-id "unified_u1_$2_seed$3"; }
+(run 0 decoupled_mlp 0; run 0 decoupled_mlp 2) > outputs/launches/decoupled_mlp_gpu0.log 2>&1 &
+(run 1 decoupled_res_mlp 0; run 1 decoupled_res_mlp 2) > outputs/launches/decoupled_res_mlp_gpu1.log 2>&1 &
+run 2 decoupled_mlp 1 > outputs/launches/decoupled_mlp_gpu2.log 2>&1 &
+run 3 decoupled_res_mlp 1 > outputs/launches/decoupled_res_mlp_gpu3.log 2>&1 &
+```
+
 ### State-transition operator (roadmap §1.3.4)
 
 Two arms replace the pair head of `unified_u1` with an operator form (`unified.form: operator`): a gene moves the

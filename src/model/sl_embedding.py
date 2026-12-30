@@ -24,7 +24,7 @@ change with the line only through the gene-in-line features. ``p`` holds the
 pair-in-line features (``pair_in_line``; none when the model is built without them):
 what the line holds for the pair, not for each gene alone.
 
-The pair head has one of ten forms (``HEADS``; ``head`` above is ``full``):
+The pair head has one of twelve forms (``HEADS``; ``head`` above is ``full``):
 
     linear          w . [V_A + V_B ; V_A * V_B ; combinatorial]
     factorization   w . [V_A + V_B ; P V_A * P V_B ; combinatorial]
@@ -38,12 +38,23 @@ The pair head has one of ten forms (``HEADS``; ``head`` above is ``full``):
     centered_detached   the same score, with (phi2(V_A, V_B) - centre(A, B)) detached
     sym_linear      w . phi2(V_A, V_B) + b
     sym_mlp         MLP(phi2(V_A, V_B)), one hidden layer of ``head_hidden``
+    decoupled_mlp   MLP_p(phi2(Vr_A, Vr_B)) + MLP_d(phi2(V_A, V_B) - phi2(Vr_A, Vr_B))
+    decoupled_res_mlp   the decoupled score + MLP_d(phi2(V_A, V_B) - phi2(Vr_A, Vr_B))
 
 The two ``sym`` heads (``SYMMETRIC``) read ``V`` of the pair on the line alone: one
 pass of ``gene_pair``, no reference input, no ``combinatorial`` flag (the same for
 every pair of a screen, so it cancels in a ranking within the screen) and no pair
 spread term of the subgroup readout (zero with one subgroup). They take no
 ``head_film`` context input.
+
+The two ``decoupled`` forms with an MLP read the reference input as the decoupled
+head does. Each MLP has one hidden layer of ``head_hidden``, and the last layer of
+``MLP_d`` starts at zero; on the reference input ``MLP_d`` gives one constant for
+every pair. ``decoupled_mlp`` has an MLP for each part and, as the
+``sym`` heads, no flag, no pair spread term and no ``head_film`` (``PLAIN``); its
+untrained score is that of the reference input. ``decoupled_res_mlp`` is the
+decoupled head with one more term on the line part, so its untrained score is the
+decoupled head's, and its two linear layers start as that head's at the same seed.
 
 The ``decoupled`` head has two parts, each with its own weights (SL protocol §16).
 ``Vr_g`` is ``V`` of the gene on the reference input (``Line.reference``: the fit
@@ -229,11 +240,16 @@ WIDTH = VIABILITY_WIDTH
 PAIR_WIDTH = 12
 #: The forms of the pair head.
 HEADS = ("full", "linear", "factorization", "mlp", "set", "decoupled",
-         "centered", "centered_detached", "sym_linear", "sym_mlp")  # fmt: skip
+         "centered", "centered_detached", "sym_linear", "sym_mlp",
+         "decoupled_mlp", "decoupled_res_mlp")  # fmt: skip
 #: The centred forms of the pair head.
 CENTERED = ("centered", "centered_detached")
 #: The forms that read ``[V_A + V_B ; V_A * V_B]`` of the line alone.
 SYMMETRIC = ("sym_linear", "sym_mlp")
+#: The forms in two parts: they read the pair on the line and on ``Line.reference``.
+TWO_PART = ("decoupled", "decoupled_mlp", "decoupled_res_mlp")
+#: The forms that read ``phi2`` alone: no flag, no pair spread term, no ``head_film``.
+PLAIN = (*SYMMETRIC, "decoupled_mlp")
 #: How a context input and a gene-level context input enter (the module docstring).
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
@@ -540,20 +556,30 @@ def _head(form: str, hidden: int, pair: int, width: int) -> nn.Sequential:
         return nn.Sequential(nn.Linear(pair, hidden), nn.GELU(), nn.Linear(hidden, 1))
     if form == "linear":
         return nn.Sequential(nn.Linear(pair, 1))
-    if form == "decoupled":
+
+    def mlp() -> nn.Sequential:
+        return nn.Sequential(
+            nn.Linear(2 * width, hidden), nn.GELU(), nn.Linear(hidden, 1)
+        )
+
+    if form in ("decoupled", "decoupled_res_mlp"):
         # w_d: a copy of w_p on the sum and the product
         prior, part = nn.Linear(pair, 1), _zero_term(2 * width)
         with torch.no_grad():
             part.weight.copy_(prior.weight[:, : 2 * width])
-        return nn.Sequential(prior, part)
+        if form == "decoupled":
+            return nn.Sequential(prior, part)
+        # its draws are dropped: every later layer starts as in the decoupled model
+        with torch.random.fork_rng():
+            return nn.Sequential(prior, part, _zero_last(mlp()))
+    if form == "decoupled_mlp":
+        return nn.Sequential(mlp(), _zero_last(mlp()))
     if form in CENTERED:
         return nn.Sequential(nn.Linear(pair, 1), _zero_term(2 * width))
     if form == "sym_linear":
         return nn.Sequential(nn.Linear(2 * width, 1))
     if form == "sym_mlp":
-        return nn.Sequential(
-            nn.Linear(2 * width, hidden), nn.GELU(), nn.Linear(hidden, 1)
-        )
+        return mlp()
     if form == "factorization":
         return nn.Sequential(
             nn.Linear(width, hidden, bias=False), nn.Linear(width + hidden + 1, 1)
@@ -642,16 +668,16 @@ class GeneLineModel(nn.Module):
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
-            head not in ("linear", "decoupled", *CENTERED, *SYMMETRIC)
+            head not in ("linear", *TWO_PART, *CENTERED, *SYMMETRIC)
             or self.width % self.cell_heads
             or any(merge == "attention" for _, merge in context_inputs.values())
         ):
             raise ValueError(
-                "cell_readout: the linear, decoupled, centred or symmetric head, a "
+                "cell_readout: the linear, a decoupled, centred or symmetric head, a "
                 f"number of heads that divides {width}, and no context input with the "
                 "attention merge"
             )
-        if head in SYMMETRIC and any(
+        if head in PLAIN and any(
             merge == "head_film" for _, merge in context_inputs.values()
         ):
             raise ValueError(f"the {head} head: no context input with head_film")
@@ -709,7 +735,7 @@ class GeneLineModel(nn.Module):
         # V_A + V_B, V_A * V_B, the two pair spread terms of the subgroup readout, the
         # combinatorial flag
         pair = (4 if self.subgroups else 2) * self.width + 1
-        if head in SYMMETRIC:
+        if head in PLAIN:
             # then the linear head's draws, made and dropped: every other layer and
             # the encoder start as in the decoupled model of this seed
             with torch.random.fork_rng():
@@ -743,7 +769,9 @@ class GeneLineModel(nn.Module):
             nn.init.zeros_(layer.weight)
             nn.init.zeros_(layer.bias)
         # what the head's FiLM scales: the first layer's output; the linear head's input
-        filmed = pair if head in ("linear", "decoupled", *CENTERED) else head_hidden
+        filmed = head_hidden
+        if head in ("linear", "decoupled", "decoupled_res_mlp", *CENTERED):
+            filmed = pair
         outputs = {"token": self.width, "attention": self.width, "gate": self.width,
                    "film": 2 * self.width, "head_film": 2 * filmed}  # fmt: skip
         # line_token, line_gate and gene_input keep their names: the checkpoints hold
@@ -1284,6 +1312,20 @@ class GeneLineModel(nn.Module):
         v_a, v_b, cell = self.gene_pair(u_a, u_b, line, x_a, x_b)
         if form in SYMMETRIC:
             return f(torch.cat([v_a + v_b, v_a * v_b], dim=-1)).squeeze(-1)
+        if form in TWO_PART:
+            if line.reference is None:
+                raise ValueError(f"the {form} head reads Line.reference")
+
+            def absent(x: Mapping[str, Tensor] | None) -> dict[str, Tensor] | None:
+                return x and {n: torch.zeros_like(t) for n, t in x.items()}
+
+            r_a, r_b, _ = self.gene_pair(
+                u_a, u_b, line.reference, absent(x_a), absent(x_b)
+            )
+            part = torch.cat([v_a + v_b - r_a - r_b, v_a * v_b - r_a * r_b], dim=-1)
+            if form == "decoupled_mlp":
+                reference = torch.cat([r_a + r_b, r_a * r_b], dim=-1)
+                return (f[0](reference) + f[1](part)).squeeze(-1)
         flag = combinatorial.unsqueeze(-1).to(v_a.dtype)
 
         def film(t: Tensor) -> Tensor:
@@ -1305,20 +1347,13 @@ class GeneLineModel(nn.Module):
         phi = torch.cat(parts, dim=-1)
         if form == "linear":
             return f[0](film(phi)).squeeze(-1)
-        if form == "decoupled":
-            if line.reference is None:
-                raise ValueError("the decoupled head reads Line.reference")
-
-            def absent(x: Mapping[str, Tensor] | None) -> dict[str, Tensor] | None:
-                return x and {n: torch.zeros_like(t) for n, t in x.items()}
-
-            r_a, r_b, _ = self.gene_pair(
-                u_a, u_b, line.reference, absent(x_a), absent(x_b)
-            )
+        if form in TWO_PART:
             parts[:2] = [r_a + r_b, r_a * r_b]
-            part = torch.cat([v_a + v_b - r_a - r_b, v_a * v_b - r_a * r_b], dim=-1)
             prior = f[0](film(torch.cat(parts, dim=-1)))
-            return prior.squeeze(-1) + f[1](part).squeeze(-1)
+            score = prior.squeeze(-1) + f[1](part).squeeze(-1)
+            if form == "decoupled_res_mlp":
+                score = score + f[2](part).squeeze(-1)
+            return score
         if form in CENTERED:
             if line.reference is None:
                 raise ValueError("a centred head reads Line.reference")

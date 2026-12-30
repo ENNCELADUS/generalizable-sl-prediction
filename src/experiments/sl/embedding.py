@@ -376,6 +376,7 @@ from src.model.sl_embedding import (
     HEADS,
     KNOWLEDGE_FORMS,
     PAIR_WIDTH,
+    TWO_PART,
     GeneLineModel,
     Line,
     pair_in_line,
@@ -1342,7 +1343,7 @@ def one_line(
         tokens = tokens._replace(
             channels={n: t[at] for n, t in data.pair_channels.items()}
         )
-    if model.head_form in ("decoupled", *CENTERED):
+    if model.head_form in (*TWO_PART, *CENTERED):
         tokens = tokens._replace(reference=reference_line(model, data))
     return tokens
 
@@ -1380,7 +1381,7 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
         line = line._replace(
             channels={n: torch.zeros_like(t[0]) for n, t in data.pair_channels.items()}
         )
-    return line._replace(reference=line) if model.head_form == "decoupled" else line
+    return line._replace(reference=line) if model.head_form in TWO_PART else line
 
 
 def line_features(

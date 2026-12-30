@@ -70,6 +70,7 @@ from torch.nn import functional as F
 from src.model.sl_embedding import (
     STREAM,
     SYMMETRIC,
+    TWO_PART,
     GeneLineModel,
     Line,
     _apart,
@@ -80,7 +81,7 @@ from src.model.stack_encoder import SET_SIZE
 
 FORMS = ("shared", "private", "pair", "operator")
 #: The SL heads of the ``shared`` form.
-SHARED_HEADS = ("decoupled", *SYMMETRIC)
+SHARED_HEADS = (*TWO_PART, *SYMMETRIC)
 TASKS = ("sl", "ge", "response")
 #: The branches of the ``pair`` form.
 BRANCHES = ("ge", "response")

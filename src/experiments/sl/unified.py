@@ -17,7 +17,8 @@ A config names the SL model it starts from (``base``, the default
   the number of cell-program tokens that the token encoder makes
   from the cells of a line (``Data.cells`` then holds a row for each cell).
 - ``head`` (optional, the ``shared`` form): the SL head, ``decoupled`` (the head
-  without the key), ``sym_linear`` or ``sym_mlp``.
+  without the key), ``sym_linear``, ``sym_mlp``, ``decoupled_mlp`` or
+  ``decoupled_res_mlp`` (``src.model.sl_embedding``).
 - ``tasks``: the losses of the arm, of ``sl``, ``ge`` and ``response``; ``response``:
   the target space of the response loss (``pcs`` or ``hvgs``).
 - ``basal``: false for the score that reads the gene vectors alone (no encoder).
@@ -86,7 +87,7 @@ from src.experiments.sl.conditional import KEYS, write_scores
 from src.experiments.sl.embedding import SCORER, SELECT
 from src.experiments.sl.representation_audit import spectrum_stats
 from src.experiments.sl.tracking import Tracker
-from src.model.sl_embedding import ADAPTER_HIDDEN, STREAM, SYMMETRIC
+from src.model.sl_embedding import ADAPTER_HIDDEN, PLAIN, STREAM
 from src.model.sl_unified import BRANCHES, FORMS, SHARED_HEADS, TASKS, UnifiedModel
 from src.model.stack_encoder import CHECKPOINT
 
@@ -212,7 +213,7 @@ def resolve(
             cells = cells | {"subgroups": None, "components": None}
     subgroups = base["cells"].get("subgroups")
     # the score is the head alone: no pair spread term, no pair channel
-    if head in SYMMETRIC and (
+    if head in PLAIN and (
         (subgroups is not None and int(subgroups["count"]) != 1)
         or base["model"]["pair_channels"]
         or base["model"]["pair_lookup"] is not None

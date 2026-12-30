@@ -16,7 +16,9 @@ from src.model.sl_embedding import (
     HEADS,
     KNOWLEDGE_FORMS,
     PAIR_WIDTH,
+    PLAIN,
     SYMMETRIC,
+    TWO_PART,
     WIDTH,
     ContextRead,
     GeneLineModel,
@@ -272,7 +274,7 @@ def test_the_genes_input_is_the_same_for_both_orders_and_reads_a_zero_anchor():
     assert torch.allclose(forward, backward, atol=1e-5)
 
 
-@pytest.mark.parametrize("head", [h for h in HEADS if h not in SYMMETRIC])
+@pytest.mark.parametrize("head", [h for h in HEADS if h not in PLAIN])
 def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(head):
     built = model(head=head, context_inputs={"text": (4, "head_film")})
     expression, cells, mask = inputs(lines=1)
@@ -283,13 +285,13 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
 
     def read() -> Line:
         line = built.tokens(expression, cells, mask, text).one(0)
-        if head not in ("decoupled", *CENTERED):
+        if head not in (*TWO_PART, *CENTERED):
             return line
         # the reference input: one line for decoupled, a block for a centred head
         none = {"text": torch.zeros(1, 4)}
         reference = built.tokens(torch.zeros(1, EXPRESSION), inputs=none)
         return line._replace(
-            reference=reference.one(0) if head == "decoupled" else reference
+            reference=reference.one(0) if head in TWO_PART else reference
         )
 
     line = read()
@@ -310,6 +312,53 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
     film = {id(p) for p in built.line_token.parameters()}
     assert film <= {id(p) for p in built.head_parameters()}
     assert not film & {id(p) for p in built.backbone()}
+
+
+@pytest.mark.parametrize("head", ["decoupled_mlp", "decoupled_res_mlp"])
+def test_a_decoupled_head_with_an_mlp_starts_without_its_line_term(head):
+    """Every layer outside the head starts as in the decoupled model. The untrained
+    ``decoupled_res_mlp`` score is the decoupled score; the untrained
+    ``decoupled_mlp`` score is that of the reference input. A trained ``MLP_d``
+    changes the score on a line; on the reference input it adds one constant
+    (``MLP_d(0)``, its biases) to every pair."""
+    built = model(head=head, fusion="adapter", cell_readout=(16, 4))
+    other = model(head="decoupled", fusion="adapter", cell_readout=(16, 4))
+    res = head == "decoupled_res_mlp"
+    for name, value in other.state_dict().items():
+        if res or not name.startswith("head."):
+            assert torch.equal(value, built.state_dict()[name]), name
+    for net in (built, other):
+        torch.manual_seed(3)
+        torch.nn.init.normal_(net.fusion["adapter"][-1].weight, std=0.5)
+    expression, cells, mask = inputs(lines=1)
+    prior = torch.rand(1, 7).softmax(dim=1)
+    u = built.gene_vectors()
+    a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 6, 5])
+    flag = torch.tensor([True, True, False, True])
+
+    def lines(net):
+        reference = net.tokens(torch.zeros(1, EXPRESSION)).one(0)
+        line = net.tokens(expression, cells, mask, prior=prior).one(0)
+        return line._replace(reference=reference), reference._replace(
+            reference=reference
+        )
+
+    line, reference = lines(built)
+    with pytest.raises(ValueError, match="Line.reference"):
+        built.pair(u[a], u[b], flag, line._replace(reference=None))
+    first = built.pair(u[a], u[b], flag, line)
+    on_reference = built.pair(u[a], u[b], flag, reference)
+    if res:
+        assert torch.equal(first, other.pair(u[a], u[b], flag, lines(other)[0]))
+    else:
+        assert torch.equal(first, on_reference) and first.std() > 0
+        assert torch.equal(first, built.pair(u[a], u[b], ~flag, line))
+    torch.nn.init.normal_(built.head[-1][-1].weight, std=0.5)
+    trained = built.pair(u[a], u[b], flag, line)
+    assert not torch.allclose(trained, first)
+    assert torch.allclose(trained, built.pair(u[b], u[a], flag, line), atol=1e-5)
+    moved = built.pair(u[a], u[b], flag, reference) - on_reference
+    assert torch.allclose(moved, moved[0].expand(4), atol=1e-6)
 
 
 @pytest.mark.parametrize("head", SYMMETRIC)

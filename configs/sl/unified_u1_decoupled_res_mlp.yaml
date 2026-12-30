@@ -1,0 +1,19 @@
+# unified_u1 with the decoupled_res_mlp SL head: the default's head + MLP_d(phi2(V) - phi2(Vr)), one hidden layer of model.head_hidden.
+# MLP_d ends in a zero layer: the untrained model is unified_u1 at the same seed.
+# Every other setting is unified_u1's.
+# hpc/run.sh sl-unified configs/sl/unified_u1_decoupled_res_mlp.yaml --run-id unified_u1_decoupled_res_mlp_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  head: decoupled_res_mlp
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null
