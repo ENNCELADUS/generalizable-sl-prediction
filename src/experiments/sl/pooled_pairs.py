@@ -104,7 +104,9 @@ def auc_blocks(label, score, line):
 
 
 def intervals(lines, label, blocks):
-    """Paired cluster bootstrap of differences in seed-mean pooled AUROC."""
+    """Paired cluster bootstrap of differences in seed-mean pooled AUROC from the
+    first model of ``blocks``."""
+    base = next(iter(blocks.values()))
     n = int(lines.max()) + 1
     weights = np.random.default_rng(0).multinomial(n, np.full(n, 1 / n), size=2000)
     denom = (weights @ np.bincount(lines[label == 1], minlength=n)) * (
@@ -112,7 +114,7 @@ def intervals(lines, label, blocks):
     )
     ok = denom > 0
     for arm, block in blocks.items():
-        diff = block - blocks["stack_lora"]
+        diff = block - base
         values = ((weights[ok] @ diff) * weights[ok]).sum(axis=1) / denom[ok]
         low, high = np.quantile(values, [0.025, 0.975])
         yield dict(
@@ -142,7 +144,10 @@ def aligned(path, held):
     return values
 
 
-def run(root, out):
+def run(root, out, unified=()):
+    """Score the 11 embedding models, or the named arms of the unified study."""
+    kind = "unified" if unified else "embedding"
+    arms = {arm: arm for arm in unified} or ARMS
     start = datetime.now(timezone.utc).isoformat()
     source = root / "arm_diagnostics/arm_diagnostics/stack_lora_seed0/rows.parquet"
     if (
@@ -203,19 +208,19 @@ def run(root, out):
     results = []
     sources = []
     blocks = {key: {} for key in partitions}
-    for arm in ARMS:
+    for arm in arms:
         for seed in range(3):
             rid = (
                 f"cm_mis_seed{seed}_trial17"
                 if arm == "stack_lora"
                 else f"{arm}_seed{seed}"
             )
-            folder = root / "embedding" / rid
+            folder = root / kind / rid
             m = json.loads((folder / "metrics.json").read_text())
             cfg = json.loads((folder / "run_config.json").read_text())["config"]
             if (
                 m["run_id"] != rid
-                or m["validation_only"]
+                or m.get("validation_only")
                 or cfg["seed"] != seed
                 or m["provenance"]["split_sha256"] != SPLIT_SHA
                 or not cfg["bulk_training_lines"]
@@ -258,7 +263,7 @@ def run(root, out):
             rows_sha256=ROWS_SHA,
             split_sha256=SPLIT_SHA,
             counts=counts,
-            models=ARMS,
+            models=arms,
             sources=sources,
             observations_sha256=digest(out / "observations.parquet"),
         ),
@@ -269,5 +274,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("outputs/sl"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--unified",
+        nargs="+",
+        default=(),
+        metavar="ARM",
+        help="score these arms of the unified study; the first is the reference",
+    )
     args = parser.parse_args()
-    run(args.root, args.out)
+    run(args.root, args.out, args.unified)
