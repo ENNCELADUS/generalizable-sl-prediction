@@ -48,13 +48,15 @@ spread term of the subgroup readout (zero with one subgroup). They take no
 ``head_film`` context input.
 
 The two ``decoupled`` forms with an MLP read the reference input as the decoupled
-head does. Each MLP has one hidden layer of ``head_hidden``, and the last layer of
-``MLP_d`` starts at zero; on the reference input ``MLP_d`` gives one constant for
-every pair. ``decoupled_mlp`` has an MLP for each part and, as the
-``sym`` heads, no flag, no pair spread term and no ``head_film`` (``PLAIN``); its
-untrained score is that of the reference input. ``decoupled_res_mlp`` is the
-decoupled head with one more term on the line part, so its untrained score is the
-decoupled head's, and its two linear layers start as that head's at the same seed.
+head does. Each MLP has one hidden layer of ``head_hidden``; on the reference input
+``MLP_d`` gives one constant for every pair. ``decoupled_mlp`` has an MLP for each
+part and, as the ``sym`` heads, no flag, no pair spread term and no ``head_film``
+(``PLAIN``). Its ``MLP_d`` has no zero layer: it is the only path from the SL loss to
+``V`` on the line, and with a zero last layer that path has no gradient at the start
+and the line part stays near zero (the runs of 2026-12-30 at commit 9611d3c3).
+``decoupled_res_mlp`` is the decoupled head with one more term on the line part,
+whose last layer starts at zero: its untrained score is the decoupled head's, and
+its two linear layers start as that head's at the same seed.
 
 The ``decoupled`` head has two parts, each with its own weights (SL protocol §16).
 ``Vr_g`` is ``V`` of the gene on the reference input (``Line.reference``: the fit
@@ -573,7 +575,7 @@ def _head(form: str, hidden: int, pair: int, width: int) -> nn.Sequential:
         with torch.random.fork_rng():
             return nn.Sequential(prior, part, _zero_last(mlp()))
     if form == "decoupled_mlp":
-        return nn.Sequential(mlp(), _zero_last(mlp()))
+        return nn.Sequential(mlp(), mlp())
     if form in CENTERED:
         return nn.Sequential(nn.Linear(pair, 1), _zero_term(2 * width))
     if form == "sym_linear":

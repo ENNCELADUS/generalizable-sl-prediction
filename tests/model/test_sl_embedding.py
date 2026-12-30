@@ -317,10 +317,11 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
 @pytest.mark.parametrize("head", ["decoupled_mlp", "decoupled_res_mlp"])
 def test_a_decoupled_head_with_an_mlp_starts_without_its_line_term(head):
     """Every layer outside the head starts as in the decoupled model. The untrained
-    ``decoupled_res_mlp`` score is the decoupled score; the untrained
-    ``decoupled_mlp`` score is that of the reference input. A trained ``MLP_d``
-    changes the score on a line; on the reference input it adds one constant
-    (``MLP_d(0)``, its biases) to every pair."""
+    ``decoupled_res_mlp`` score is the decoupled score. The untrained
+    ``decoupled_mlp`` score reads the line: its ``MLP_d`` has no zero layer, or the
+    SL loss would have no gradient at ``V`` of the line. Another ``MLP_d`` changes the
+    score on a line; on the reference input it adds one constant (``MLP_d(0)``, its
+    biases) to every pair."""
     built = model(head=head, fusion="adapter", cell_readout=(16, 4))
     other = model(head="decoupled", fusion="adapter", cell_readout=(16, 4))
     res = head == "decoupled_res_mlp"
@@ -351,7 +352,8 @@ def test_a_decoupled_head_with_an_mlp_starts_without_its_line_term(head):
     if res:
         assert torch.equal(first, other.pair(u[a], u[b], flag, lines(other)[0]))
     else:
-        assert torch.equal(first, on_reference) and first.std() > 0
+        assert built.head[1][-1].weight.ne(0).any()
+        assert not torch.allclose(first, on_reference)
         assert torch.equal(first, built.pair(u[a], u[b], ~flag, line))
     torch.nn.init.normal_(built.head[-1][-1].weight, std=0.5)
     trained = built.pair(u[a], u[b], flag, line)
