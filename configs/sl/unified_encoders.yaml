@@ -1,0 +1,20 @@
+# The token encoders of the unified transformer backbone (roadmap §1.3.5).
+# unified_u1 with the gene encoder of tokens (no free deviation) and the cell-state
+# encoder: the mean cell token and 8 program tokens.
+# hpc/run.sh sl-unified configs/sl/unified_encoders.yaml --run-id unified_encoders_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  gene_tokens: true
+  programs: 8
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

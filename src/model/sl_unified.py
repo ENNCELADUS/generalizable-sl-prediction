@@ -52,6 +52,15 @@ cells of a line are read by ``SetBlock``s in sets of ``SET_SIZE``: one block of
 self-attention over the cell tokens, then K learned queries read them, and the
 state is the mean of the K tokens over the sets (each with the weight of its cells).
 
+The ``shared`` form can take the token encoders of the unified transformer backbone
+(``src/model/token_encoders.py``; design:
+``docs/specs/2026-12-30-unified-transformer-backbone-design.md``, local). With
+``gene_tokens`` the gene vector is the output of a stack at a gene token that reads
+the tokens of the gene's sources, and there is no free deviation. With ``programs``
+(K) the line's tokens are the token of its mean cell and K program tokens that read
+the cells less their mean; a bulk-only line has its mean cell token alone. The
+default's query and adapter read these tokens.
+
 A gene without a vector has a zero ``u`` and a zero ``z`` and ``v_t`` (the mask is
 applied after each adapter, so no bias of an adapter reaches it). Every score is the
 same for (A, B) and (B, A). Each module of this file starts from a stream of its own
@@ -70,6 +79,7 @@ from torch.nn import functional as F
 from src.model.sl_embedding import (
     STREAM,
     SYMMETRIC,
+    TOKEN_FORMS,
     TWO_PART,
     GeneLineModel,
     Line,
@@ -78,6 +88,7 @@ from src.model.sl_embedding import (
     _mlp,
 )
 from src.model.stack_encoder import SET_SIZE
+from src.model.token_encoders import CellStateEncoder, GeneTokenEncoder
 
 FORMS = ("shared", "private", "pair", "operator")
 #: The SL heads of the ``shared`` form.
@@ -98,6 +109,7 @@ PARTS = {
     "branch_response": 16, "correction_ge": 17, "correction_response": 18,
     "gate_ge": 19, "gate_response": 20, "response": 21,
     "operator": 24, "cell_token": 25, "cell_block": 26, "pool": 27, "queries": 28,
+    "gene_tokens": 29, "cell_state": 30,
 }  # fmt: skip
 
 
@@ -156,7 +168,10 @@ class UnifiedModel(GeneLineModel):
     this class's modules. ``private``: the tasks with a private adapter (the
     ``private`` form). ``branches``, ``gate``, ``detach``: of the ``pair`` form.
     ``tokens``: of the ``operator`` form, the number of cell-program tokens (0: the
-    state is the line's own tokens). ``response``: None, or the number of outputs of
+    state is the line's own tokens). ``gene_tokens``, ``programs``: of the ``shared``
+    form, the gene encoder of tokens and the number of program tokens of the
+    cell-state encoder (0: the line's own tokens). ``response``: None, or the number
+    of outputs of
     the response decoder and the number of source groups. The other arguments are
     ``GeneLineModel``'s: the adapter fusion, and the ``decoupled`` head (the
     ``linear`` head for the ``pair`` form, whose one layer is ``s0``; one of
@@ -173,6 +188,8 @@ class UnifiedModel(GeneLineModel):
         gate: bool = False,
         detach: bool = False,
         tokens: int = 0,
+        gene_tokens: bool = False,
+        programs: int = 0,
         response: tuple[int, int] | None = None,
         **kwargs,
     ) -> None:
@@ -199,13 +216,17 @@ class UnifiedModel(GeneLineModel):
         operator = form == "operator"
         if (tokens and not operator) or (operator and self.readout_form != "mlp"):
             raise ValueError("tokens: of the operator form, which has the mlp readout")
+        if (gene_tokens or programs) and form != "shared":
+            raise ValueError("gene_tokens and programs: of the shared form")
+        if gene_tokens and self.knowledge_form in TOKEN_FORMS:
+            raise ValueError("gene_tokens: no knowledge context that reads tokens")
         width = self.width
 
         def apart(name: str, build) -> nn.Module:
             return _apart(seed + STREAM * PARTS[name], build)
 
         #: the number of cell-program tokens (0: the line's own tokens)
-        self.programs = int(tokens)
+        self.programs = int(tokens or programs)
         #: the part of the operator form's score that ``head_score`` gives
         self.part = "epistasis"
         self.queries = self.operator_gate = self.score_scale = None
@@ -228,6 +249,24 @@ class UnifiedModel(GeneLineModel):
             self.queries = apart(
                 "queries", lambda: nn.Parameter(0.02 * torch.randn(tokens, width))
             )
+
+        self.cell_state = None
+        if programs:
+            cell_dim = self.cell_token[0].weight.shape[0]
+            # the encoder has the cell token map: the model's own is not read
+            self.cell_token = nn.Identity()
+            self.cell_state = apart(
+                "cell_state", lambda: CellStateEncoder(cell_dim, width, programs)
+            )
+        if gene_tokens:
+            dims = {
+                name: getattr(self, f"vectors_{name}").shape[1]
+                for name in self.source_names
+            }
+            self.gene_encoder = apart(
+                "gene_tokens", lambda: GeneTokenEncoder(dims, width)
+            )
+            self.deviation = None
 
         self.form, self.gated, self.detached = form, bool(gate), bool(detach)
         self.branches = tuple(t for t in BRANCHES if t in branches)
@@ -280,7 +319,23 @@ class UnifiedModel(GeneLineModel):
             *self.gate.parameters(),
         ]
 
-    def tokens(self, expression, cells=None, mask=None, *args, **kwargs) -> Line:
+    def gene_vectors(self) -> Tensor:
+        if self.deviation is None:  # the gene encoder of tokens: no free deviation
+            return self.source_vectors()
+        return super().gene_vectors()
+
+    def tokens(
+        self, expression, cells=None, mask=None, *args, real=None, **kwargs
+    ) -> Line:
+        if self.cell_state is not None:
+            line = super().tokens(expression, None, None, *args, **kwargs)
+            if cells is None:
+                return line
+            tokens, keep = self.cell_state(cells, mask, real)
+            if line.cells is not None:  # the tokens of the context inputs
+                tokens = torch.cat([tokens, line.cells], dim=1)
+                keep = torch.cat([keep, line.mask], dim=1)
+            return line._replace(cells=tokens, mask=keep)
         line = super().tokens(expression, cells, mask, *args, **kwargs)
         if not self.programs or line.cells is None:
             return line

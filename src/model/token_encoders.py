@@ -1,0 +1,115 @@
+"""The two token encoders of the unified transformer backbone (design:
+``docs/specs/2026-12-30-unified-transformer-backbone-design.md``, local). Each is a
+stack of standard pre-norm transformer layers (``x_transformers.Encoder``) with
+QK-norm, RMSNorm, a final norm and dropout.
+
+``GeneTokenEncoder``: a gene is a gene token and one token for each of its sources;
+the stack's output at the gene token is the gene vector.
+
+``CellStateEncoder``: a line is the token of its mean cell and K program tokens, the
+outputs of K learned tokens that read each other and the cells less their mean.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F
+from x_transformers import Encoder
+
+HEADS, DROPOUT = 4, 0.1
+GENE_LAYERS, CELL_LAYERS = 2, 2
+#: The rate at which a gene with two or more sources loses one in a training step.
+MOD_DROP = 0.15
+
+
+def stack(width: int, depth: int, **more) -> Encoder:
+    return Encoder(
+        dim=width, depth=depth, heads=HEADS, attn_dim_head=width // HEADS,
+        attn_qk_norm=True, use_rmsnorm=True, attn_dropout=DROPOUT,
+        ff_dropout=DROPOUT, **more,
+    )  # fmt: skip
+
+
+def mod_drop(present: Tensor, rate: float) -> Tensor:
+    """``present`` (genes, sources; bool) after each gene with two or more sources
+    loses one of them, each as likely, at ``rate``. No gene loses its last source."""
+    lose = (present.sum(dim=1) > 1) & (
+        torch.rand(len(present), device=present.device) < rate
+    )
+    draws = torch.rand(present.shape, device=present.device)
+    pick = draws.masked_fill(~present, -1.0).argmax(dim=1)
+    return present & ~(F.one_hot(pick, present.shape[1]).bool() & lose[:, None])
+
+
+class GeneTokenEncoder(nn.Module):
+    """``GeneEncoder``'s call with a stack in place of the sum: the token of source
+    ``m`` is ``W_m RMSNorm(x_m)`` plus a type embedding, an absent source is masked,
+    and the output is the stack's at the gene token; zero for a gene without a
+    source. No per-gene parameter."""
+
+    def __init__(self, source_dims: Mapping[str, int], width: int) -> None:
+        super().__init__()
+        self.width = width
+        self.projections = nn.ModuleDict(
+            {
+                name: nn.Sequential(nn.RMSNorm(dim), nn.Linear(dim, width))
+                for name, dim in source_dims.items()
+            }
+        )
+        # row 0: the gene token; then the type of each source
+        self.kind = nn.Parameter(0.02 * torch.randn(len(source_dims) + 1, width))
+        self.stack = stack(width, GENE_LAYERS)
+
+    def forward(
+        self, vectors: Mapping[str, Tensor], present: Mapping[str, Tensor]
+    ) -> Tensor:
+        tokens = torch.stack(
+            [layer(vectors[name]) for name, layer in self.projections.items()], dim=1
+        )
+        has = torch.stack([present[name] for name in self.projections], dim=1)
+        some = has.any(dim=1)
+        if self.training:
+            has = mod_drop(has, MOD_DROP)
+        gene = self.kind[0].expand(len(tokens), 1, -1)
+        out = self.stack(
+            torch.cat([gene, tokens + self.kind[1:]], dim=1),
+            mask=torch.cat([torch.ones_like(has[:, :1]), has], dim=1),
+        )[:, 0]
+        return out * some.unsqueeze(-1).to(out.dtype)
+
+
+class CellStateEncoder(nn.Module):
+    """The line tokens of a block of lines: the mean cell token, then ``programs``
+    program tokens."""
+
+    def __init__(self, cell_dim: int, width: int, programs: int) -> None:
+        super().__init__()
+        self.project = nn.Sequential(nn.RMSNorm(cell_dim), nn.Linear(cell_dim, width))
+        self.norm = nn.RMSNorm(width)
+        self.latents = nn.Parameter(torch.randn(programs, width))
+        self.stack = stack(width, CELL_LAYERS, cross_attend=True)
+
+    def forward(
+        self, cells: Tensor, mask: Tensor, real: Tensor | None = None
+    ) -> tuple[Tensor, Tensor]:
+        """The tokens (lines, 1 + programs, width) and their mask of the padded
+        ``cells`` (lines, k, cell_dim) where ``mask`` (lines, k) is true. A line
+        without cells has no token; a line that is not ``real`` (lines, bool: its
+        cells are pseudo-cells of one bulk profile) has its mean token alone. A
+        masked token is zero."""
+        y = self.project(cells.float())
+        there = mask.unsqueeze(-1).to(y.dtype)
+        mean = (y * there).sum(dim=1) / there.sum(dim=1).clamp_min(1)
+        # the programs read the spread alone: the mean token holds the common part
+        spread = (y - mean.unsqueeze(1)) * there
+        programs = self.stack(
+            self.latents.expand(len(y), -1, -1), context=spread, context_mask=mask
+        )
+        some = mask.any(dim=1)
+        own = some if real is None else some & real
+        keep = torch.cat([some[:, None], own[:, None].expand(-1, len(self.latents))], 1)
+        tokens = torch.cat([self.norm(mean).unsqueeze(1), programs], dim=1)
+        return tokens * keep.unsqueeze(-1).to(tokens.dtype), keep
