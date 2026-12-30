@@ -1239,6 +1239,20 @@ The twelve runs of §1.3.3 and §1.3.4, one for each GPU, a seed at a time (port
   > outputs/launches/operator_and_symmetric_heads_f543877b.log 2>&1 < /dev/null &)
 ```
 
+The diagnostics of these runs (`src.experiments.sl.unified_diagnostics`) read and patch the selected weights of the
+five runs of a seed with nnsight. They train no model and score the validation rows only. One call takes one GPU and
+about 60 GiB of its memory. The token arm has other inputs, so it comes after the four runs that share one load of
+the data. Each run gets `<out>/<run>.json`, and the runs of the shared form `<out>/swap.json`.
+
+```bash
+for s in 0 1 2; do (CUDA_VISIBLE_DEVICES=$s PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh \
+  sl-unified-diagnostics --out outputs/sl/unified_diagnostics/seed$s \
+  outputs/sl/unified/unified_u1_seed$s outputs/sl/unified/unified_u1_sym_linear_seed$s \
+  outputs/sl/unified/unified_u1_sym_mlp_seed$s outputs/sl/unified/unified_operator_seed$s \
+  outputs/sl/unified/unified_operator_tokens_seed$s \
+  > outputs/launches/unified_diagnostics_seed$s.log 2>&1 < /dev/null &); done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The

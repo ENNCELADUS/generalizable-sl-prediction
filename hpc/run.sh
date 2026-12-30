@@ -19,6 +19,7 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda] [--seed N] [--keep-states]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU; --keep-states: also the model as built, after stage one and the best whole-model state)
        hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--seed N] CONFIG...   (sl-embedding and sl-unified runs, one per listed GPU, run id <config stem>_seed<N>)
        hpc/run.sh sl-unified CONFIG --run-id ID [--device cuda] [--seed N] [--smoke UPDATES]   (one run of the unified SL multitask study: SL, GeneEffect and the response from the first update, one GPU, into outputs/sl/unified/<id>/; a run that stopped goes on from its resume.pt)
+       hpc/run.sh sl-unified-diagnostics RUN_DIR... --out DIR [--gradient-steps N]   (reads and patches of the selected weights of finished unified runs of one seed with nnsight, validation rows only, one GPU)
        hpc/run.sh sl-unified-response CONFIG --out DIR   (CPU: the response targets of the unified study for the SL model of CONFIG, written once)
        hpc/run.sh sl-search CONFIG --gpus 0,1,2,3 --trials N   (one worker of an Optuna search of the SL model's hyperparameters, a cross-validation over lines with the folds of the config, the folds of a trial at once, one GPU for a run; study outputs/sl/search/<config stem>)
        hpc/run.sh sl-loss-search CONFIG --gpus 0,1,2,3   (one worker of the SL loss comparison: fixed-split Optuna studies of three losses and two controls at three seeds, validation-only runs, then the test scoring of the chosen checkpoints and the report; study outputs/sl/loss_search/<config stem>)
@@ -108,6 +109,7 @@ case "$command" in
   sl-embedding) exec "$python_bin" -m src.experiments.sl.embedding "$@" ;;
   sl-embedding-queue) exec "$python_bin" -m src.experiments.sl.embedding_queue "$@" ;;
   sl-unified) exec "$python_bin" -m src.experiments.sl.unified "$@" ;;
+  sl-unified-diagnostics) exec "$python_bin" -m src.experiments.sl.unified_diagnostics "$@" ;;
   sl-unified-response) exec "$python_bin" -m src.experiments.sl.unified_response "$@" ;;
   sl-search) exec "$python_bin" -m src.experiments.sl.search "$@" ;;
   sl-loss-search) exec "$python_bin" -m src.experiments.sl.loss_search "$@" ;;
