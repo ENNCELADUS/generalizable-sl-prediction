@@ -1301,7 +1301,9 @@ one fit on the fixed SL split (`folds: 1`), scored on the validation lines, so a
 (a worker runs `--trials` trials; more workers on the same study share its journal). `results.md` of a study has
 each trial, the trained weights of its model, and the mean of the trials at each choice of a name; `best.yaml` has
 the best trial's values as a config that `sl-unified` runs (with `best_base.yaml`). A trial's run ends after its fit
-(`sl-unified --fit-only`): the selected check has the validation metrics, and the run writes no score and reads no test line. A person chooses the sizes from the table and writes them into the three configs (the
+(`sl-unified --fit-only`): the selected check has the validation metrics, and the run writes no score and reads no test line. The baseline study starts from three sizes: the base's and the next two best of the stopped 5-fold study
+(`outputs/sl/search/search_encoders`, trials 6 and 3), put in the new journal with `study.enqueue_trial` before
+the worker starts. A person chooses the sizes from the table and writes them into the three configs (the
 contrast arm takes the baseline's).
 
 ```bash
