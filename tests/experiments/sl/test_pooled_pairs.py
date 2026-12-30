@@ -3,7 +3,13 @@ import pandas as pd
 import pytest
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from src.experiments.sl.pooled_pairs import aligned, auc_blocks, benchmark, pooled
+from src.experiments.sl.pooled_pairs import (
+    aligned,
+    auc_blocks,
+    benchmark,
+    pooled,
+    screens,
+)
 
 
 def test_pools_retain_line_and_screen_observations(tmp_path):
@@ -22,10 +28,14 @@ def test_pools_retain_line_and_screen_observations(tmp_path):
     )
     rows["condition"] = "genetic"
     rows["design"] = "combinatorial"
+    rows["list_id"] = rows.model_id
     h = benchmark(rows)
     assert h.study_seen.tolist() == [True, False, False, False, False, False]
     assert h.study_new.tolist() == [False, True, True, True, True, False]
     assert h.global_new.tolist() == [False, False, True, True, True, False]
+    # Only line "y" holds both classes among the pairs that are new in their study.
+    new = np.flatnonzero(h.study_new)
+    assert [rows.tolist() for rows in screens(h, new).values()] == [[1, 2]]
     path = tmp_path / "scores.parquet"
     scores = h.assign(score=[0, 1, 2, 3, 4, 5])
     scores.iloc[::-1].to_parquet(path)

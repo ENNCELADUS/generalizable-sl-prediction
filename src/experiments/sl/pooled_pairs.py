@@ -127,6 +127,16 @@ def intervals(lines, label, blocks):
         )
 
 
+def screens(held, idx):
+    """Rows of each screen of a pool that holds both classes there, by screen key."""
+    part = held.iloc[idx]
+    return {
+        key: idx[rows]
+        for key, rows in part.groupby(LIST_KEYS).indices.items()
+        if part.label.iloc[rows].nunique() == 2
+    }
+
+
 def aligned(path, held):
     scores = pd.read_parquet(
         path,
@@ -205,7 +215,9 @@ def run(root, out, unified=()):
         LIST_KEYS + ["study_seen", "study_new", "global_seen", "global_new"]
     ).label.agg(["size", "sum"]).to_csv(out / "screen_counts.csv")
     y = held.label.to_numpy()
+    lists = {key: screens(held, idx) for key, idx in partitions.items()}
     results = []
+    within = []
     sources = []
     blocks = {key: {} for key in partitions}
     for arm in arms:
@@ -239,9 +251,24 @@ def run(root, out, unified=()):
                 lines = pd.factorize(held.model_id.iloc[idx])[0]
                 wins = auc_blocks(y[idx], pred[idx], lines)
                 blocks[key][arm] = blocks[key].get(arm, 0) + wins / 3
+                # The same metrics with no comparison between screens.
+                for screen, rows in lists[key].items():
+                    within.append(
+                        dict(
+                            side=side_name,
+                            pool=pool,
+                            arm=arm,
+                            seed=seed,
+                            **dict(zip(LIST_KEYS, screen)),
+                            rows=len(rows),
+                            positives=y[rows].sum(),
+                            **pooled(y[rows], pred[rows]),
+                        )
+                    )
             print(rid, flush=True)
     scores = pd.DataFrame(results)
     scores.to_csv(out / "seeds.csv", index=False)
+    pd.DataFrame(within).to_csv(out / "screens.csv", index=False)
     groups = scores.groupby(["side", "pool", "arm"])[VALUES]
     groups.mean().join(groups.std().add_suffix("_sd")).to_csv(out / "scores.csv")
     contrasts = []
