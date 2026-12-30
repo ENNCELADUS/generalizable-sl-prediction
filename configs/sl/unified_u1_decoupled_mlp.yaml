@@ -1,5 +1,5 @@
 # unified_u1 with the decoupled_mlp SL head: MLP_p(phi2(Vr)) + MLP_d(phi2(V) - phi2(Vr)), one hidden layer of model.head_hidden each.
-# An MLP for each part of the default's head, no combinatorial flag, no zero layer.
+# An MLP for each part of the default's head, no combinatorial flag; MLP_d ends in a zero layer.
 # Every other setting is unified_u1's.
 # hpc/run.sh sl-unified configs/sl/unified_u1_decoupled_mlp.yaml --run-id unified_u1_decoupled_mlp_seed0
 kind: sl_unified
