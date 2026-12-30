@@ -97,10 +97,6 @@ the four-metric mean. Record line coverage, prevalence and the largest line shar
 For paired AUROC differences from the default, resample whole lines 2,000 times
 with replacement and recompute pooled AUROC, including comparisons between lines.
 Discard draws missing either class and report the number retained.
-The scorer also writes the same metrics for the rows of each pool inside each screen
-with both classes (`screens.csv`). These hold no comparison between screens. With
-`--unified ARM...` it reads runs of the unified study; the first arm is the reference
-of the paired differences.
 
 Large screens can dominate. Score scales can differ across screens. Pooled
 performance alone cannot establish cell-line specificity. Never use Table II
@@ -268,5 +264,5 @@ default from 2026-12-15).
   0.5513 on all 20 test lines (normalized AUPRC 0.3054, AUROC 0.8274, Recall@10% 0.5655, NDCG@10% 0.5071) and 0.6954
   on the 3 test lines without measured GeneEffect (normalized AUPRC 0.5008, AUROC 0.9262, Recall@10% 0.6791, NDCG@10%
   0.6758). Matched minus mean basal input lift is +0.0575 on validation, +0.0204 on all 20 test lines and +0.0514 on
-  the 3 test lines without measured GeneEffect. The record is in `results/sl_unified_20261218/` (72-run unified study).
-  The pooled Table II scores of `unified_u1` are in `results/sl_unified_pooled_pairs_20261230/`.
+  the 3 test lines without measured GeneEffect. The record is in `results/sl_unified_20261218/` (72-run unified study;
+  pooled Table II pair-exposure scoring for `unified_u1` is pending on the H20).

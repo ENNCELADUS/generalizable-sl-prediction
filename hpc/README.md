@@ -1501,19 +1501,8 @@ OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.p
 ```
 
 Check `manifest.json` for completion. The run writes the observation masks,
-coverage by pool and screen, seed scores, means, sample SDs, paired AUROC
-intervals and the scores inside each screen with both classes (`screens.csv`).
-See [pool definitions](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
-
-To score arms of the unified study, name them. The run reads
-`unified/<arm>_seed{0,1,2}/scores/embedding.parquet`; the first arm is the reference
-of the paired AUROC differences. It takes less than one minute for two arms.
-
-```bash
-OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.pooled_pairs \
-    --root outputs/sl --out outputs/sl/pooled_pairs/unified_decoupled_mlp \
-    --unified unified_u1 unified_u1_decoupled_mlp
-```
+coverage by pool and screen, seed scores, means, sample SDs and paired AUROC
+intervals. See [pool definitions](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
 
 ### Deferred pair-holdout feasibility study
 
