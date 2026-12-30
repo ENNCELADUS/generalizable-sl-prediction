@@ -1062,6 +1062,9 @@ def test_the_state_operator_gives_the_gene_vector_plus_the_change_of_the_state()
     assert record["state_change"]["0.5"] > 0
     assert set(record["head_input"]) == {"sum", "pair"}
     model.train()
+    # the two passes have a dropout draw each: no gene is still no change
+    change = model.transition.change(u[genes], tokens.cells, tokens.mask)
+    assert not change[:, 0].any() and change[:, 1].any()
     generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
     batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
     for task in (S, G):
@@ -1080,7 +1083,8 @@ def test_the_evaluation_of_an_encoder_arm_writes_the_score_without_the_pair_term
     tmp_path,
 ):
     config, data, model, pairs, _ = built("con", max_epochs=1)
-    unified.fit(model, data, pairs, config, None)
+    state = unified.fit(model, data, pairs, config, None)
+    assert all(set(e["sizes"]) == {"tokens", "head_input"} for e in state["history"])
     scored = unified.evaluate(model, data, pairs, config, None, tmp_path, None)
     files = {p.stem for p in (tmp_path / "scores").glob("*.parquet")}
     assert {"embedding", "embedding_no_pair_term", "embedding_no_cells"} <= files

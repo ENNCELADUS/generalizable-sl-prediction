@@ -1277,8 +1277,8 @@ Its SL head has a flag input of zero. `unified_encoders_contrast` (`unified.cont
 the head over a fixed panel of 512 genes. `unified_encoders_operator` (`unified.encoders.operator_layers`) has an
 operator on the state tokens in the place of the read and the adapter. Like `unified_operator_tokens`, each loads a
 row for each cell. Their GPU memory and run time are not measured. A run writes `scores/embedding_no_pair_term.parquet`
-and, in `metrics.json` under `representation`, `tokens` (effective rank and cosine of the program tokens),
-`head_input` and, for the operator, `state_change`.
+and, in `metrics.json` under `representation` and under `sizes` of each check of `history`, `tokens` (effective
+rank and cosine of the program tokens), `head_input` and, for the operator, `state_change`.
 
 The encoders need `x-transformers` (2.35.31 in `uv.lock`). `.venv-tx1` reads the packages of `.venv`, so install it
 without its dependencies, then install only those that the import reports as missing (`assoc-scan`,
@@ -1292,7 +1292,7 @@ UV_HTTP_TIMEOUT=300 uv pip install --python .venv-tx1/bin/python --no-deps x-tra
 The size search comes first: one study for the baseline and one for the operator arm, 24 trials of 5 folds each
 (a worker runs `--trials` trials; more workers on the same study share its journal). `results.md` of a study has
 each trial, the trained weights of its model, and the mean of the trials at each choice of a name; `best.yaml` has
-the best trial's values. A person chooses the sizes from the table and writes them into the three configs (the
+the best trial's values as a config that `sl-unified` runs (with `best_base.yaml`). A person chooses the sizes from the table and writes them into the three configs (the
 contrast arm takes the baseline's).
 
 ```bash
@@ -1501,8 +1501,19 @@ OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.p
 ```
 
 Check `manifest.json` for completion. The run writes the observation masks,
-coverage by pool and screen, seed scores, means, sample SDs and paired AUROC
-intervals. See [pool definitions](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
+coverage by pool and screen, seed scores, means, sample SDs, paired AUROC
+intervals and the scores inside each screen with both classes (`screens.csv`).
+See [pool definitions](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
+
+To score arms of the unified study, name them. The run reads
+`unified/<arm>_seed{0,1,2}/scores/embedding.parquet`; the first arm is the reference
+of the paired AUROC differences. It takes less than one minute for two arms.
+
+```bash
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.pooled_pairs \
+    --root outputs/sl --out outputs/sl/pooled_pairs/unified_decoupled_mlp \
+    --unified unified_u1 unified_u1_decoupled_mlp
+```
 
 ### Deferred pair-holdout feasibility study
 

@@ -144,7 +144,7 @@ class StateOperator(nn.Module):
         """The change of the state (lines, genes, k, width) that each gene of ``p``
         (genes, width) causes in each line of ``state`` (lines, k, width) where
         ``mask`` (lines, k) is true. A zero ``p`` (no gene) is not read: its pass is
-        the pass without a gene."""
+        the pass without a gene, and its change is zero."""
         lines, k, width = state.shape
         genes = len(p)
         # a line without a state token reads one zero token: its change is not used
@@ -156,14 +156,17 @@ class StateOperator(nn.Module):
         tokens = torch.stack(
             [self.none.expand(lines * genes, -1), p.repeat(lines, 1)], dim=1
         )
-        present = p.ne(0).any(dim=-1).repeat(lines)
+        has = p.ne(0).any(dim=-1)
+        present = has.repeat(lines)
         after = self.stack(
             each,
             context=tokens,
             mask=seen[:, None].expand(-1, genes, -1).reshape(-1, k),
             context_mask=torch.stack([torch.ones_like(present), present], dim=1),
         )
-        return after.view(lines, genes, k, width) - control[:, None]
+        # in training the two passes have a dropout draw each: zero by the mask
+        change = after.view(lines, genes, k, width) - control[:, None]
+        return change * has[None, :, None, None]
 
     def forward(self, p: Tensor, state: Tensor, mask: Tensor) -> Tensor:
         """``V`` (lines, genes, width); ``p`` in a line without a state token."""

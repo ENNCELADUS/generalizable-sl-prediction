@@ -229,7 +229,10 @@ def test_a_study_of_a_unified_config_changes_the_arm_and_its_base(tmp_path: Path
             s[0]["gene_layers"] == trial.params["unified.encoders.gene_layers"]
             for s in sizes
         )
-    best = yaml.safe_load((root / "best.yaml").read_text())
+    # the best trial on the base's own split, as a config that sl-unified loads
+    best = unified.load_config(root / "best.yaml")
+    assert best["split"] == base["split"]
+    assert best["model"]["width"] == study.best_params["model.width"]
     assert (
         best["unified"]["encoders"]["operator_layers"]
         == study.best_params["unified.encoders.operator_layers"]

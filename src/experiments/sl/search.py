@@ -30,7 +30,8 @@ storage; every worker of the study reads and writes it), ``fold<k>_split.json``,
 the trained weights of its model, and the mean of the trials at each choice of a
 name) and
 ``best.yaml`` (the base config with the best trial's values, on the base's own
-split; of a unified base, its SL base config with the arm under ``unified``), both
+split; of a unified base, the unified config and its SL base config
+``best_base.yaml``), both
 written again after each trial. The base config's own values are the
 first trial. One process is one worker: it runs ``--trials`` trials on its
 ``--gpus``, one GPU for a run. The folds of a trial run at the same time, and the
@@ -361,11 +362,13 @@ def report(
     write_text(root / "results.md", results_markdown(study, search, base))
     if any(t.state == TrialState.COMPLETE for t in study.trials):
         best = study.best_trial
+        path = root / "best.yaml"
+        write_trial(search, with_values(base, best.params), path)
         write_text(
-            root / "best.yaml",
+            path,
             f"# The best trial ({best.number}, {best.value:.4f}) of the search "
             f"{study.study_name}: {search['base']} with its values.\n"
-            + yaml.safe_dump(with_values(base, best.params), sort_keys=False),
+            + path.read_text(encoding="utf-8"),
         )
 
 

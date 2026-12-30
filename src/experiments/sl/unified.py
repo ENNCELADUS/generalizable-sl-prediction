@@ -122,6 +122,8 @@ FORK_STEPS = 4
 PARTS = {"sl": 20, "ge": 21, "response": 22, "loader": 23, "interval": 100}
 #: The genes of the representation statistics.
 PROBE_GENES = 512
+# the records of ``representation`` that a check of an encoder arm keeps
+SIZES = ("tokens", "head_input", "state_change")
 QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 #: A gate within this of 0 or 1, or a correction within it of -1 or 1, is saturated.
 SATURATED = 0.05
@@ -823,8 +825,14 @@ def fit(
                 state["bad"] += 1
             state["done"] = state["bad"] >= patience or state["check"] >= checks
             seconds = time.monotonic() - began
+            sizes = None
+            if model.cell_state is not None:
+                # one branch: the validation lines are of the chosen weights
+                sizes = representation(model, data, config)
+                sizes = {k: sizes[k] for k in SIZES if k in sizes}
             state["history"].append({
                 **chosen,
+                "sizes": sizes,
                 "check": state["check"],
                 "logical_updates": state["check"] * per,
                 "branch_updates": state["check"] * per * len(branches),
@@ -900,8 +908,8 @@ def representation(
     program tokens of a line. With the token encoders, ``head_input``: the
     quantiles (``QUANTILES``) of the norm of each half of the SL head's input, for
     pairs of the probe genes in the validation lines; with a state operator,
-    ``state_change``: those of the norm of the mean change of the state over the
-    norm of the mean state token."""
+    ``state_change``: those of the norm of a gene's change of the state tokens of
+    a line over the norm of those tokens."""
     vectors = model.gene_vectors()[:-1]
     has = vectors.ne(0).any(dim=1).nonzero().flatten().cpu()
     order = torch.randperm(
@@ -952,12 +960,11 @@ def representation(
     if model.transition is not None:
         there = tokens.mask[:, None, :, None].to(v.dtype)
         change = model.transition.change(vectors[genes], tokens.cells, tokens.mask)
-        change = (change * there).sum(dim=2) / there.sum(dim=2).clamp_min(1)
-        state = (tokens.cells * there[:, 0]).sum(dim=1) / there[:, 0].sum(dim=1)
+        # over the tokens and the width: two tokens' changes do not cancel
+        change = (change * there).flatten(2).norm(dim=-1)
+        state = (tokens.cells * there[:, 0]).flatten(1).norm(dim=-1)
         kept = tokens.mask.any(dim=1)
-        out["state_change"] = quantiles(
-            (change.norm(dim=-1) / state.norm(dim=-1, keepdim=True))[kept]
-        )
+        out["state_change"] = quantiles((change / state[:, None])[kept])
     return out
 
 
