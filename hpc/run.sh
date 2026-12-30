@@ -68,7 +68,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-unified|sl-unified-response|sl-search|sl-loss-search|sl-cm-mis-search|sl-pie-pass|sl-gene-in-line|sl-second-order|perturbseq-responses|sl-stage-one-vectors|sl-perturbseq-probe|sl-representation-audit|sl-arm-diagnostics|sl-arm-diagnostics-report) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-unified|sl-unified-diagnostics|sl-unified-response|sl-search|sl-loss-search|sl-cm-mis-search|sl-pie-pass|sl-gene-in-line|sl-second-order|perturbseq-responses|sl-stage-one-vectors|sl-perturbseq-probe|sl-representation-audit|sl-arm-diagnostics|sl-arm-diagnostics-report) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
