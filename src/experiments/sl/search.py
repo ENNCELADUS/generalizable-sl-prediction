@@ -82,7 +82,8 @@ def fold_splits(
     count: int,
 ) -> list[dict[str, Any]]:
     """The split file of each fold. ``rows``: the labelled SL rows of each line with
-    one; ``patient``: the patient of a line (a line without one is its own). The
+    one; ``patient``: the patient of a line (a line without one is its own). A line
+    without SL rows is held out with the lines of its patient that have them. The
     patients go to the folds from the one with the most lines (then rows) down, each
     to the fold with the fewest lines (then rows): equal folds, with no draw. A line
     without GeneEffect that moves to the training side is an ``unlabeled_train``
@@ -90,13 +91,15 @@ def fold_splits(
     sides = [*payload["train"], *payload["val"]]
     groups: dict[str, list[str]] = {}
     for line in sides:
-        if line in rows:
-            groups.setdefault(patient.get(line, line), []).append(line)
+        groups.setdefault(patient.get(line, line), []).append(line)
+    # a line without SL rows goes with its patient: the GeneEffect fit takes no
+    # line of a held-out patient
+    groups = {p: g for p, g in groups.items() if any(m in rows for m in g)}
     if len(groups) < count:
         raise ValueError(f"{len(groups)} patients with SL rows for {count} folds")
 
     def size(lines: Sequence[str]) -> tuple[int, int]:
-        return len(lines), sum(rows[m] for m in lines)
+        return sum(m in rows for m in lines), sum(rows.get(m, 0) for m in lines)
 
     folds: list[list[str]] = [[] for _ in range(count)]
     for members in sorted(groups.values(), key=lambda g: (*size(g), g), reverse=True):

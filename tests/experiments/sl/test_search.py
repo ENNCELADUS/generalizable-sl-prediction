@@ -61,6 +61,22 @@ def test_fold_splits_hold_each_sl_line_out_once(tmp_path: Path) -> None:
         load_bulk_lines(path, load_geneeffect_split(path))
 
 
+def test_a_line_without_sl_rows_is_held_out_with_its_patient(tmp_path: Path) -> None:
+    """n0 has no SL row and is of the patient of t2: where t2 is held out, n0 is not
+    a training line (the GeneEffect fit refuses a line of a held-out patient)."""
+    folds = search.fold_splits(
+        PAYLOAD, ROWS, PATIENT | {"n0": "r", "t2": "r"}, WITH_GENEEFFECT, 3
+    )
+    assert sum("t2" in fold["val"] for fold in folds) == 1
+    for k, fold in enumerate(folds):
+        assert ("n0" in fold["val"]) == ("t2" in fold["val"])
+        assert ("n0" in fold["train"]) != ("t2" in fold["val"])
+        assert len(fold["val"]) == 3 + ("t2" in fold["val"])
+        path = tmp_path / f"fold{k}.json"
+        write_json(path, fold)
+        load_bulk_lines(path, load_geneeffect_split(path))
+
+
 def test_with_values_sets_a_dotted_name_and_refuses_an_unknown_one() -> None:
     config = {"stage_two": {"learning_rate": 1.0, "geneeffect_weights": [1.0]}}
     out = search.with_values(
