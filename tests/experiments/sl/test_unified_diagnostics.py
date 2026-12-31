@@ -130,3 +130,46 @@ def test_the_line_pass_is_the_score_and_a_patch_changes_what_it_names(name: str)
     )
     assert finite(diagnostics.grid_record(model, data, pairs, config))
     assert finite(diagnostics.gradient_record(model, data, pairs, config, 2))
+
+
+@pytest.mark.parametrize("name", ["u1", "enc", "ops"])
+def test_the_checks_of_the_state_repeat_the_score_and_split_the_second_part(name: str):
+    from src.experiments.sl import state_checks
+
+    config, data, model, pairs, _ = built(name)
+    randomize(model)
+    with torch.no_grad():
+        for parameter in (*model.head.parameters(), *model.cell_token.parameters()):
+            parameter.normal_(std=0.3)
+    record = state_checks.protocol_record(model, data, pairs, config)
+    scores = record["scores"]
+    assert record["largest_difference"] < 1e-4 and finite(record)
+    assert sum(record["effect"][k] for k in ("mean", "gene", "line", "gene_line")) == (
+        pytest.approx(1.0)
+    )
+    # the patches of E are those of the head: no E is the score on the reference
+    acts = diagnostics.head_activations(model, data, pairs, config)
+    on_reference = diagnostics.head_record(model, data, config, acts)["scores"]
+    assert scores["no_effect"]["metric"] == pytest.approx(
+        on_reference["on_reference"]["metric"]
+    )
+    assert scores["other_line_0"]["agreement"] < 1
+    assert {f"{t}_{s}" for t in state_checks.TERMS for s in ("zero", "gene_mean")} <= (
+        set(scores)
+    )
+    lines = state_checks.has_cells(data, range(len(data.lines)))
+    state = state_checks.states(model, data, lines)
+    assert state.shape == (len(lines), model.width)
+    kinds = state_checks.kind_record(data, {"state": state}, lines)
+    assert set(kinds["state"]) >= {"cells_or_bulk_only"}
+
+
+def test_two_groups_with_one_mean_are_as_far_apart_as_a_random_split():
+    from src.experiments.sl import state_checks
+
+    x = torch.randn(200, 16, generator=torch.Generator().manual_seed(0))
+    same = state_checks.apart(x, range(100), range(100, 200))
+    assert same["ratio"] < same["random_largest"]
+    x[:100] += 1.0
+    moved = state_checks.apart(x, range(100), range(100, 200))
+    assert moved["ratio"] > moved["random_largest"]

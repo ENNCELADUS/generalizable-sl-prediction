@@ -1,0 +1,367 @@
+"""The checks before the arms of the line-contrast operator: what the selected
+weights of a unified run take from the state of the line, under one protocol for
+every model of the shared form. No model trains, and no test line is read.
+
+Design: ``docs/specs/2026-12-31-line-contrast-operator-design.md`` §0 (local). The
+passes are those of ``unified_diagnostics``. ``E = V - R`` is the line part of the
+gene-in-line vector ``V``; ``R`` is the vector of the gene on the reference input.
+
+Per run, ``<out>/<run>.json``:
+
+- ``protocol`` (``protocol_record``): the validation metric with ``V`` of another
+  validation line, with ``E`` equal in every line, without that part, without ``E``,
+  and with one term of the second part of the head patched alone.
+- ``kinds`` (``kind_record``): the distance of the state of the lines with cells
+  from that of the bulk-only lines, and of the SL training lines from the other
+  GeneEffect fit lines, against the spread of the state in a group.
+- ``probe`` (``probe_record``): a ridge over the fit lines with cells from the
+  state to the GeneEffect residual, scored on lines that are not in the fit.
+
+``python -m src.experiments.sl.state_checks RUN_DIR [RUN_DIR ...] --out DIR``
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import torch
+from torch import Tensor
+
+from src.data.io import write_json
+from src.experiments.run_dir import git_revision
+from src.experiments.sl import embedding, unified
+from src.experiments.sl.representation_audit import ridge_predict
+from src.experiments.sl.unified_diagnostics import (
+    CHUNK,
+    SEED,
+    Held,
+    close,
+    head_activations,
+    head_scores,
+    selected,
+    two_way,
+)
+from src.linear_model.targets import residual_frame
+from src.model.sl_embedding import SYMMETRIC
+from src.model.sl_unified import UnifiedModel
+
+log = logging.getLogger(__name__)
+
+#: The seeded maps of a validation line to another one (``protocol_record``).
+MAPS = 4
+#: The random splits that give the chance value of ``apart``.
+SPLITS = 200
+#: The terms of the second part of the head, in ``E`` and ``R`` of the two genes.
+TERMS = ("sum", "reference_product", "effect_product")
+
+
+@embedding.scoring
+def protocol_record(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Of a model with the head in two parts on the validation rows. ``scores``: the
+    validation metric, the metric of each line and the rank agreement with the
+    model's score in a line, with:
+
+    - ``other_line_<k>``: ``V`` of the two genes in another validation line (``MAPS``
+      seeded maps; the cell term of the first part is a constant in a line);
+    - ``effect_gene_mean``, ``effect_rest`` and ``no_effect``: ``E`` replaced by its
+      mean over the validation lines ``E_g``, by ``E - E_g``, and by zero;
+    - ``<term>_zero``, ``<term>_gene_mean`` and ``<term>_other_line_<k>``: one term
+      of the second part of the head alone, set to zero, read from ``E_g``, or from
+      the other line. The second part is linear in ``phi(V) - phi(R)``, which is
+      ``sum`` (``E_A + E_B``) and, in the product half, ``reference_product``
+      (``R_A * E_B + E_A * R_B``) plus ``effect_product`` (``E_A * E_B``).
+
+    ``effect``: ``two_way`` of ``E`` of every gene of the rows in every validation
+    line, and the median over the genes of the size of ``E`` over that of ``R``."""
+    if model.head_form in SYMMETRIC:
+        raise ValueError("protocol_record: a head in two parts")
+    held = Held(data, config)
+    at = torch.tensor(held.at, device=data.device)
+    acts = head_activations(model, data, pairs, config)
+    base = head_scores(model, acts)
+    gap = close(torch.tensor(base["score"]), acts["score"].double().cpu(), "head")
+    lines = sorted(set(pairs.line[at].tolist()))
+    row_line = torch.searchsorted(
+        torch.tensor(lines, device=data.device), pairs.line[at]
+    )
+    genes, place = torch.cat([pairs.a[at], pairs.b[at]]).unique(return_inverse=True)
+    a, b = place.chunk(2)
+    u = model.gene_vectors()
+
+    def vectors(line: int) -> Tensor:
+        tokens = embedding.one_line(model, data, line, None, None)
+        return torch.cat([
+            model.gene_pair(u[part], u[part], tokens, x, x)[0].float()
+            for part in genes.split(CHUNK)
+            for x in [tokens.of(part)]
+        ])  # fmt: skip
+
+    v = torch.stack([vectors(line) for line in lines])
+    gap = max(gap, close(v[row_line, a], acts["v_a"], "V of a gene in a line", True))
+    r = torch.zeros_like(v[0])
+    r[a], r[b] = acts["r_a"], acts["r_b"]
+    e = v - r
+    mean = e.mean(dim=0)
+    others = []
+    for k in range(MAPS):
+        order = np.random.default_rng([SEED, k]).permutation(len(lines))
+        other = np.empty_like(order)
+        other[order] = np.roll(order, 1)
+        others.append(torch.from_numpy(other).to(row_line.device)[row_line])
+
+    def passed(e_a: Tensor, e_b: Tensor) -> np.ndarray:
+        patched = {**acts, "v_a": acts["r_a"] + e_a, "v_b": acts["r_b"] + e_b}
+        return head_scores(model, patched)["score"]
+
+    own = e[row_line, a], e[row_line, b]
+    zero = torch.zeros_like(own[0])
+    sources = {
+        "zero": (zero, zero),
+        "gene_mean": (mean[a], mean[b]),
+        **{f"other_line_{k}": (e[o, a], e[o, b]) for k, o in enumerate(others)},
+    }
+    score = base["score"]
+    close(torch.tensor(passed(*own)), torch.tensor(score), "the pass with E")
+    scores = {
+        "model": held.score(score),
+        "no_effect": held.score(passed(zero, zero), score),
+        "effect_gene_mean": held.score(passed(*sources["gene_mean"]), score),
+        "effect_rest": held.score(passed(own[0] - mean[a], own[1] - mean[b]), score),
+    } | {
+        name: held.score(passed(*source), score)
+        for name, source in sources.items()
+        if name.startswith("other")
+    }
+    # the three terms of the second part: its weights on each half of phi
+    width = model.width
+    weight = model.head[1].weight[0].detach().float()
+    r_a, r_b = acts["r_a"], acts["r_b"]
+
+    def terms(e_a: Tensor, e_b: Tensor) -> dict[str, np.ndarray]:
+        found = {
+            "sum": (e_a + e_b) @ weight[:width],
+            "reference_product": (r_a * e_b + e_a * r_b) @ weight[width:],
+            "effect_product": (e_a * e_b) @ weight[width:],
+        }
+        return {name: t.double().cpu().numpy() for name, t in found.items()}
+
+    mine = terms(*own)
+    rest = base["delta"] - sum(mine.values())  # the bias of the second part
+    close(torch.tensor(rest), torch.full((len(rest),), rest[0]), "the three terms")
+    for name, source in sources.items():
+        theirs = terms(*source)
+        for term in TERMS:
+            scores[f"{term}_{name}"] = held.score(
+                score - mine[term] + theirs[term], score
+            )
+    size = e.norm(dim=-1).mean(dim=0) / r.norm(dim=-1).clamp_min(1e-12)
+    return {
+        "largest_difference": gap,
+        "rows": len(held.at),
+        "lines": len(lines),
+        "genes": len(genes),
+        "scores": scores,
+        "term_spread": {
+            term: held.lines(lambda rows, t=term: mine[t][rows].std()) for term in TERMS
+        },
+        "effect": two_way(e)
+        | {"over_reference": float(size[r.ne(0).any(dim=-1)].median())},
+    }
+
+
+def has_cells(data: embedding.Data, lines: Sequence[int]) -> list[int]:
+    """The lines of ``lines`` with a row of ``Data.cells``."""
+    return [m for m in lines if data.offsets[m + 1] > data.offsets[m]]
+
+
+def mean_cells(data: embedding.Data, cells: Tensor, lines: Sequence[int]) -> Tensor:
+    """The mean row of ``cells`` (the rows of ``Data.cells``) of each line."""
+    first = data.offsets.tolist()
+    return torch.stack([cells[first[m] : first[m + 1]].float().mean(0) for m in lines])
+
+
+@embedding.scoring
+def states(model: UnifiedModel, data: embedding.Data, lines: Sequence[int]) -> Tensor:
+    """The state of each line of ``lines`` (lines, width) with every cell: the first
+    token of ``Z_c`` (``UnifiedModel.state``). With the token encoders it is the
+    mean cell token; without them, the cell token of the pooled cells. Each has the
+    basal mean token added."""
+    out = []
+    for line in lines:
+        tokens = embedding.line_tokens(model, data, torch.tensor([line]), None, None)
+        out.append(model.state(tokens)[0][0, 0].float())
+    return torch.stack(out)
+
+
+def apart(x: Tensor, first: Sequence[int], second: Sequence[int]) -> dict[str, Any]:
+    """Of two groups of rows of ``x``: ``ratio``, the distance of their means over
+    the root mean square distance of a row from the mean of its group; and the
+    mean and the largest ``ratio`` of ``SPLITS`` seeded random splits of the same
+    rows into groups of the same sizes (the value without a difference)."""
+
+    def ratio(a: Sequence[int], b: Sequence[int]) -> float:
+        a, b = x[list(a)].double(), x[list(b)].double()
+        spread = torch.cat([a - a.mean(0), b - b.mean(0)]).square().sum(-1).mean()
+        return float((a.mean(0) - b.mean(0)).norm() / spread.sqrt())
+
+    out: dict[str, Any] = {"first": len(first), "second": len(second)}
+    if min(len(first), len(second)) < 2:
+        return out
+    rows = np.array([*first, *second])
+    rng = np.random.default_rng(SEED)
+    chance = [
+        ratio(*np.split(rng.permutation(rows), [len(first)])) for _ in range(SPLITS)
+    ]
+    return out | {
+        "ratio": ratio(first, second),
+        "random_mean": float(np.mean(chance)),
+        "random_largest": float(np.max(chance)),
+    }
+
+
+def kind_record(data: embedding.Data, inputs: Mapping[str, Tensor], lines) -> dict:
+    """``apart`` of each input of ``inputs`` (a row for each line of ``lines``: the
+    GeneEffect fit lines and the SL training lines with cells or pseudo-cells):
+    the lines with real cells against the bulk-only lines, in all the lines and in
+    the SL training lines; and the SL training lines against the other lines, in
+    each kind."""
+    real = (
+        np.ones(len(lines), bool) if data.real is None
+        else data.real[torch.tensor(lines)].cpu().numpy()
+    )  # fmt: skip
+    sl = np.isin(lines, data.training_lines.numpy())
+    groups = {
+        "cells_or_bulk_only": (real, ~real),
+        "cells_or_bulk_only_in_the_sl_training_lines": (real & sl, ~real & sl),
+        "sl_training_or_other_lines_with_cells": (real & sl, real & ~sl),
+        "sl_training_or_other_bulk_only_lines": (~real & sl, ~real & ~sl),
+    }
+    return {
+        name: {
+            group: apart(x, np.flatnonzero(first), np.flatnonzero(second))
+            for group, (first, second) in groups.items()
+        }
+        for name, x in inputs.items()
+    }
+
+
+def probe_record(
+    data: embedding.Data,
+    inputs: Mapping[str, Tensor],
+    lines: Sequence[int],
+    gene_effect: pd.DataFrame,
+    definitions: Any,
+) -> dict[str, Any]:
+    """Of each input of ``inputs`` (a row for each line of ``lines``): a ridge over
+    the GeneEffect fit lines with real cells from the input to the GeneEffect
+    residual of every gene (``ridge_predict``), and the stage-one metrics of its
+    prediction on ``fit`` (those lines), ``stop`` (the early-stop lines of
+    GeneEffect) and ``val`` (the SL validation lines), each with real cells and a
+    measured GeneEffect."""
+    names = [data.lines[m] for m in lines]
+    real = (
+        np.ones(len(lines), bool) if data.real is None
+        else data.real[torch.tensor(lines)].cpu().numpy()
+    )  # fmt: skip
+    measured = np.isin(names, gene_effect.index) & real
+    fit = np.isin(lines, data.fit.cpu().numpy()) & measured
+    held = data.rows.loc[data.rows["split"] == "val", "line"].unique()
+    sides = {
+        "fit": fit,
+        "stop": np.isin(lines, data.stop.cpu().numpy()) & measured & ~fit,
+        "val": np.isin(lines, held) & measured & ~fit,
+    }
+    used = np.flatnonzero(measured)
+    truth = residual_frame(gene_effect, [names[i] for i in used], definitions)
+    # shortcut: a missing value of a fit line is fit as the gene mean (residual 0)
+    y = torch.from_numpy(truth.fillna(0.0).to_numpy(np.float64))
+    out = {}
+    for name, x in inputs.items():
+        guess = ridge_predict(x[used].cpu(), y, fit[used], 0).numpy()
+        predicted = pd.DataFrame(guess, index=truth.index, columns=truth.columns).add(
+            definitions.gene_means, axis=1
+        )
+        out[name] = embedding.stage_one_metrics(
+            predicted, gene_effect, definitions,
+            {side: [names[i] for i in np.flatnonzero(rows)]
+             for side, rows in sides.items()},
+        )  # fmt: skip
+    return out
+
+
+def run(run_dirs: Sequence[Path], out: Path, device: str) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
+    for run_dir in run_dirs:
+        if (out / f"{run_dir.name}.json").exists():
+            raise FileExistsError(f"{out} has {run_dir.name}; use a new --out")
+        kept = selected(run_dir)
+        config = kept["config"]
+        data, base, _ = embedding.load_data(config, torch.device(device))
+        torch.manual_seed(int(config["seed"]))
+        model = unified.build(config, data, None)
+        unified.restore(model, kept["weights"])
+        pairs = embedding.pair_rows(data, config)
+        held = data.rows.loc[data.rows["split"] == "val", "line"].unique().tolist()
+        lines = has_cells(
+            data,
+            sorted({*data.fit.tolist(), *data.stop.tolist(),
+                    *data.training_lines.tolist(), *held}),
+        )  # fmt: skip
+        if data.live is not None:  # every line that a pass reads, from this encoder
+            data.live.refresh(
+                model.encoder, data, [m for m in lines if m < len(data.live.counts)]
+            )
+        frozen = data.cells if data.live is None else data.live.cache
+        inputs = {
+            "frozen_mean_cell": mean_cells(data, frozen, lines),
+            "state": states(model, data, lines),
+        }
+        fitted = np.isin(lines, [*data.fit.tolist(), *data.training_lines.tolist()])
+        record = {
+            "run": run_dir.name, "git": git_revision(), "check": kept["check"],
+            "form": model.form, "head": model.head_form,
+            "protocol": protocol_record(model, data, pairs, config),
+            "kinds": kind_record(
+                data, {n: x[fitted] for n, x in inputs.items()},
+                [m for m, keep in zip(lines, fitted) if keep],
+            ),
+            "probe": probe_record(
+                data, inputs, lines, embedding.compared(data, base.gene_effect),
+                base.definitions,
+            ),
+        }  # fmt: skip
+        write_json(out / f"{run_dir.name}.json", record)
+        log.info("%s: done", run_dir.name)
+        del model, data, base, pairs
+        torch.cuda.empty_cache()
+    return out
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("runs", type=Path, nargs="+")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--device", default="cuda" if torch.cuda.is_available() else "cpu"
+    )
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
+    print(f"state checks: {run(args.runs, args.out, args.device)}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
