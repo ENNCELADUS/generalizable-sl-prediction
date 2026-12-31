@@ -65,6 +65,8 @@ from src.experiments.sl import embedding, unified
 from src.experiments.sl.benchmark_baselines import (
     LIST_KEYS,
     METRICS,
+    line_records,
+    list_records,
     sl_metrics,
     study_lists,
     training_rate,
@@ -288,8 +290,16 @@ class Held:
 
         return self.lines(one, keep)
 
+    def by_line(self, score: np.ndarray) -> dict[str, float]:
+        """The mean of the four metrics of ``score`` in each validation line."""
+        frame = study_lists(self.rows)[[*LIST_KEYS, "label"]].assign(
+            scorer="model", score=np.asarray(score, np.float64)
+        )
+        lines = line_records(list_records(frame, self.top_k))
+        return dict(zip(lines["model_id"], lines[METRICS].mean(axis=1).tolist()))
+
     def score(self, score: np.ndarray, base: np.ndarray | None = None) -> dict:
-        out = {"metric": self.metric(score)}
+        out = {"metric": self.metric(score), "lines": self.by_line(score)}
         return out if base is None else out | {"agreement": self.agreement(score, base)}
 
 

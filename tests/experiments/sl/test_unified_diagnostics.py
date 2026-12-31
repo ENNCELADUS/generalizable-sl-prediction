@@ -93,6 +93,10 @@ def test_the_line_pass_is_the_score_and_a_patch_changes_what_it_names(name: str)
     assert grid["measured_cells"] == grid["genes"] * grid["lines"]
     assert np.isfinite(grid["effect_follows_measured"]["cells"])
     assert record["largest_difference"] < 1e-4
+    model_score = scores["model"]
+    assert np.mean(list(model_score["lines"].values())) == pytest.approx(
+        model_score["metric"]
+    )
     assert finite(scores)
     # the two parts of the line part of V are the model: neither alone is its score
     assert scores["effect_rest"]["agreement"] < 1 > scores["other_line"]["agreement"]
