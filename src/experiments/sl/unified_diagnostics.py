@@ -290,10 +290,14 @@ class Held:
 
         return self.lines(one, keep)
 
-    def by_line(self, score: np.ndarray) -> dict[str, float]:
-        """The mean of the four metrics of ``score`` in each validation line."""
-        frame = study_lists(self.rows)[[*LIST_KEYS, "label"]].assign(
-            scorer="model", score=np.asarray(score, np.float64)
+    def by_line(
+        self, score: np.ndarray, keep: np.ndarray | None = None
+    ) -> dict[str, float]:
+        """The mean of the four metrics of ``score`` (on the rows of ``keep``) in
+        each validation line that has both classes there."""
+        keep = slice(None) if keep is None else keep
+        frame = study_lists(self.rows[keep])[[*LIST_KEYS, "label"]].assign(
+            scorer="model", score=np.asarray(score, np.float64)[keep]
         )
         lines = line_records(list_records(frame, self.top_k))
         return dict(zip(lines["model_id"], lines[METRICS].mean(axis=1).tolist()))
@@ -1278,7 +1282,8 @@ def source_record(
     over the token of each source (the mean over the heads and over the genes
     with every source). ``scores``: the validation metric on every row and on the
     rows of a pair that its study did not label in a training line
-    (``study_new``), and the rank agreement with the model's score, of the model
+    (``study_new``; ``study_new_lines``: in each line that has both classes
+    there), and the rank agreement with the model's score, of the model
     (``none``) and with each source absent for every gene; ``genes_without_a
     _vector``: the genes of the rows that then have no source."""
     held = Held(data, config)
@@ -1304,7 +1309,10 @@ def source_record(
     new = np.isnan(training_rate(training, held.rows))
 
     def both(score: np.ndarray) -> dict[str, float]:
-        return held.score(score, base) | {"study_new": held.metric(score, new)}
+        return held.score(score, base) | {
+            "study_new": held.metric(score, new),
+            "study_new_lines": held.by_line(score, new),
+        }
 
     scores = {"none": both(base)}
     for name in names:
@@ -1322,6 +1330,7 @@ def source_record(
         "genes_with_every_source": int(every.sum()),
         "genes_with_each_source": {n: int(present[n].sum()) for n in names},
         "rows_study_new": int(new.sum()),
+        "rows_study_new_by_line": held.rows["model_id"][new].value_counts().to_dict(),
         "largest_difference": gap,
         "attention": [
             dict(zip(["gene", *names], w[every][:, :, 0].mean(dim=(0, 1)).tolist()))
