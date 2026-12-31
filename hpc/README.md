@@ -1340,6 +1340,19 @@ for s in 0 1 2; do (CUDA_VISIBLE_DEVICES=$s PYTHONPATH=data/models/stack/site se
   > outputs/launches/unified_diagnostics_encoders_seed$s.log 2>&1 < /dev/null &); done
 ```
 
+The checks of the state of the line (`src.experiments.sl.state_checks`) read one run, or one fit of the search, in
+a call: patches of the line part of the gene-in-line vector on the validation rows, the distance of the lines with
+cells from the bulk-only lines at the state, and a ridge from the state to the GeneEffect residual. They train no
+model and read no test line. A call takes one GPU and about 7 minutes and writes `<out>/<run>.json`.
+
+```bash
+i=0; for r in unified_u1_seed0 search_encoders_line_study_trial015_fold0 \
+  search_encoders_operator_line_study_trial024_fold0; do
+  (CUDA_VISIBLE_DEVICES=$i OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 PYTHONPATH=data/models/stack/site setsid nohup \
+  hpc/run.sh sl-state-checks --out outputs/sl/state_checks/$(git rev-parse --short HEAD) outputs/sl/unified/$r \
+  > outputs/launches/state_checks_$r.log 2>&1 < /dev/null &); i=$((i+1)); done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
