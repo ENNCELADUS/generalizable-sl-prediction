@@ -1,6 +1,7 @@
 """The checks before the arms of the line-contrast operator: what the selected
 weights of a unified run take from the state of the line, under one protocol for
-every model of the shared form. No model trains, and no test line is read.
+every model of the shared form. No model trains, and no value reads a test line
+(the loader of the run loads every line of the benchmark).
 
 Design: ``docs/specs/2026-12-31-line-contrast-operator-design.md`` §0 (local). The
 passes are those of ``unified_diagnostics``. ``E = V - R`` is the line part of the
@@ -92,6 +93,8 @@ def protocol_record(
     base = head_scores(model, acts)
     gap = close(torch.tensor(base["score"]), acts["score"].double().cpu(), "head")
     lines = sorted(set(pairs.line[at].tolist()))
+    if len(lines) < 2:
+        raise ValueError("protocol_record: two validation lines or more")
     row_line = torch.searchsorted(
         torch.tensor(lines, device=data.device), pairs.line[at]
     )
@@ -205,15 +208,26 @@ def states(model: UnifiedModel, data: embedding.Data, lines: Sequence[int]) -> T
 
 
 def apart(x: Tensor, first: Sequence[int], second: Sequence[int]) -> dict[str, Any]:
-    """Of two groups of rows of ``x``: ``ratio``, the distance of their means over
-    the root mean square distance of a row from the mean of its group; and the
-    mean and the largest ``ratio`` of ``SPLITS`` seeded random splits of the same
-    rows into groups of the same sizes (the value without a difference)."""
+    """Of two groups of rows of ``x``: ``distance``, of their means; ``spread_first``
+    and ``spread_second``, the root mean square distance of a row from the mean of
+    its group; ``ratio``, the distance over that spread of the rows of both groups;
+    and the mean and the largest ``ratio`` of ``SPLITS`` seeded random splits of
+    the same rows into groups of the same sizes (the value without a difference)."""
+
+    def parts(a: Sequence[int], b: Sequence[int]) -> tuple[float, float, float, float]:
+        a, b = x[list(a)].double(), x[list(b)].double()
+        da, db = (a - a.mean(0)).square().sum(-1), (b - b.mean(0)).square().sum(-1)
+        distance = float((a.mean(0) - b.mean(0)).norm())
+        both = float(torch.cat([da, db]).mean().sqrt())
+        return (
+            distance,
+            float(da.mean().sqrt()),
+            float(db.mean().sqrt()),
+            distance / both,
+        )
 
     def ratio(a: Sequence[int], b: Sequence[int]) -> float:
-        a, b = x[list(a)].double(), x[list(b)].double()
-        spread = torch.cat([a - a.mean(0), b - b.mean(0)]).square().sum(-1).mean()
-        return float((a.mean(0) - b.mean(0)).norm() / spread.sqrt())
+        return parts(a, b)[3]
 
     out: dict[str, Any] = {"first": len(first), "second": len(second)}
     if min(len(first), len(second)) < 2:
@@ -223,8 +237,12 @@ def apart(x: Tensor, first: Sequence[int], second: Sequence[int]) -> dict[str, A
     chance = [
         ratio(*np.split(rng.permutation(rows), [len(first)])) for _ in range(SPLITS)
     ]
+    distance, spread_first, spread_second, found = parts(first, second)
     return out | {
-        "ratio": ratio(first, second),
+        "distance": distance,
+        "spread_first": spread_first,
+        "spread_second": spread_second,
+        "ratio": found,
         "random_mean": float(np.mean(chance)),
         "random_largest": float(np.max(chance)),
     }
@@ -265,10 +283,10 @@ def probe_record(
 ) -> dict[str, Any]:
     """Of each input of ``inputs`` (a row for each line of ``lines``): a ridge over
     the GeneEffect fit lines with real cells from the input to the GeneEffect
-    residual of every gene (``ridge_predict``), and the stage-one metrics of its
-    prediction on ``fit`` (those lines), ``stop`` (the early-stop lines of
-    GeneEffect) and ``val`` (the SL validation lines), each with real cells and a
-    measured GeneEffect."""
+    residual of the selective genes (``ridge_predict``; the other genes have the
+    gene mean), and the stage-one metrics of its prediction on ``fit`` (those
+    lines), ``stop`` (the early-stop lines of GeneEffect) and ``val`` (the SL
+    validation lines), each with real cells and a measured GeneEffect."""
     names = [data.lines[m] for m in lines]
     real = (
         np.ones(len(lines), bool) if data.real is None
@@ -285,13 +303,13 @@ def probe_record(
     used = np.flatnonzero(measured)
     truth = residual_frame(gene_effect, [names[i] for i in used], definitions)
     # shortcut: a missing value of a fit line is fit as the gene mean (residual 0)
-    y = torch.from_numpy(truth.fillna(0.0).to_numpy(np.float64))
+    selective = list(definitions.selective)
+    y = torch.from_numpy(truth[selective].fillna(0.0).to_numpy(np.float64))
     out = {}
     for name, x in inputs.items():
-        guess = ridge_predict(x[used].cpu(), y, fit[used], 0).numpy()
-        predicted = pd.DataFrame(guess, index=truth.index, columns=truth.columns).add(
-            definitions.gene_means, axis=1
-        )
+        guess = pd.DataFrame(0.0, index=truth.index, columns=truth.columns)
+        guess[selective] = ridge_predict(x[used].cpu(), y, fit[used], 0).numpy()
+        predicted = guess.add(definitions.gene_means, axis=1)
         out[name] = embedding.stage_one_metrics(
             predicted, gene_effect, definitions,
             {side: [names[i] for i in np.flatnonzero(rows)]

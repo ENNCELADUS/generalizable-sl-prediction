@@ -170,6 +170,7 @@ def test_two_groups_with_one_mean_are_as_far_apart_as_a_random_split():
     x = torch.randn(200, 16, generator=torch.Generator().manual_seed(0))
     same = state_checks.apart(x, range(100), range(100, 200))
     assert same["ratio"] < same["random_largest"]
+    assert same["spread_first"] == pytest.approx(4.0, rel=0.1)  # sqrt of 16 columns
     x[:100] += 1.0
     moved = state_checks.apart(x, range(100), range(100, 200))
     assert moved["ratio"] > moved["random_largest"]
