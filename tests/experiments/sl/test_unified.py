@@ -928,6 +928,23 @@ def test_the_ends_of_the_size_space_build_a_model_with_finite_losses(width, size
         model, data, pairs, config, batch, generators, None, [S, G]
     )
     assert all(torch.isfinite(parts[t]) for t in (S, G))
+    # the switch reaches every stack; on a CPU it changes no number
+    stacks = [m for m in model.modules() if hasattr(m, "bf16")]
+    assert len(stacks) == 2 + ("operator_layers" in sizes)
+    assert not any(m.bf16 for m in stacks)
+    torch.manual_seed(0)
+    half = unified.build(
+        config | {"unified": config["unified"] | {"bf16": True}}, data, None
+    )
+    assert all(m.bf16 for m in half.modules() if hasattr(m, "bf16"))
+    half.eval(), model.eval()
+    every = np.arange(len(data.rows))
+    assert np.array_equal(
+        embedding.pair_scores(half, data, pairs, every, config),
+        embedding.pair_scores(model, data, pairs, every, config),
+    )
+    with pytest.raises(ValueError, match="unified.bf16"):
+        unified.check_arm(config["unified"] | {"bf16": False})
 
 
 def test_the_encoder_config_is_the_default_but_for_the_encoders_and_the_cells(tmp_path):
@@ -935,7 +952,7 @@ def test_the_encoder_config_is_the_default_but_for_the_encoders_and_the_cells(tm
     path = Path("configs/sl/unified_encoders.yaml")
     config = unified.load_config(path)
     sizes = {"gene_layers": 2, "cell_layers": 2, "programs": 8, "dropout": 0.1}
-    assert config["unified"] == default["unified"] | {"encoders": sizes}
+    assert config["unified"] == default["unified"] | {"encoders": sizes, "bf16": True}
     assert config["cells"] == default["cells"] | {"subgroups": None, "components": None}
     for key in set(default) - {"unified", "cells"}:
         assert config[key] == default[key]

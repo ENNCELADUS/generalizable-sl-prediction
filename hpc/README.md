@@ -1296,6 +1296,10 @@ Use a separate checkout for new runs while older search workers still start fold
 New unified searches use `outputs/sl/search/<config stem>_line_study/`. Keep the old journals and
 checkpoints separate. Use a new run ID or queue tag for training with pooled studies.
 
+The three configs have `unified.bf16: true`: the transformer layers (Stack-Large, the two token encoders, the
+operator) run in bfloat16 on a GPU, and the weights, the scores and the losses stay float32. In float32 a fit
+holds 63 to 88 GiB, and an operator of width 384 with 4 layers and 9 state tokens does not fit in an H20 GPU.
+
 The size search comes first: one study for the baseline and one for the operator arm, 24 trials each. A trial is
 one fit on the fixed SL split (`folds: 1`), scored on the validation lines, so a worker runs one trial on each GPU
 (a worker runs `--trials` trials; more workers on the same study share its journal). `results.md` of a study has

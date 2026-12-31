@@ -25,6 +25,15 @@ CHECKPOINT = "bc_large.ckpt"
 TRAIN = ("lora", "full")
 
 
+def half(tensor: Tensor, on: bool) -> torch.autocast:
+    """bfloat16 for the layers inside, on a GPU and when ``on``: their activations,
+    which the backward pass keeps, have half the size. The weights and the caller's
+    tensors stay float32."""
+    return torch.autocast(
+        tensor.device.type, dtype=torch.bfloat16, enabled=on and tensor.is_cuda
+    )
+
+
 def line_sets(cells: int, rng: np.random.Generator) -> np.ndarray:
     """The sets of a line of ``cells`` cells (sets x 256 cell rows): consecutive chunks
     of 256 in the stored order. The rest of r < 256 cells is read in the last 256
@@ -51,7 +60,10 @@ def first_copies(rows: np.ndarray, ids: np.ndarray, cells: int) -> np.ndarray:
 
 class StackEncoder(nn.Module):
     """``model``: a Stack model (``_reduce_and_tokenize``, ``_run_attention_layers``;
-    its ``output_mlp`` is removed)."""
+    its ``output_mlp`` is removed). With ``bf16`` the attention layers run in
+    bfloat16 on a GPU (``half``); the count tokens and the output are float32."""
+
+    bf16 = False
 
     def __init__(self, model: nn.Module, train: str, rank: int | None) -> None:
         super().__init__()
@@ -79,7 +91,8 @@ class StackEncoder(nn.Module):
         """Raw counts (sets, cells, genes) to each cell's embedding (sets, cells,
         width)."""
         tokens = self.model._reduce_and_tokenize(torch.log1p(counts))
-        out = self.model._run_attention_layers(tokens)
+        with half(tokens, self.bf16):
+            out = self.model._run_attention_layers(tokens)
         return out.reshape(*counts.shape[:2], -1).float()
 
 

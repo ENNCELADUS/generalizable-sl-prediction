@@ -14,6 +14,9 @@ outputs of K learned tokens that read each other and the cells less their mean.
 ``StateOperator``: the state tokens of a line read each other and the perturbation
 tokens (a "no gene" token and the gene token); the gene-in-line vector is the gene
 vector plus a linear map of the change of the state against the pass without a gene.
+
+Each has ``bf16`` (false): with it the stack runs in bfloat16 on a GPU
+(``stack_encoder.half``) and the output is float32.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 from x_transformers import Encoder
+
+from src.model.stack_encoder import half
 
 HEADS = 4
 #: The rate at which a gene with two or more sources loses one in a training step.
@@ -57,6 +62,8 @@ class GeneTokenEncoder(nn.Module):
     and the output is the stack's at the gene token; zero for a gene without a
     source. No per-gene parameter."""
 
+    bf16 = False
+
     def __init__(
         self, source_dims: Mapping[str, int], width: int, layers: int,
         dropout: float,
@@ -84,16 +91,19 @@ class GeneTokenEncoder(nn.Module):
         if self.training:
             has = mod_drop(has, MOD_DROP)
         gene = self.kind[0].expand(len(tokens), 1, -1)
-        out = self.stack(
-            torch.cat([gene, tokens + self.kind[1:]], dim=1),
-            mask=torch.cat([torch.ones_like(has[:, :1]), has], dim=1),
-        )[:, 0]
+        with half(tokens, self.bf16):
+            out = self.stack(
+                torch.cat([gene, tokens + self.kind[1:]], dim=1),
+                mask=torch.cat([torch.ones_like(has[:, :1]), has], dim=1),
+            )[:, 0].float()
         return out * some.unsqueeze(-1).to(out.dtype)
 
 
 class CellStateEncoder(nn.Module):
     """The line tokens of a block of lines: the mean cell token, then ``programs``
     program tokens."""
+
+    bf16 = False
 
     def __init__(
         self, cell_dim: int, width: int, programs: int, layers: int,
@@ -118,9 +128,10 @@ class CellStateEncoder(nn.Module):
         mean = (y * there).sum(dim=1) / there.sum(dim=1).clamp_min(1)
         # the programs read the spread alone: the mean token holds the common part
         spread = (y - mean.unsqueeze(1)) * there
-        programs = self.stack(
-            self.latents.expand(len(y), -1, -1), context=spread, context_mask=mask
-        )
+        with half(y, self.bf16):
+            programs = self.stack(
+                self.latents.expand(len(y), -1, -1), context=spread, context_mask=mask
+            ).float()
         some = mask.any(dim=1)
         own = some if real is None else some & real
         keep = torch.cat([some[:, None], own[:, None].expand(-1, len(self.latents))], 1)
@@ -132,6 +143,8 @@ class StateOperator(nn.Module):
     """``V(g, c) = p_g + W_e mean_k(F(Z_c ; [none, p_g]) - F(Z_c ; [none]))``: one
     stack ``F`` whose tokens are the state tokens ``Z_c``; each layer reads them, then
     the perturbation tokens. ``W_e`` starts at zero, so ``V = p_g`` at the start."""
+
+    bf16 = False
 
     def __init__(self, width: int, layers: int, dropout: float) -> None:
         super().__init__()
@@ -158,10 +171,8 @@ class StateOperator(nn.Module):
         has = p.ne(0).any(dim=-1)
         present = has.repeat(lines)
         # the gene pass keeps (lines * genes * k) tokens of every layer for the
-        # backward pass: bfloat16 on a GPU halves them
-        with torch.autocast(
-            state.device.type, dtype=torch.bfloat16, enabled=state.is_cuda
-        ):
+        # backward pass
+        with half(state, self.bf16):
             control = self.stack(state, context=none, mask=seen)
             after = self.stack(
                 each,

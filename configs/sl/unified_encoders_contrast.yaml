@@ -15,6 +15,8 @@ unified:
     programs: 8
     dropout: 0.1
   contrast: true
+  # the transformer layers in bfloat16 on a GPU: about half the memory of their activations
+  bf16: true
   tasks: [sl, ge]
   response: null
   branches: []
