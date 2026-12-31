@@ -29,9 +29,9 @@ A config names the SL model it starts from (``base``, the default
 - ``contrast`` (optional, ``true``, with ``encoders`` and a head in two parts): the
   second half of the head input is the product of the two gene-in-line vectors,
   each less its mean over a fixed panel of genes in the line.
-- ``bf16`` (optional, ``true``): the layers of the Stack encoder, of the two token
-  encoders and of the state operator run in bfloat16 on a GPU, for the memory of
-  their activations. The weights, the heads, the scores and the losses are float32.
+- ``bf16`` (optional, ``true``): the layers of the two token encoders and of the
+  state operator run in bfloat16 on a GPU, for the memory of their activations. The
+  Stack encoder, the weights, the heads, the scores and the losses are float32.
 - ``head`` (optional, the ``shared`` form): the SL head, ``decoupled`` (the head
   without the key), ``sym_linear``, ``sym_mlp``, ``decoupled_mlp`` or
   ``decoupled_res_mlp`` (``src.model.sl_embedding``).

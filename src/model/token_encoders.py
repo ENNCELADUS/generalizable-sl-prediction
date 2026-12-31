@@ -15,8 +15,11 @@ outputs of K learned tokens that read each other and the cells less their mean.
 tokens (a "no gene" token and the gene token); the gene-in-line vector is the gene
 vector plus a linear map of the change of the state against the pass without a gene.
 
-Each has ``bf16`` (false): with it the stack runs in bfloat16 on a GPU
-(``stack_encoder.half``) and the output is float32.
+Each has ``bf16`` (false): with it the stack runs in bfloat16 on a GPU (``half``) and
+the output is float32. The Stack encoder has no such switch: its attention has a
+softmax and three LayerNorms in each layer, which autocast keeps in float32, and the
+casts around them made its pass larger in bfloat16 (5.8 against 4.7 GiB for 4 sets of
+cells with the LoRA gradients, H20, 2026-12-31).
 """
 
 from __future__ import annotations
@@ -28,11 +31,18 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 from x_transformers import Encoder
 
-from src.model.stack_encoder import half
-
 HEADS = 4
 #: The rate at which a gene with two or more sources loses one in a training step.
 MOD_DROP = 0.15
+
+
+def half(tensor: Tensor, on: bool) -> torch.autocast:
+    """bfloat16 for the layers inside, on a GPU and when ``on``: their activations,
+    which the backward pass keeps, have half the size. The weights and the caller's
+    tensors stay float32."""
+    return torch.autocast(
+        tensor.device.type, dtype=torch.bfloat16, enabled=on and tensor.is_cuda
+    )
 
 
 def stack(width: int, depth: int, dropout: float, **more) -> Encoder:

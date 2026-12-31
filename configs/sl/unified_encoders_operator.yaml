@@ -16,7 +16,7 @@ unified:
     programs: 8
     dropout: 0.1
     operator_layers: 4
-  # the transformer layers in bfloat16 on a GPU: about half the memory of their activations
+  # the two token encoders and the operator in bfloat16 on a GPU: about half the memory of their activations
   bf16: true
   tasks: [sl, ge]
   response: null
