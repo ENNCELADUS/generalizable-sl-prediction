@@ -4,9 +4,11 @@ validation rows are scored (no test row).
 
 Design: ``docs/specs/2026-12-29-state-transition-operator-design.md`` §6 (local). One
 call takes the finished runs of one seed; runs with equal inputs share one load of the
-data. A traced pass (``OperatorPass``, ``HeadPass``, ``TokenPass``) repeats the
-model's own computation with a named point (an identity layer) at each value that a
-read or a patch takes; the run stops when a pass and the model's score differ.
+data. A traced pass (``OperatorPass``, ``HeadPass``, ``TokenPass``, ``LinePass``,
+``ControlPass``) repeats the model's own computation with a named point (an identity
+layer) at each value that a read or a patch takes; the run stops when a pass and the
+model's score differ. A run folder without ``best.pt`` (a fit of the search,
+``--fit-only``) gives the selected weights of its ``resume.pt``.
 
 Per run, ``<out>/<run>.json``:
 
@@ -17,7 +19,15 @@ Per run, ``<out>/<run>.json``:
 - ``tokens`` (with cell-program tokens, ``token_record``): the queries, their
   attention and the tokens.
 - ``parts`` (the shared form, ``head_record``): the two parts of the head in two
-  parts, a tied head, the flag; of a one-pass head, its score on the reference.
+  parts, a tied head, the flag, the score without the pair term; of a one-pass head,
+  its score on the reference.
+- ``line`` (with the token encoders, ``line_record``; design:
+  ``docs/specs/2026-12-30-unified-transformer-backbone-design.md`` §4): the
+  validation metrics with the state tokens of the line, one of them, the pass
+  without a gene, a layer of the ``StateOperator`` or the line part of ``V``
+  patched, and the reads of a grid of genes in every validation line.
+- ``sources`` (with the token encoders, ``source_record``): the attention of the
+  gene token over the sources, and the validation metrics without each source.
 - ``grid`` (``grid_record``): a grid of gene pairs scored in every validation line,
   split into line, gene, pair, line-by-gene and line-by-pair parts.
 - ``gradients`` (``gradient_record``): the SL and GeneEffect gradients at the shared
@@ -56,9 +66,11 @@ from src.experiments.sl.benchmark_baselines import (
     METRICS,
     sl_metrics,
     study_lists,
+    training_rate,
 )
-from src.model.sl_embedding import SYMMETRIC
+from src.model.sl_embedding import SYMMETRIC, Line
 from src.model.sl_unified import SET_SIZE, UnifiedModel, phi
+from src.model.stack_encoder import half
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +161,66 @@ class TokenPass(nn.Module):
         return m.pool(m.queries.expand(len(x), -1, -1), x, mask)
 
 
+class ControlPass(nn.Module):
+    """The pass without a gene of the ``StateOperator`` on the state tokens ``state``
+    (k, width) of one line: (k, width). The layers of the stack are its points."""
+
+    def __init__(self, model: UnifiedModel) -> None:
+        super().__init__()
+        self.model = model
+
+    def forward(self, state: Tensor, mask: Tensor) -> Tensor:
+        t = self.model.transition
+        with half(state, t.bf16):
+            out = t.stack(state[None], context=t.none.expand(1, 1, -1), mask=mask[None])
+        return out[0].float()
+
+
+class LinePass(nn.Module):
+    """``UnifiedModel.head_score`` of a model with the token encoders (not of the
+    contrast head) for rows of one line with cells: its state tokens ``state``
+    (k, width; ``Z_c``), their ``mask`` (k,) and its basal mean token ``mean``.
+    ``r_a``, ``r_b``: the two genes on the reference input. Points: ``vectors``,
+    ``V`` of the genes of the rows (A of each row, then B); ``head``, the
+    ``HeadPass``; with the read and the adapter, ``read``, the weights of each gene
+    over the state tokens; with a ``StateOperator``, the layers of its stack in
+    the gene pass, ``control`` (the input: the pass without a gene), ``change``
+    (genes, k, width), ``pooled`` (its mean over the tokens) and ``effect``
+    (``W_e`` of that)."""
+
+    def __init__(self, model: UnifiedModel) -> None:
+        super().__init__()
+        self.model = model
+        self.head = HeadPass(model)
+        points(self, ("read", "control", "change", "pooled", "effect", "vectors"))
+
+    def forward(self, u_a, u_b, r_a, r_b, state, mask, mean, control=None) -> Tensor:
+        m, t = self.model, self.model.transition
+        p = torch.cat([u_a, u_b])
+        has = p.ne(0).any(dim=-1)
+        if t is None:
+            alpha = self.read(m.weights(p, state[None], mask[None])[0])
+            some = torch.tensor(True, device=p.device)
+            v = m.fuse(p, m.state_norm(mean + alpha @ state), some, p[:, :0])
+        else:
+            tokens = torch.stack([t.none.expand(len(p), -1), p], dim=1)
+            with half(state, t.bf16):
+                after = t.stack(
+                    state.expand(len(p), -1, -1),
+                    context=tokens,
+                    mask=mask.expand(len(p), -1),
+                    context_mask=torch.stack([torch.ones_like(has), has], dim=1),
+                )
+            change = (after.float() - self.control(control)) * has[:, None, None]
+            there = mask[:, None].to(state.dtype)
+            change = self.change(change)
+            pooled = self.pooled((change * there).sum(dim=1) / there.sum())
+            v = (p + self.effect(t.out(pooled))) * has[:, None].to(p.dtype)
+        v_a, v_b = self.vectors(v).chunk(2)
+        flag = torch.zeros(len(v_a), device=v.device)
+        return self.head(v_a, v_b, r_a, r_b, None, flag)
+
+
 # ------------------------------------------------------------------ rows and metrics
 
 
@@ -185,10 +257,14 @@ class Held:
         self.line = self.rows["line"].to_numpy()
         self.top_k = int(config["top_k"])
 
-    def metric(self, score: np.ndarray) -> float:
-        """The four-metric mean of ``score`` on the validation lines."""
+    def metric(self, score: np.ndarray, keep: np.ndarray | None = None) -> float:
+        """The four-metric mean of ``score`` on the validation lines (of the rows
+        of ``keep``)."""
+        keep = slice(None) if keep is None else keep
         held = sl_metrics(
-            study_lists(self.rows), np.asarray(score, np.float64), self.top_k
+            study_lists(self.rows[keep]),
+            np.asarray(score, np.float64)[keep],
+            self.top_k,
         )["val"]
         return float(np.mean([held[m] for m in METRICS]))
 
@@ -216,10 +292,72 @@ class Held:
         return out if base is None else out | {"agreement": self.agreement(score, base)}
 
 
-def close(a: Tensor, b: Tensor, what: str) -> None:
+def close(a: Tensor, b: Tensor, what: str, absolute: bool = False) -> float:
+    """The largest difference of the traced pass ``a`` and the model's ``b``; an
+    error at 1e-4 (``absolute``) or at 1e-4 of one plus the largest ``b``."""
     gap = float((a - b).abs().max()) if len(a) else 0.0
-    if gap > 1e-4 * (1.0 + float(b.abs().max()) if len(b) else 1.0):
+    scale = 1.0 if absolute or not len(b) else 1.0 + float(b.abs().max())
+    if not gap < 1e-4 * scale:
         raise ValueError(f"{what}: the traced pass is not the model's score ({gap})")
+    return gap
+
+
+def cosines(x: Tensor) -> float:
+    """The mean cosine of two different rows of ``x``."""
+    c = F.normalize(x.double(), dim=-1)
+    c = c @ c.T
+    return float(c[~torch.eye(len(c), dtype=torch.bool, device=c.device)].mean())
+
+
+def two_way(x: Tensor) -> dict[str, float]:
+    """The shares of the squared size of ``x`` (lines, genes, ...): ``mean``, its
+    mean over the lines and the genes; ``gene``, the mean of a gene over the lines
+    less that mean; ``line``, the mean of a line over the genes less it; and
+    ``gene_line``, the rest. The four add to one."""
+    x = x.double().reshape(*x.shape[:2], -1)
+    mean = x.mean(dim=(0, 1), keepdim=True)
+    gene, line = x.mean(dim=0, keepdim=True) - mean, x.mean(dim=1, keepdim=True) - mean
+    lines, genes = x.shape[:2]
+    size = float(x.square().sum().clamp_min(1e-30))
+    return {
+        "mean": float(mean.square().sum()) * lines * genes / size,
+        "gene": float(gene.square().sum()) * lines / size,
+        "line": float(line.square().sum()) * genes / size,
+        "gene_line": float((x - mean - gene - line).square().sum()) / size,
+    }
+
+
+def follows(x: np.ndarray, y: np.ndarray) -> dict[str, float]:
+    """The rank correlation of ``x`` and ``y`` (lines, genes; a NaN of ``y`` is
+    left out): over every cell, of the means of the genes over the lines, and in a
+    gene over the lines (the mean over the genes with five or more lines)."""
+
+    def rank(a: np.ndarray, b: np.ndarray) -> float:
+        keep = np.isfinite(b)
+        if keep.sum() < 5 or np.ptp(a[keep]) == 0 or np.ptp(b[keep]) == 0:
+            return float("nan")
+        return float(spearmanr(a[keep], b[keep])[0])
+
+    seen = np.isfinite(y).any(axis=0)
+    in_gene = [rank(x[:, g], y[:, g]) for g in range(x.shape[1])]
+    return {
+        "cells": rank(x.ravel(), y.ravel()),
+        "genes": rank(x[:, seen].mean(axis=0), np.nanmean(y[:, seen], axis=0))
+        if seen.any() else float("nan"),
+        "lines_in_a_gene": float(np.nanmean(in_gene))
+        if np.isfinite(in_gene).any() else float("nan"),
+    }  # fmt: skip
+
+
+def grid_genes(
+    model: UnifiedModel, pairs: embedding.PairRows, at: Tensor
+) -> np.ndarray:
+    """``GRID_GENES`` genes of the rows ``at`` with a vector: one seeded draw."""
+    u = model.gene_vectors()
+    genes = torch.cat([pairs.a[at], pairs.b[at]]).unique()
+    genes = genes[u[genes].ne(0).any(dim=-1)].cpu().numpy()
+    rng = np.random.default_rng(SEED)
+    return np.sort(rng.choice(genes, min(GRID_GENES, len(genes)), replace=False))
 
 
 def norm(x: Tensor) -> Tensor:
@@ -462,12 +600,6 @@ def token_record(
     traced = NNsight(TokenPass(model))
     pool, heads = model.pool, model.pool.heads
 
-    def cosines(x: Tensor) -> float:
-        """The mean cosine of two different rows of ``x``."""
-        c = F.normalize(x.double(), dim=-1)
-        c = c @ c.T
-        return float(c[~torch.eye(len(c), dtype=torch.bool, device=c.device)].mean())
-
     def common(x: Tensor) -> float:
         """The share of the squared size of the rows of ``x`` in their mean."""
         return float(x.mean(dim=0).square().sum() / x.square().sum(dim=-1).mean())
@@ -576,6 +708,8 @@ def head_activations(
         if tokens.head is not None:
             raise ValueError("a line with a head change is not read here")
         a, b, flag = pairs.a[rows], pairs.b[rows], pairs.combinatorial[rows]
+        if model.cell_state is not None:  # the head has a flag input of zero
+            flag = torch.zeros_like(flag)
         x_a, x_b = tokens.of(a), tokens.of(b)
         v_a, v_b, cell = model.gene_pair(u[a], u[b], tokens, x_a, x_b)
         r_a, r_b, _ = model.gene_pair(u[a], u[b], reference, absent(x_a), absent(x_b))
@@ -598,8 +732,9 @@ def head_scores(
     model), with the parts of the head in two parts and the norms of ``phi``.
     ``patch``: ``prior`` or ``delta`` (that part alone), ``tied`` (the second part
     read by the first weights), ``("scale", s)`` (the second part times ``s``),
-    ``("flag", value)``, or ``reference`` (the line's ``phi`` replaced by the
-    reference's)."""
+    ``("flag", value)``, ``reference`` (the line's ``phi`` replaced by the
+    reference's), or ``no_pair`` (the product half of each ``phi`` set to zero:
+    the model's ``no_pair_term``)."""
     traced = NNsight(HeadPass(model))
     two = model.head_form not in SYMMETRIC
     names = ("v_a", "v_b", "r_a", "r_b", "cell", "flag")
@@ -607,12 +742,18 @@ def head_scores(
     out = defaultdict(list)
     with torch.no_grad():
         first = model.head[0].weight[:, : 2 * model.width] if two else None
+        sums = torch.arange(2 * model.width, device=acts["flag"].device) < model.width
+        sums = sums.to(acts["v_a"].dtype)
         for start in range(0, len(acts["flag"]), chunk):
             part = [acts[name][start : start + chunk] for name in names]
             with traced.trace(*part):
+                if kind == "no_pair":
+                    traced.reference.output = traced.reference.output * sums
                 reference = traced.reference.output.save()
                 if kind == "reference":
                     traced.line.output = reference
+                if kind == "no_pair":
+                    traced.line.output = traced.line.output * sums
                 line = traced.line.output.save()
                 if two:
                     if kind == "flag":
@@ -707,6 +848,7 @@ def head_record(
         "prior_alone": held.score(head_scores(model, acts, "prior")["score"], score),
         "delta_alone": held.score(head_scores(model, acts, "delta")["score"], score),
         "tied": held.score(tied["score"], score),
+        "no_pair_term": held.score(head_scores(model, acts, "no_pair")["score"], score),
         "flag_0": held.score(head_scores(model, acts, ("flag", 0.0))["score"], score),
         "flag_1": held.score(head_scores(model, acts, ("flag", 1.0))["score"], score),
     } | {
@@ -749,6 +891,427 @@ def swap_record(
     return {"head_on_backbone": grid, "cosine_of_v": cosine}
 
 
+# -------------------------------------------------------------- with the token encoders
+
+
+def effective_rank(values: Tensor) -> Tensor:
+    """The exponential of the entropy of the shares of ``values`` (..., n)."""
+    share = values / values.sum(dim=-1, keepdim=True).clamp_min(1e-30)
+    return torch.exp(-(share * share.clamp_min(1e-30).log()).sum(dim=-1))
+
+
+@embedding.scoring
+def line_record(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Of a model with the token encoders on the validation rows: what the score
+    takes from the state tokens of the line, ``Z_c`` (the mean cell token, then the
+    K program tokens). ``E = V - R`` is the line part of the gene-in-line vector;
+    with a ``StateOperator`` it is ``W_e`` of the mean change of the state.
+
+    ``scores``: the validation metric and the rank agreement with the model's score
+    in a line, with one patch of ``LinePass`` each:
+
+    - ``other_line`` and ``mean_state``: the state of another validation line (one
+      seeded map), and the mean state of the SL training lines;
+    - ``mean_token_*`` and ``programs_*``: that token, or the K program tokens,
+      from ``mean_state`` or ``other_line`` or set to ``zero``; ``programs_masked``:
+      no program token, as in a bulk-only line; ``program_<i>_masked`` and
+      ``program_<i>_other_line``: one program token;
+    - ``effect_gene_mean`` and ``effect_rest``: ``E`` replaced by its mean over the
+      validation lines, ``E_g``, and by ``E - E_g``;
+    - with a ``StateOperator``, ``control_zero`` and ``control_mean``: the pass
+      without a gene set to zero and to its mean over the SL training lines; and
+      ``layer_<l>``: the state of the other line, with the change of the state
+      after layer ``l`` taken from the line itself (after the last layer only the
+      final norm reads the other line).
+
+    ``grid``: reads of ``GRID_GENES`` genes in every validation line. ``two_way`` of
+    ``E`` and, with a ``StateOperator``, of the change of the state, of its mean
+    over the tokens and of the change after each layer; the share of each token in
+    the change, the cosines and the effective rank of the tokens' changes; the
+    weight of the gene token in each layer's attention over the perturbation tokens
+    (``two_way`` of it less its mean; ``follows`` of it and the predicted and the
+    measured dependency, minus GeneEffect). With the read and the adapter: the
+    weights of the read over the state tokens. ``state``: of the state tokens of
+    the lines with every token."""
+    held = Held(data, config)
+    at = torch.tensor(held.at, device=data.device)
+    line_of, u = pairs.line[at], model.gene_vectors()
+    width, k, t = model.width, model.programs, model.transition
+    lines = sorted(set(line_of.tolist()))
+    traced = NNsight(LinePass(model))
+    without = None if t is None else NNsight(ControlPass(model))
+    kinds = [] if t is None else list(t.stack.layer_types)
+    ends = [i for i, kind in enumerate(kinds) if kind == "f"]
+    kept: dict[int, Line] = {}
+
+    def tokens(line: int) -> Line:
+        if line not in kept:
+            kept[line] = embedding.one_line(model, data, line, None, None)
+        return kept[line]
+
+    def state(line: int) -> tuple[Tensor, Tensor, Tensor]:
+        found = tokens(line)
+        return found.cells, found.mask, found.mean
+
+    first = tokens(lines[0])
+    if (
+        model.contrast or model.private or first.genes or first.scale is not None
+        or first.context is not None
+        or any(tokens(line).cells is None for line in lines)
+    ):  # fmt: skip
+        raise ValueError(
+            "line_record: the default head, no private adapter, no context input, "
+            "and cells for every validation line"
+        )
+    trained = [s for s in map(state, data.training_lines.tolist()) if s[0] is not None]
+    there = torch.stack([s[1] for s in trained]).unsqueeze(-1).to(first.cells.dtype)
+
+    def mean_of(values: Sequence[Tensor]) -> Tensor:
+        """The mean of each token (k, width) over the training lines that have it."""
+        return (torch.stack(list(values)) * there).sum(dim=0) / there.sum(0).clamp_min(
+            1
+        )
+
+    mean_state = (
+        mean_of([s[0] for s in trained]),
+        torch.stack([s[2] for s in trained]).mean(dim=0),
+    )
+
+    def control(z: Tensor, mask: Tensor) -> tuple[Tensor, list[Tensor]]:
+        """The pass without a gene of a state, and the state after each layer."""
+        hidden = []
+        with without.trace(z, mask):
+            for i in ends:
+                layer = without.model.transition.stack.layers[i][2].output[0]
+                hidden.append(layer.float().save())
+            out = without.output.save()
+        return out, hidden
+
+    def passed(
+        line, a, b, state_=None, control_=None, vectors=None, layer=None, read=False
+    ) -> dict[str, Any]:
+        z, mask, mean = state_ or state(line)
+        r_a, r_b, _ = model.gene_pair(u[a], u[b], tokens(line).reference)
+        base = None if t is None else control(z, mask)[0]
+        hidden, attention, out = [], [], {}
+        with traced.trace(u[a], u[b], r_a, r_b, z, mask, mean, base):
+            if t is None:
+                if read:
+                    weights = traced.read.output.save()
+            else:
+                stack = traced.model.transition.stack
+                for i, kind in enumerate(kinds):
+                    if read and kind == "c":
+                        seen = stack.layers[i][1].output[1].post_softmax_attn
+                        attention.append(seen.float().save())
+                    if kind == "f":
+                        if layer is not None and layer[0] == i:
+                            now = stack.layers[i][2].output
+                            stack.layers[i][2].output = layer[1].to(now.dtype)
+                        hidden.append(stack.layers[i][2].output.float().save())
+                if control_ is not None:
+                    traced.control.output = control_
+                if read:
+                    change = traced.change.output.save()
+                    pooled = traced.pooled.output.save()
+            if vectors is not None:
+                traced.vectors.output = vectors(
+                    traced.vectors.output, torch.cat([r_a, r_b])
+                )
+            v = traced.vectors.output.save()
+            score = traced.output.save()
+        out = {"score": score, "vectors": v, "hidden": hidden, "attention": attention}
+        if read and t is None:
+            out["weights"] = weights
+        elif read:
+            out |= {"change": change, "pooled": pooled}
+        return out
+
+    order = np.random.default_rng(SEED).permutation(lines)
+    other = dict(zip(order.tolist(), np.roll(order, 1).tolist()))
+
+    def mixed(line: int, source: Any, where: Sequence[int], masked: bool = False):
+        """The state of ``line`` with the tokens ``where`` from the state ``source``
+        (None: zero), or left out (``masked``)."""
+        z, mask, mean = state(line)
+        z, mask = z.clone(), mask.clone()
+        if masked:
+            mask[where] = False
+        elif source is None:
+            z[where] = 0.0
+        else:
+            z[where], mask[where] = source[0][where], source[1][where]
+        return {"state_": (z, mask, mean)}
+
+    def mean_like(line: int) -> tuple[Tensor, Tensor, Tensor]:
+        """The mean state, for the tokens that ``line`` has."""
+        return mean_state[0], state(line)[1], mean_state[1]
+
+    patches: dict[str, Any] = {
+        "other_line": lambda line, base: {"state_": state(other[line])},
+        "mean_state": lambda line, base: {"state_": mean_like(line)},
+    }
+    slots = {"mean_token": [0]} | ({"programs": list(range(1, 1 + k))} if k else {})
+    for name, where in slots.items():
+        patches |= {
+            f"{name}_mean_state": lambda line, base, where=where: mixed(
+                line, mean_like(line), where
+            ),
+            f"{name}_other_line": lambda line, base, where=where: mixed(
+                line, state(other[line]), where
+            ),
+            f"{name}_zero": lambda line, base, where=where: mixed(line, None, where),
+        }
+    if k:
+        patches["programs_masked"] = lambda line, base: mixed(
+            line, None, slots["programs"], True
+        )
+    for i in range(1, 1 + k if k > 1 else 1):
+        patches |= {
+            f"program_{i}_masked": lambda line, base, i=i: mixed(line, None, [i], True),
+            f"program_{i}_other_line": lambda line, base, i=i: mixed(
+                line, state(other[line]), [i]
+            ),
+        }
+
+    def effect(line: int, genes: Tensor) -> Tensor:
+        """``E`` (genes, width) of the genes in the line."""
+        found = tokens(line)
+        return torch.cat([
+            model.gene_pair(u[part], u[part], found)[0]
+            - model.gene_pair(u[part], u[part], found.reference)[0]
+            for part in genes.split(8192)
+        ])  # fmt: skip
+
+    every = torch.cat([pairs.a[at], pairs.b[at]]).unique()
+    centre = torch.zeros(len(u), width, device=data.device)
+    centre[every] = sum(effect(line, every) for line in lines) / len(lines)
+
+    def moved(line: int, base: Mapping[str, Any], rest: bool) -> dict[str, Any]:
+        mine = centre[base["genes"]]
+        return {"vectors": (lambda v, r: v - mine) if rest else (lambda v, r: r + mine)}
+
+    patches["effect_gene_mean"] = lambda line, base: moved(line, base, False)
+    patches["effect_rest"] = lambda line, base: moved(line, base, True)
+    if t is not None:
+        mean_control = mean_of([control(z, mask)[0] for z, mask, _ in trained])
+        patches["control_zero"] = lambda line, base: {
+            "control_": torch.zeros_like(mean_control)
+        }
+        patches["control_mean"] = lambda line, base: {"control_": mean_control}
+        for at_layer, end in enumerate(ends):
+
+            def transplanted(line, base, at_layer=at_layer, end=end) -> dict[str, Any]:
+                far = state(other[line])
+                change = (
+                    base["hidden"][at_layer] - control(*state(line)[:2])[1][at_layer]
+                )
+                moved_to = control(*far[:2])[1][at_layer] + change
+                return {"state_": far, "layer": (end, moved_to)}
+
+            patches[f"layer_{at_layer + 1}"] = transplanted
+
+    rows, gap = Rows(len(at)), 0.0
+    for line, where in blocks(line_of, CHUNK):
+        own = at[where]
+        a, b = pairs.a[own], pairs.b[own]
+        base = passed(line, a, b) | {"genes": torch.cat([a, b])}
+        mine = model.head_score(u[a], u[b], pairs.combinatorial[own], tokens(line))
+        gap = max(gap, close(base["score"], mine, "line", True))
+        rows.put("score", where, base["score"])
+        for name, patch in patches.items():
+            rows.put(name, where, passed(line, a, b, **patch(line, base))["score"])
+    score = rows["score"]
+
+    genes = torch.tensor(grid_genes(model, pairs, at), device=data.device)
+    reads = [passed(line, genes, genes, read=True) for line in lines]
+
+    def of(name: str) -> Tensor:
+        return torch.stack([found[name][: len(genes)] for found in reads])
+
+    e = torch.stack([effect(line, genes) for line in lines])
+    v = of("vectors")
+    dependency = -model.readout(u[genes][None, :, :width], v)[..., 0].cpu().numpy()
+    measured = -data.targets[torch.tensor(lines, device=data.device)][:, genes]
+    measured = measured.cpu().numpy()
+    z = torch.stack([state(line)[0] for line in lines])
+    masks = torch.stack([state(line)[1] for line in lines])
+    full = masks.all(dim=1)
+    size = norm(e).cpu().numpy()
+    grid: dict[str, Any] = {
+        "genes": int(len(genes)),
+        "lines": int(len(lines)),
+        "lines_with_every_token": int(full.sum()),
+        "measured_cells": int(np.isfinite(measured).sum()),
+        "effect": two_way(e),
+        "effect_over_reference": float(np.median(size / norm(v - e).cpu().numpy())),
+        "effect_rank": float(np.mean([unified.spread(x)["effective_rank"] for x in e])),
+        "effect_cosine_of_two_genes": float(np.mean([cosines(x) for x in e])),
+        "effect_cosine_of_two_lines": float(
+            np.mean([cosines(x) for x in e.transpose(0, 1)])
+        ),
+        "effect_follows_predicted": follows(size, dependency),
+        "effect_follows_measured": follows(size, measured),
+    }
+    tokens_ = z[full]  # (lines, 1 + K, width)
+    unit = F.normalize(tokens_.double(), dim=-1)
+    alike = unit @ unit.mT
+    apart = ~torch.eye(max(k, 1), dtype=torch.bool, device=z.device)
+    grid["state"] = {
+        "token_share": (
+            tokens_.square().sum(dim=(0, 2)) / tokens_.square().sum()
+        ).tolist(),
+        "line_share": (
+            (tokens_ - tokens_.mean(dim=0)).square().sum(dim=(0, 2))
+            / tokens_.square().sum(dim=(0, 2))
+        ).tolist(),
+        "cosine_mean_token_programs": float(alike[:, 0, 1 : 1 + k].mean())
+        if k else None,
+        "cosine_of_two_programs": float(alike[:, 1 : 1 + k, 1 : 1 + k][:, apart].mean())
+        if k > 1 else None,
+        "program_rank": float(effective_rank(
+            torch.linalg.svdvals(tokens_[:, 1 : 1 + k].double()).square()
+        ).mean()) if k else None,
+    }  # fmt: skip
+    if t is None:
+        weights = of("weights")[full]  # (lines, genes, 1 + K)
+        own = weights[..., 0]
+        grid["read"] = {
+            "token_weight": weights.mean(dim=(0, 1)).tolist(),
+            "mean_token_weight": two_way(own - own.mean()),
+            "mean_token_weight_spread": float(own.std()),
+        }
+    else:
+        here = masks[:, None, :, None].to(z.dtype)
+        change = of("change") * here  # (lines, genes, 1 + K, width)
+        sizes = change.square().sum(dim=-1)
+        state_size = (z * here[:, 0]).flatten(1).norm(dim=-1)
+        unit = F.normalize(change[full].double(), dim=-1)
+        alike = unit @ unit.mT
+        grid["change"] = {
+            "tokens": two_way(change),
+            "mean_over_tokens": two_way(of("pooled")),
+            "over_state": float(
+                (sizes.sum(dim=-1).sqrt() / state_size[:, None]).median()
+            ),
+            "token_share": (sizes.sum(dim=(0, 1)) / sizes.sum()).tolist(),
+            "cosine_mean_token_programs": float(alike[..., 0, 1 : 1 + k].mean())
+            if k else None,
+            "cosine_of_two_programs": float(
+                alike[..., 1 : 1 + k, 1 : 1 + k][..., apart].mean()
+            ) if k > 1 else None,
+            "token_rank": float(effective_rank(
+                torch.linalg.svdvals(change[full].double()).square()
+            ).mean()),
+        }  # fmt: skip
+        still = [control(*state(line)[:2])[1] for line in lines]
+        grid["layers"] = [
+            two_way(
+                (torch.stack([found["hidden"][i][: len(genes)] for found in reads])
+                 - torch.stack([hidden[i] for hidden in still])[:, None]) * here
+            )
+            for i in range(len(ends))
+        ]  # fmt: skip
+        count = masks.sum(dim=1)[:, None, None]
+        grid["attention"] = []
+        for i in range(len(ends)):
+            # the weight of the gene token: (lines, genes, heads, 1 + K)
+            gene = torch.stack([found["attention"][i][: len(genes)] for found in reads])
+            gene = gene[..., 1] * masks[:, None, None, :]
+            heads = gene.sum(dim=-1) / count
+            both = heads.mean(dim=-1)
+            grid["attention"].append({
+                "mean": float(both.mean()),
+                "spread": float(both.std()),
+                "quantiles": unified.quantiles(gene[full]),
+                "heads": heads.mean(dim=(0, 1)).tolist(),
+                "tokens": gene[full].mean(dim=(0, 1, 2)).tolist(),
+                "shares": two_way(both - both.mean()),
+                "follows_predicted": follows(both.cpu().numpy(), dependency),
+                "follows_measured": follows(both.cpu().numpy(), measured),
+            })  # fmt: skip
+    return {
+        "programs": k,
+        "operator_layers": len(ends),
+        "rows": int(len(at)),
+        "lines": int(len(lines)),
+        "largest_difference": gap,
+        "scores": {"model": held.score(score)}
+        | {name: held.score(rows[name], score) for name in patches},
+        "grid": grid,
+    }
+
+
+@embedding.scoring
+def source_record(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Of the ``GeneTokenEncoder`` on the genes of the validation rows.
+    ``attention``: for each layer, the weight of the gene token over itself and
+    over the token of each source (the mean over the heads and over the genes
+    with every source). ``scores``: the validation metric on every row and on the
+    rows of a pair that its study did not label in a training line
+    (``study_new``), and the rank agreement with the model's score, of the model
+    (``none``) and with each source absent for every gene; ``genes_without_a
+    _vector``: the genes of the rows that then have no source."""
+    held = Held(data, config)
+    at = torch.tensor(held.at, device=data.device)
+    encoder = model.gene_encoder
+    names = list(encoder.projections)
+    genes = torch.cat([pairs.a[at], pairs.b[at]]).unique()
+    genes = genes[genes >= 0]
+    vectors = {n: getattr(model, f"vectors_{n}")[genes] for n in names}
+    present = {n: getattr(model, f"present_{n}")[genes] for n in names}
+    traced = NNsight(encoder)
+    seen = []
+    with traced.trace(vectors, present):
+        for i, kind in enumerate(encoder.stack.layer_types):
+            if kind == "a":
+                weights = traced.stack.layers[i][1].output[1].post_softmax_attn
+                seen.append(weights.float().save())
+        out = traced.output.save()
+    gap = close(out, model.gene_vectors()[genes], "gene encoder", True)
+    every = torch.stack(list(present.values()), dim=1).all(dim=1)
+    base = embedding.pair_scores(model, data, pairs, held.at, config)
+    training = data.rows[data.rows["split"] == "train"]
+    new = np.isnan(training_rate(training, held.rows))
+
+    def both(score: np.ndarray) -> dict[str, float]:
+        return held.score(score, base) | {"study_new": held.metric(score, new)}
+
+    scores = {"none": both(base)}
+    for name in names:
+        kept = getattr(model, f"present_{name}")
+        setattr(model, f"present_{name}", torch.zeros_like(kept))
+        try:
+            score = embedding.pair_scores(model, data, pairs, held.at, config)
+            lost = int((~model.gene_vectors()[genes].ne(0).any(dim=-1)).sum())
+        finally:
+            setattr(model, f"present_{name}", kept)
+        scores[name] = both(score) | {"genes_without_a_vector": lost}
+    return {
+        "sources": names,
+        "genes": int(len(genes)),
+        "genes_with_every_source": int(every.sum()),
+        "genes_with_each_source": {n: int(present[n].sum()) for n in names},
+        "rows_study_new": int(new.sum()),
+        "largest_difference": gap,
+        "attention": [
+            dict(zip(["gene", *names], w[every][:, :, 0].mean(dim=(0, 1)).tolist()))
+            for w in seen
+        ],
+        "scores": scores,
+    }
+
+
 # ------------------------------------------------------------- every form of the model
 
 
@@ -767,10 +1330,7 @@ def grid_record(
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
     u = model.gene_vectors()
-    genes = torch.cat([pairs.a[at], pairs.b[at]]).unique()
-    genes = genes[u[genes].ne(0).any(dim=-1)].cpu().numpy()
-    rng = np.random.default_rng(SEED)
-    genes = np.sort(rng.choice(genes, min(GRID_GENES, len(genes)), replace=False))
+    genes = grid_genes(model, pairs, at)
     first, second = np.triu_indices(len(genes), 1)
     a = torch.tensor(genes[first], device=data.device)
     b = torch.tensor(genes[second], device=data.device)
@@ -826,18 +1386,20 @@ def gradient_record(
     loader = make_cm_mis_loader(
         pairs.cm_mis, seed=seed + unified.STREAM * GRADIENT_PART
     )
-    groups = unified.probes(model) | {
-        "adapter_all": list(model.fusion["adapter"].parameters()),
-        "cell_token": list(model.cell_token.parameters()),
-    }
+    groups = unified.probes(model) | {"cell_token": list(model.cell_token.parameters())}
+    if "adapter" in model.fusion:
+        groups["adapter_all"] = list(model.fusion["adapter"].parameters())
+    if model.transition is not None:
+        groups["operator_out"] = [model.transition.out.weight]
     if model.encoder is not None:
         groups["encoder"] = list(model.encoder.trained)
     if model.form == "operator":
         groups["readout"] = list(model.geneeffect_head.parameters())
-    if model.programs:
+    if model.queries is not None:
         groups["token_encoder"] = [
             *model.cell_block.parameters(), *model.pool.parameters(), model.queries
         ]  # fmt: skip
+    groups = {name: weights for name, weights in groups.items() if weights}
     found = defaultdict(list)
     for batch in itertools.islice(loader, steps):
         if data.live is not None:  # the cells of a step through the encoder
@@ -871,10 +1433,27 @@ def gradient_record(
 
 def swap(out: Path, data: embedding.Data | None, shared: Mapping[str, Any]) -> None:
     """Writes ``swap.json`` of the runs of the shared form on one load of the data."""
-    if len(shared) > 1:
+    if len(shared) > 1 and len({run[0].width for run in shared.values()}) == 1:
         config = next(iter(shared.values()))[2]
         runs = {name: run[:2] for name, run in shared.items()}
         write_json(out / "swap.json", swap_record(data, config, runs))
+
+
+def selected(run_dir: Path) -> dict[str, Any]:
+    """The selected weights of a run with their config and their check: ``best.pt``,
+    or of a fit of the search (``--fit-only``: no ``best.pt``) those of its
+    ``resume.pt`` with the config of ``states/initial.pt``."""
+    if (run_dir / "best.pt").exists():
+        return torch.load(run_dir / "best.pt", map_location="cpu", weights_only=False)
+    fit = torch.load(run_dir / "resume.pt", map_location="cpu", weights_only=False)
+    if not fit["fit"]["done"]:
+        raise ValueError(f"{run_dir}: the fit is not finished")
+    start = torch.load(
+        run_dir / "states" / "initial.pt", map_location="cpu", weights_only=False
+    )
+    best = fit["fit"]["best"]
+    return {"weights": best["weights"], "config": start["config"],
+            "check": best["check"]}  # fmt: skip
 
 
 def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
@@ -884,7 +1463,7 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
     for run_dir in run_dirs:
         if (out / f"{run_dir.name}.json").exists():
             raise FileExistsError(f"{out} has {run_dir.name}; use a new --out")
-        kept = torch.load(run_dir / "best.pt", map_location="cpu", weights_only=False)
+        kept = selected(run_dir)
         config = kept["config"]
         if config.get("ranking_unit") != "line_study":
             raise ValueError(f"{run_dir}: expected a line_study checkpoint")
@@ -923,6 +1502,9 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
             )  # fmt: skip
             record["parts"] = head_record(model, data, config, acts, start)
             shared[run_dir.name] = (model, acts, config)
+            if model.cell_state is not None:
+                record["line"] = line_record(model, data, pairs, config)
+                record["sources"] = source_record(model, data, pairs, config)
         record["grid"] = grid_record(model, data, pairs, config)
         record["gradients"] = gradient_record(model, data, pairs, config, steps)
         write_json(out / f"{run_dir.name}.json", record)

@@ -10,6 +10,7 @@ import torch
 
 pytest.importorskip("nnsight")
 
+from src.experiments.sl import embedding  # noqa: E402
 from src.experiments.sl import unified_diagnostics as diagnostics  # noqa: E402
 from tests.experiments.sl.test_unified import built, randomize  # noqa: E402
 
@@ -72,4 +73,49 @@ def test_the_parts_of_the_head_in_two_parts_add_to_the_score_and_a_swap_is_its_o
     for name, (_, _, record) in runs.items():
         own = swap["head_on_backbone"][name][name]
         assert own == pytest.approx(record["scores"]["model"]["metric"])
+    assert finite(diagnostics.gradient_record(model, data, pairs, config, 2))
+
+
+@pytest.mark.parametrize("name", ["enc", "ops"])
+def test_the_line_pass_is_the_score_and_a_patch_changes_what_it_names(name: str):
+    config, data, model, pairs, _ = built(name)
+    randomize(model)
+    with torch.no_grad():
+        for parameter in model.head.parameters():
+            parameter.normal_(std=0.3)
+    record = diagnostics.line_record(model, data, pairs, config)
+    scores, grid = record["scores"], record["grid"]
+    assert record["largest_difference"] < 1e-4
+    assert finite(scores)
+    # the two parts of the line part of V are the model: neither alone is its score
+    assert scores["effect_rest"]["agreement"] < 1 > scores["other_line"]["agreement"]
+    assert {"mean_token_zero", "programs_masked", "program_2_other_line"} <= set(scores)
+    for shares in (grid["effect"], *grid.get("layers", [])):
+        assert sum(shares.values()) == pytest.approx(1.0)
+    if name == "ops":
+        # after the last layer only the final norm reads the other line
+        last = scores[f"layer_{record['operator_layers']}"]["agreement"]
+        assert last > scores["other_line"]["agreement"]
+        assert scores["control_zero"]["agreement"] < 1
+        assert len(grid["attention"]) == record["operator_layers"] == 2
+        assert sum(grid["change"]["token_share"]) == pytest.approx(1.0)
+    else:
+        assert sum(grid["read"]["token_weight"]) == pytest.approx(1.0)
+    sources = diagnostics.source_record(model, data, pairs, config)
+    assert sources["largest_difference"] < 1e-4
+    for layer in sources["attention"]:
+        assert sum(layer.values()) == pytest.approx(1.0, abs=1e-4)
+    assert sources["scores"]["none"]["agreement"] == pytest.approx(1.0)
+    acts = diagnostics.head_activations(model, data, pairs, config)
+    parts = diagnostics.head_record(model, data, config, acts)
+    assert parts["scores"]["no_pair_term"]["agreement"] < 1
+    model.no_pair_term = True
+    without = embedding.pair_scores(
+        model, data, pairs, diagnostics.Held(data, config).at, config
+    )
+    model.no_pair_term = False
+    assert np.allclose(
+        diagnostics.head_scores(model, acts, "no_pair")["score"], without, atol=1e-4
+    )
+    assert finite(diagnostics.grid_record(model, data, pairs, config))
     assert finite(diagnostics.gradient_record(model, data, pairs, config, 2))

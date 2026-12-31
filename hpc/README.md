@@ -1326,6 +1326,20 @@ for arm in encoders encoders_contrast encoders_operator; do
 done
 ```
 
+The diagnostics (`sl-unified-diagnostics`, above) read these runs too. For a model with the token encoders, the file
+of a run also has `line` and `sources`. `line` has the validation metric with a patch of the state tokens of the
+line, of one token, of the pass without a gene, of a layer of the operator or of the line part of `V`, and the reads
+of 64 genes in every validation line. `sources` has the attention of the gene token over the sources and the metric
+without each source. A folder without `best.pt` (a fit of the search) gives the selected weights of its `resume.pt`.
+One call takes one GPU.
+
+```bash
+for s in 0 1 2; do (CUDA_VISIBLE_DEVICES=$s PYTHONPATH=data/models/stack/site setsid nohup hpc/run.sh \
+  sl-unified-diagnostics --out outputs/sl/unified_diagnostics_encoders/seed$s \
+  outputs/sl/unified/unified_encoders_seed$s outputs/sl/unified/unified_encoders_operator_seed$s \
+  > outputs/launches/unified_diagnostics_encoders_seed$s.log 2>&1 < /dev/null &); done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
