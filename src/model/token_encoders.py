@@ -151,21 +151,26 @@ class StateOperator(nn.Module):
         seen = mask.clone()
         seen[:, 0] |= ~mask.any(dim=1)
         none = self.none.expand(lines, 1, -1)
-        control = self.stack(state, context=none, mask=seen)
         each = state[:, None].expand(-1, genes, -1, -1).reshape(-1, k, width)
         tokens = torch.stack(
             [self.none.expand(lines * genes, -1), p.repeat(lines, 1)], dim=1
         )
         has = p.ne(0).any(dim=-1)
         present = has.repeat(lines)
-        after = self.stack(
-            each,
-            context=tokens,
-            mask=seen[:, None].expand(-1, genes, -1).reshape(-1, k),
-            context_mask=torch.stack([torch.ones_like(present), present], dim=1),
-        )
+        # the gene pass keeps (lines * genes * k) tokens of every layer for the
+        # backward pass: bfloat16 on a GPU halves them
+        with torch.autocast(
+            state.device.type, dtype=torch.bfloat16, enabled=state.is_cuda
+        ):
+            control = self.stack(state, context=none, mask=seen)
+            after = self.stack(
+                each,
+                context=tokens,
+                mask=seen[:, None].expand(-1, genes, -1).reshape(-1, k),
+                context_mask=torch.stack([torch.ones_like(present), present], dim=1),
+            )
         # in training the two passes have a dropout draw each: zero by the mask
-        change = after.view(lines, genes, k, width) - control[:, None]
+        change = after.float().view(lines, genes, k, width) - control.float()[:, None]
         return change * has[None, :, None, None]
 
     def forward(self, p: Tensor, state: Tensor, mask: Tensor) -> Tensor:
