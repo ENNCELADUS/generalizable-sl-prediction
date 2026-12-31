@@ -5,6 +5,7 @@ a patch changes what it names."""
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
@@ -83,8 +84,14 @@ def test_the_line_pass_is_the_score_and_a_patch_changes_what_it_names(name: str)
     with torch.no_grad():
         for parameter in model.head.parameters():
             parameter.normal_(std=0.3)
-    record = diagnostics.line_record(model, data, pairs, config)
+    measured = pd.DataFrame(
+        np.random.default_rng(0).normal(size=(len(data.lines), len(data.genes))),
+        index=data.lines, columns=data.genes,
+    )  # fmt: skip
+    record = diagnostics.line_record(model, data, pairs, config, measured)
     scores, grid = record["scores"], record["grid"]
+    assert grid["measured_cells"] == grid["genes"] * grid["lines"]
+    assert np.isfinite(grid["effect_follows_measured"]["cells"])
     assert record["largest_difference"] < 1e-4
     assert finite(scores)
     # the two parts of the line part of V are the model: neither alone is its score

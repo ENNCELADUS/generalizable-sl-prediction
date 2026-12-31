@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import torch
 from nnsight import NNsight
 from scipy.stats import spearmanr
@@ -340,9 +341,11 @@ def follows(x: np.ndarray, y: np.ndarray) -> dict[str, float]:
 
     seen = np.isfinite(y).any(axis=0)
     in_gene = [rank(x[:, g], y[:, g]) for g in range(x.shape[1])]
+    # the mean of a gene: of both over the lines with its ``y``
+    known = np.where(np.isfinite(y), x, np.nan)[:, seen]
     return {
         "cells": rank(x.ravel(), y.ravel()),
-        "genes": rank(x[:, seen].mean(axis=0), np.nanmean(y[:, seen], axis=0))
+        "genes": rank(np.nanmean(known, axis=0), np.nanmean(y[:, seen], axis=0))
         if seen.any() else float("nan"),
         "lines_in_a_gene": float(np.nanmean(in_gene))
         if np.isfinite(in_gene).any() else float("nan"),
@@ -906,6 +909,7 @@ def line_record(
     data: embedding.Data,
     pairs: embedding.PairRows,
     config: Mapping[str, Any],
+    gene_effect: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Of a model with the token encoders on the validation rows: what the score
     takes from the state tokens of the line, ``Z_c`` (the mean cell token, then the
@@ -935,9 +939,10 @@ def line_record(
     the change, the cosines and the effective rank of the tokens' changes; the
     weight of the gene token in each layer's attention over the perturbation tokens
     (``two_way`` of it less its mean; ``follows`` of it and the predicted and the
-    measured dependency, minus GeneEffect). With the read and the adapter: the
-    weights of the read over the state tokens. ``state``: of the state tokens of
-    the lines with every token."""
+    measured dependency, minus GeneEffect; ``gene_effect``: the measured table,
+    lines by genes, of which the validation lines are read). With the read and the
+    adapter: the weights of the read over the state tokens. ``state``: of the state
+    tokens of the lines with every token."""
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
     line_of, u = pairs.line[at], model.gene_vectors()
@@ -1137,8 +1142,12 @@ def line_record(
     e = torch.stack([effect(line, genes) for line in lines])
     v = of("vectors")
     dependency = -model.readout(u[genes][None, :, :width], v)[..., 0].cpu().numpy()
-    measured = -data.targets[torch.tensor(lines, device=data.device)][:, genes]
-    measured = measured.cpu().numpy()
+    measured = np.full(dependency.shape, np.nan)
+    if gene_effect is not None:  # of the validation lines: ``Data.targets`` has none
+        measured = -gene_effect.reindex(
+            index=[data.lines[i] for i in lines],
+            columns=[data.genes[g] for g in genes.tolist()],
+        ).to_numpy(dtype=np.float64)
     z = torch.stack([state(line)[0] for line in lines])
     masks = torch.stack([state(line)[1] for line in lines])
     full = masks.all(dim=1)
@@ -1458,7 +1467,7 @@ def selected(run_dir: Path) -> dict[str, Any]:
 
 def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
     out.mkdir(parents=True, exist_ok=True)
-    loaded, data = None, None
+    loaded, data, base = None, None, None
     shared: dict[str, tuple[UnifiedModel, Mapping[str, Tensor], Any]] = {}
     for run_dir in run_dirs:
         if (out / f"{run_dir.name}.json").exists():
@@ -1475,7 +1484,7 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
         if inputs != loaded:
             swap(out, data, shared)
             shared = {}
-            data, _, _ = embedding.load_data(config, torch.device(device))
+            data, base, _ = embedding.load_data(config, torch.device(device))
             loaded = inputs
         torch.manual_seed(int(config["seed"]))
         model = unified.build(config, data, None)
@@ -1503,7 +1512,9 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
             record["parts"] = head_record(model, data, config, acts, start)
             shared[run_dir.name] = (model, acts, config)
             if model.cell_state is not None:
-                record["line"] = line_record(model, data, pairs, config)
+                record["line"] = line_record(
+                    model, data, pairs, config, base.gene_effect
+                )
                 record["sources"] = source_record(model, data, pairs, config)
         record["grid"] = grid_record(model, data, pairs, config)
         record["gradients"] = gradient_record(model, data, pairs, config, steps)
