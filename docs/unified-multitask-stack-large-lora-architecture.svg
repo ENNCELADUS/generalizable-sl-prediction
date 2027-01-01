@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2120 940" width="2120" height="940" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2120 1000" width="2120" height="1000" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
 <title>Unified multitask Stack-Large LoRA with transformer encoders: a gene encoder and a cell-state encoder give the gene-in-line embedding, and an SL pair head and a GeneEffect readout that train together read it</title>
-<!-- The unified transformer backbone: configs/sl/unified_encoders.yaml (roadmap §1.3.5); the sizes of the stacks are config keys. -->
+<!-- The unified transformer backbone at the sizes of configs/sl/unified_encoders.yaml (roadmap §1.3.5): width 256, 2 layers in each encoder, 8 program tokens. -->
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#74787f"/></marker>
@@ -56,203 +56,223 @@
   <path id="map" d="M0,0 L80,18 L80,64 L0,82 z" stroke-width="2" stroke-linejoin="round"/>
   <path id="lin" d="M0,0 L68,9 L68,43 L0,52 z" stroke-width="2" stroke-linejoin="round"/>
 </defs>
-
-<rect width="2120" height="940" fill="#fff"/>
+<rect width="2120" height="1000" fill="#fff"/>
 
 <!-- the trained zones: the shared encoder, the SL pair head, the GeneEffect readout -->
-<path d="M28,84 H788 Q806,84 806,102 V312 Q806,330 824,330 H1122 Q1140,330 1140,348 V832 Q1140,850 1122,850 H28 Q10,850 10,832 V102 Q10,84 28,84 z" fill="#F4F7FC" stroke="#C9D8EF" stroke-width="2"/>
-<rect x="1182" y="100" width="878" height="448" rx="16" fill="#FFF5EC" stroke="#F1CFAF" stroke-width="2"/>
-<rect x="830" y="90" width="298" height="218" rx="16" fill="#EFF9F4" stroke="#BCDFCD" stroke-width="2"/>
+<path d="M28,84 H1858 Q1876,84 1876,102 V422 Q1876,440 1858,440 H1004 Q986,440 986,458 V890 Q986,908 968,908 H28 Q10,908 10,890 V102 Q10,84 28,84 z" fill="#F4F7FC" stroke="#C9D8EF" stroke-width="2"/>
+<rect x="1012" y="462" width="864" height="446" rx="16" fill="#FFF5EC" stroke="#F1CFAF" stroke-width="2"/>
+<rect x="1896" y="84" width="214" height="356" rx="16" fill="#EFF9F4" stroke="#BCDFCD" stroke-width="2"/>
 
 <!-- ============ PANEL A: the shared encoder ============ -->
 <g id="panel-a">
-  <text x="25" y="64" font-size="38" font-weight="700">a</text>
-  <text x="75" y="64" font-size="31">Shared encoder: gene-in-line embedding</text>
-  <text transform="translate(48,214) rotate(-90)" font-size="29" text-anchor="middle">Gene g</text>
-  <text transform="translate(48,640) rotate(-90)" font-size="29" text-anchor="middle">Basal cells</text>
+<text x="25" y="64" font-size="38" font-weight="700">a</text>
+<text x="75" y="64" font-size="31">Shared encoder: gene-in-line embedding</text>
+<text transform="translate(48,270) rotate(-90)" font-size="29" text-anchor="middle">Basal cells</text>
+<text transform="translate(48,700) rotate(-90)" font-size="29" text-anchor="middle">Gene g</text>
 
-  <!-- gene sources (frozen) -->
-  <g id="gene-sources" font-size="21" text-anchor="middle">
-    <rect x="68" y="150" width="156" height="52" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
-    <use href="#doc" x="78" y="157" width="30" height="38"/>
-    <text x="158" y="172">function</text><text x="158" y="194">text</text>
-    <use href="#snow" x="203" y="153" width="17" height="17"/>
-    <rect x="68" y="214" width="156" height="52" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
-    <use href="#protein" x="73" y="218" width="44" height="44"/>
-    <text x="160" y="236">ESM C</text><text x="160" y="258">600M</text>
-    <use href="#snow" x="203" y="217" width="17" height="17"/>
-    <rect x="68" y="278" width="156" height="52" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
-    <use href="#net" x="77" y="286" width="36" height="36"/>
-    <text x="160" y="311">STRING</text>
-    <use href="#snow" x="203" y="281" width="17" height="17"/>
-  </g>
+<!-- basal lane: the cells of the line (or 32 pseudo-cells of a bulk-only line) through Stack-Large with a LoRA, one token for each cell -->
+<use href="#cells" transform="translate(128,215) scale(0.86)"/>
+<text x="128" y="294" font-size="21" text-anchor="middle">basal</text>
+<text x="128" y="318" font-size="21" text-anchor="middle">scRNA-seq</text>
+<path d="M186,215 H213" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<use href="#map" x="215" y="174" fill="#E6E8EB" stroke="#A6A7AB"/>
+<text x="253" y="210" font-size="19" text-anchor="middle">Stack-</text>
+<text x="253" y="233" font-size="19" text-anchor="middle">Large</text>
+<use href="#snow" x="281" y="163" width="17" height="17"/>
+<rect x="173" y="132" width="110" height="28" rx="6" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
+<text x="228" y="152" font-size="17" text-anchor="middle">LoRA, rank 8</text>
+<path d="M228,160 V178" stroke="#3b6fc0" stroke-width="2"/>
+<path d="M295,215 H323" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<path d="M325,183 L397,193 V237 L325,247 z" fill="#8FB5E7" stroke="#3b6fc0" stroke-width="2" stroke-linejoin="round"/>
+<text x="361" y="222" font-size="19" text-anchor="middle">Linear</text>
+<text x="361" y="172" font-size="16" text-anchor="middle" fill="#555">1,600 → 256</text>
+<path d="M397,215 H430" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<rect x="432" y="175" width="24" height="24" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="432" y="203" width="24" height="24" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="432" y="231" width="24" height="24" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<text x="444" y="282" font-size="19" text-anchor="middle">cell tokens</text>
+<!-- bulk-only lines -->
+<g fill="#7FA9E3" stroke="#3b6fc0" stroke-width="1.5"><path d="M88,350 V410 H164" fill="none" stroke="#1a1a1a" stroke-width="2"/><rect x="94" y="383" width="10" height="27"/><rect x="107" y="365" width="10" height="45"/><rect x="120" y="355" width="10" height="55"/><rect x="133" y="371" width="10" height="39"/><rect x="146" y="398" width="10" height="12"/></g>
+<text x="126" y="436" font-size="21" text-anchor="middle">bulk RNA</text>
+<path d="M168,380 H193" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<rect x="195" y="350" width="120" height="60" rx="10" fill="#fff" stroke="#555" stroke-width="1.8"/>
+<text x="255" y="376" font-size="19" text-anchor="middle">32 pseudo-</text>
+<text x="255" y="398" font-size="19" text-anchor="middle">cells</text>
+<path d="M255,350 V259" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<text x="195" y="436" font-size="17" fill="#555">bulk-only line: no program tokens</text>
+<!-- the mean cell token, and the cells less their mean as the context of the cross-attention -->
+<path d="M444,173 V118 Q444,110 452,110 H963 Q971,110 971,118 V148" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<circle cx="500" cy="110" r="4" fill="#1a1a1a"/>
+<path d="M500,110 V200" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<rect x="654" y="96" width="162" height="28" rx="14" fill="#fff" stroke="#555" stroke-width="1.5"/>
+<text x="735" y="116" font-size="17" text-anchor="middle">mean, RMSNorm</text>
+<path d="M456,215 H485" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<circle cx="500" cy="215" r="13" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/><path d="M493,215 H507" stroke="#1a1a1a" stroke-width="2.4"/>
+<path d="M500,228 V440 Q500,448 508,448 H753 Q761,448 761,440 V414" stroke="#1a1a1a" stroke-width="2.2" fill="none"/>
+<text x="492" y="330" font-size="18" text-anchor="end" fill="#555">cells less</text>
+<text x="492" y="352" font-size="18" text-anchor="end" fill="#555">their mean</text>
 
-  <!-- one projection for each source, then its token; the gene token is learned -->
-  <g id="source-tokens" font-size="18" text-anchor="middle">
-    <use href="#lin" x="250" y="150" fill="#8FB5E7" stroke="#3b6fc0"/><text x="284" y="182">Linear</text>
-    <use href="#lin" x="250" y="214" fill="#8FB5E7" stroke="#3b6fc0"/><text x="284" y="246">Linear</text>
-    <use href="#lin" x="250" y="278" fill="#8FB5E7" stroke="#3b6fc0"/><text x="284" y="310">Linear</text>
-    <rect x="340" y="96" width="32" height="32" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
-    <rect x="340" y="160" width="32" height="32" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
-    <rect x="340" y="224" width="32" height="32" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
-    <rect x="340" y="288" width="32" height="32" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
-    <text x="326" y="119" font-size="19" text-anchor="end" fill="#555">learned gene token</text>
-  </g>
-  <g stroke="#1a1a1a" stroke-width="2.2" fill="none">
-    <path d="M224,176 H248" marker-end="url(#ah)"/>
-    <path d="M224,240 H248" marker-end="url(#ah)"/>
-    <path d="M224,304 H248" marker-end="url(#ah)"/>
-    <path d="M318,176 H338" marker-end="url(#ah)"/>
-    <path d="M318,240 H338" marker-end="url(#ah)"/>
-    <path d="M318,304 H338" marker-end="url(#ah)"/>
-    <path d="M372,112 H410" marker-end="url(#ah)"/>
-    <path d="M372,176 H410" marker-end="url(#ah)"/>
-    <path d="M372,240 H410" marker-end="url(#ah)"/>
-    <path d="M372,304 H410" marker-end="url(#ah)"/>
-  </g>
-
-  <!-- gene encoder: a transformer stack over the gene token and the source tokens; its output at the gene token is p_g -->
-  <g id="gene-encoder" text-anchor="middle">
-    <rect x="412" y="90" width="168" height="240" rx="12" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-    <text x="496" y="123" font-size="21" font-weight="700">Gene encoder</text>
-    <rect x="426" y="150" width="140" height="40" rx="7" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
-    <text x="496" y="177" font-size="19">self-attention</text>
-    <rect x="426" y="200" width="140" height="40" rx="7" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
-    <text x="496" y="227" font-size="19">feed-forward</text>
-    <text x="496" y="278" font-size="19">× layers</text>
-    <text x="496" y="306" font-size="16" fill="#555">pre-norm, QK-norm</text>
-  </g>
-  <path d="M580,112 H598" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <g stroke="#3b6fc0" stroke-width="1.5"><rect x="600" y="101" width="18" height="22" fill="#A9C6EE"/><rect x="618" y="101" width="18" height="22" fill="#B3CCF0"/><rect x="636" y="101" width="18" height="22" fill="#BDD3F2"/><rect x="654" y="101" width="18" height="22" fill="#C7DAF4"/><rect x="672" y="101" width="18" height="22" fill="#D1E0F6"/><rect x="690" y="101" width="18" height="22" fill="#DBE7F8"/><rect x="708" y="101" width="18" height="22" fill="#E5EEFA"/><rect x="726" y="101" width="18" height="22" fill="#EFF4FC"/></g>
-  <text x="632" y="156" font-size="26" font-weight="700">p<tspan font-size="18" dy="7">g</tspan></text>
-  <text x="632" y="184" font-size="20" fill="#555">gene vector, 256</text>
-  <text x="68" y="358" font-size="18" fill="#555">ModDrop in training: one source masked, rate 0.15</text>
-
-  <!-- p_g goes to the read, to the adapter and to the sum -->
-  <g stroke="#1a1a1a" stroke-width="2.2" fill="none">
-    <path d="M616,123 V366" marker-end="url(#ah)"/>
-    <path d="M616,346 H904 Q912,346 912,354 V380" marker-end="url(#ah)"/>
-    <path d="M810,346 V361" marker-end="url(#ah)"/>
-  </g>
-  <circle cx="616" cy="346" r="4" fill="#1a1a1a"/><circle cx="810" cy="346" r="4" fill="#1a1a1a"/>
-
-  <!-- the read: one attention of the gene vector over the state tokens; then the conditional adapter and the sum -->
-  <rect x="550" y="368" width="132" height="64" rx="10" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-  <text x="616" y="395" font-size="21" text-anchor="middle">attention</text>
-  <text x="616" y="420" font-size="21" text-anchor="middle">read</text>
-  <path d="M682,400 H750" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="717" y="390" font-size="19" text-anchor="middle"><tspan font-weight="700">h</tspan>(g,c)</text>
-  <rect x="752" y="363" width="116" height="74" rx="10" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-  <text x="810" y="395" font-size="20" text-anchor="middle">conditional</text>
-  <text x="810" y="420" font-size="20" text-anchor="middle">adapter</text>
-  <path d="M868,400 H892" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <circle cx="912" cy="400" r="18" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
-  <path d="M903,400 H921 M912,391 V409" stroke="#1a1a1a" stroke-width="2.4"/>
-  <path d="M930,400 H955" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-
-  <!-- V(g,c): what both heads read -->
-  <rect x="958" y="379" width="164" height="42" rx="9" fill="#fff" stroke="#3b6fc0" stroke-width="4"/>
-  <g stroke="#3b6fc0" stroke-width="1.5"><rect x="968" y="389" width="18" height="22" fill="#8FB5E7"/><rect x="986" y="389" width="18" height="22" fill="#A0C0EB"/><rect x="1004" y="389" width="18" height="22" fill="#B1CBEF"/><rect x="1022" y="389" width="18" height="22" fill="#C2D6F3"/><rect x="1040" y="389" width="18" height="22" fill="#D3E1F6"/><rect x="1058" y="389" width="18" height="22" fill="#E1EAF8"/><rect x="1076" y="389" width="18" height="22" fill="#EBF1FA"/><rect x="1094" y="389" width="18" height="22" fill="#F4F8FC"/></g>
-  <text x="1040" y="460" font-size="29" font-weight="700" text-anchor="middle">V(g,c)</text>
-  <text x="1040" y="488" font-size="21" text-anchor="middle" fill="#555">gene-in-line</text>
-  <text x="1040" y="513" font-size="21" text-anchor="middle" fill="#555">embedding, 256</text>
-
-  <!-- Z_c, the state of the line: the mean cell token and K program tokens -->
-  <g id="state">
-    <rect x="525" y="470" width="182" height="40" rx="6" fill="#fff" stroke="#555" stroke-width="1.8"/>
-    <rect x="534" y="477" width="26" height="26" fill="#7FA9E3" stroke="#3b6fc0" stroke-width="1.5"/>
-    <g stroke="#3b6fc0" stroke-width="1.5"><rect x="572" y="477" width="26" height="26" fill="#C7DAF4"/><rect x="598" y="477" width="26" height="26" fill="#D3E1F6"/><rect x="624" y="477" width="26" height="26" fill="#DEE9F8"/><rect x="674" y="477" width="26" height="26" fill="#EBF1FA"/></g>
-    <text x="662" y="496" font-size="20" text-anchor="middle">…</text>
-    <text x="512" y="498" font-size="26" font-weight="700" text-anchor="end">Z<tspan font-size="18" dy="7">c</tspan></text>
-    <text x="470" y="498" font-size="20" text-anchor="end" fill="#555">state of the line</text>
-    <path d="M616,468 V434" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  </g>
-
-  <!-- basal lane: basal cells (or 32 pseudo-cells of a bulk-only line) -> Stack-Large with a LoRA -> one token for each cell -->
-  <use href="#cells" transform="translate(128,610) scale(0.86)"/>
-  <text x="128" y="690" font-size="21" text-anchor="middle">basal</text>
-  <text x="128" y="714" font-size="21" text-anchor="middle">scRNA-seq</text>
-  <path d="M186,610 H234" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <use href="#map" x="236" y="569" fill="#E6E8EB" stroke="#A6A7AB"/>
-  <text x="274" y="605" font-size="19" text-anchor="middle">Stack-</text>
-  <text x="274" y="628" font-size="19" text-anchor="middle">Large</text>
-  <use href="#snow" x="302" y="558" width="17" height="17"/>
-  <rect x="194" y="527" width="110" height="28" rx="6" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-  <text x="249" y="547" font-size="17" text-anchor="middle">LoRA, rank 8</text>
-  <path d="M249,555 V573" stroke="#3b6fc0" stroke-width="2"/>
-  <path d="M316,610 H378" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <path d="M380,578 L452,588 V632 L380,642 z" fill="#8FB5E7" stroke="#3b6fc0" stroke-width="2" stroke-linejoin="round"/>
-  <text x="416" y="617" font-size="19" text-anchor="middle">Linear</text>
-  <text x="416" y="666" font-size="16" text-anchor="middle" fill="#555">1,600 → 256</text>
-  <path d="M452,610 H531" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <g stroke="#3b6fc0" stroke-width="1.5" fill="#A9C6EE"><rect x="533" y="564" width="28" height="28"/><rect x="533" y="596" width="28" height="28"/><rect x="533" y="628" width="28" height="28"/></g>
-  <text x="547" y="684" font-size="19" text-anchor="middle">cell tokens</text>
-
-  <!-- the mean cell token, and the cells less their mean into the cell-state encoder -->
-  <path d="M547,562 V513" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="537" y="545" font-size="19" text-anchor="end" fill="#555">mean</text>
-  <path d="M561,642 H648" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="604" y="632" font-size="18" text-anchor="middle" fill="#555">− mean</text>
-
-  <!-- cell-state encoder: K learned tokens read each other and the cells less their mean -->
-  <g id="cell-state-encoder" text-anchor="middle">
-    <rect x="650" y="556" width="210" height="184" rx="12" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-    <text x="755" y="585" font-size="21" font-weight="700">Cell-state encoder</text>
-    <rect x="666" y="596" width="178" height="28" rx="7" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
-    <text x="755" y="617" font-size="19">self-attention</text>
-    <rect x="666" y="628" width="178" height="28" rx="7" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
-    <text x="755" y="649" font-size="19">cross-attention</text>
-    <rect x="666" y="660" width="178" height="28" rx="7" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
-    <text x="755" y="681" font-size="19">feed-forward</text>
-    <text x="755" y="722" font-size="19">× layers</text>
-  </g>
-  <path d="M755,554 V498 Q755,490 747,490 H710" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="768" y="532" font-size="19" fill="#555">K program tokens</text>
-  <g stroke="#1d3d73" stroke-width="1.5" fill="#3b6fc0"><rect x="902" y="597" width="26" height="26"/><rect x="930" y="597" width="26" height="26"/><rect x="958" y="597" width="26" height="26"/><rect x="1008" y="597" width="26" height="26"/></g>
-  <text x="996" y="616" font-size="20" text-anchor="middle">…</text>
-  <path d="M898,610 H863" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="968" y="650" font-size="19" text-anchor="middle" fill="#555">K learned tokens</text>
-
-  <!-- bulk-only lines -> 32 pseudo-cells -> Stack-Large; such a line has its mean cell token alone -->
-  <g id="bulk-pseudo">
-    <g fill="#7FA9E3" stroke="#3b6fc0" stroke-width="1.5">
-      <path d="M88,748 V808 H164" fill="none" stroke="#1a1a1a" stroke-width="2"/>
-      <rect x="94" y="781" width="10" height="27"/><rect x="107" y="763" width="10" height="45"/>
-      <rect x="120" y="753" width="10" height="55"/><rect x="133" y="769" width="10" height="39"/>
-      <rect x="146" y="796" width="10" height="12"/>
-    </g>
-    <text x="126" y="834" font-size="21" text-anchor="middle">bulk RNA</text>
-    <path d="M168,778 H214" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-    <rect x="216" y="748" width="120" height="60" rx="10" fill="#fff" stroke="#555" stroke-width="1.8"/>
-    <text x="276" y="774" font-size="19" text-anchor="middle">32 pseudo-</text>
-    <text x="276" y="796" font-size="19" text-anchor="middle">cells</text>
-    <path d="M276,748 V654" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-    <text x="352" y="774" font-size="19" fill="#555">bulk-only line:</text>
-    <text x="352" y="798" font-size="19" fill="#555">mean cell token alone</text>
-  </g>
+<!-- cell-state encoder: 8 learned tokens read each other, then the cells less their mean; 2 layers -->
+<g id="cell-state-encoder">
+<rect x="536" y="128" width="398" height="302" rx="12" fill="#DCE8F8" stroke="#3b6fc0" stroke-width="2"/>
+<text x="552" y="153" font-size="21" font-weight="700">Cell-state encoder</text>
+<text x="918" y="153" font-size="19" text-anchor="end">× 2 layers</text>
+<text x="631" y="179" font-size="17" text-anchor="middle">self-attention</text>
+<text x="761" y="179" font-size="17" text-anchor="middle">cross-attention</text>
+<g stroke="#3b6fc0" stroke-width="1" opacity="0.32"><path d="M576,197 L686,197"/><path d="M576,197 L686,223"/><path d="M576,197 L686,249"/><path d="M576,197 L686,275"/><path d="M576,197 L686,301"/><path d="M576,197 L686,327"/><path d="M576,197 L686,353"/><path d="M576,197 L686,379"/><path d="M576,223 L686,197"/><path d="M576,223 L686,223"/><path d="M576,223 L686,249"/><path d="M576,223 L686,275"/><path d="M576,223 L686,301"/><path d="M576,223 L686,327"/><path d="M576,223 L686,353"/><path d="M576,223 L686,379"/><path d="M576,249 L686,197"/><path d="M576,249 L686,223"/><path d="M576,249 L686,249"/><path d="M576,249 L686,275"/><path d="M576,249 L686,301"/><path d="M576,249 L686,327"/><path d="M576,249 L686,353"/><path d="M576,249 L686,379"/><path d="M576,275 L686,197"/><path d="M576,275 L686,223"/><path d="M576,275 L686,249"/><path d="M576,275 L686,275"/><path d="M576,275 L686,301"/><path d="M576,275 L686,327"/><path d="M576,275 L686,353"/><path d="M576,275 L686,379"/><path d="M576,301 L686,197"/><path d="M576,301 L686,223"/><path d="M576,301 L686,249"/><path d="M576,301 L686,275"/><path d="M576,301 L686,301"/><path d="M576,301 L686,327"/><path d="M576,301 L686,353"/><path d="M576,301 L686,379"/><path d="M576,327 L686,197"/><path d="M576,327 L686,223"/><path d="M576,327 L686,249"/><path d="M576,327 L686,275"/><path d="M576,327 L686,301"/><path d="M576,327 L686,327"/><path d="M576,327 L686,353"/><path d="M576,327 L686,379"/><path d="M576,353 L686,197"/><path d="M576,353 L686,223"/><path d="M576,353 L686,249"/><path d="M576,353 L686,275"/><path d="M576,353 L686,301"/><path d="M576,353 L686,327"/><path d="M576,353 L686,353"/><path d="M576,353 L686,379"/><path d="M576,379 L686,197"/><path d="M576,379 L686,223"/><path d="M576,379 L686,249"/><path d="M576,379 L686,275"/><path d="M576,379 L686,301"/><path d="M576,379 L686,327"/><path d="M576,379 L686,353"/><path d="M576,379 L686,379"/></g>
+<g stroke="#3b6fc0" stroke-width="1.3" opacity="0.7"><path d="M706,197 H816 M836,197 H961"/><path d="M706,223 H816 M836,223 H961"/><path d="M706,249 H816 M836,249 H961"/><path d="M706,275 H816 M836,275 H961"/><path d="M706,301 H816 M836,301 H961"/><path d="M706,327 H816 M836,327 H961"/><path d="M706,353 H816 M836,353 H961"/><path d="M706,379 H816 M836,379 H961"/></g>
+<g stroke="#1a1a1a" stroke-width="1.1" opacity="0.55"><path d="M761,414 L816,197"/><path d="M761,414 L816,223"/><path d="M761,414 L816,249"/><path d="M761,414 L816,275"/><path d="M761,414 L816,301"/><path d="M761,414 L816,327"/><path d="M761,414 L816,353"/><path d="M761,414 L816,379"/></g>
+<rect x="850" y="181" width="50" height="214" rx="8" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
+<text transform="translate(881,288) rotate(-90)" font-size="18" text-anchor="middle">feed-forward</text>
+<rect x="556" y="187" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="187" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="187" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="213" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="213" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="213" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="239" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="239" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="239" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="265" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="265" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="265" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="291" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="291" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="291" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="317" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="317" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="317" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="343" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="343" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="343" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="556" y="369" width="20" height="20" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="686" y="369" width="20" height="20" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="816" y="369" width="20" height="20" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5"/>
+<text x="548" y="418" font-size="17" fill="#555">8 learned tokens</text>
+<path d="M761,432 V414" stroke="#1a1a1a" stroke-width="2.2"/>
 </g>
+<!-- Z_c, the state of the line: the mean cell token and the 8 program tokens -->
+<rect x="952" y="150" width="38" height="246" rx="6" fill="#fff" stroke="#555" stroke-width="1.8"/>
+<rect x="961" y="157" width="20" height="20" fill="#7FA9E3" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="187" width="20" height="20" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="213" width="20" height="20" fill="#CDDEF5" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="239" width="20" height="20" fill="#D3E1F6" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="265" width="20" height="20" fill="#D9E5F7" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="291" width="20" height="20" fill="#DEE9F8" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="317" width="20" height="20" fill="#E4EDFA" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="343" width="20" height="20" fill="#EAF1FB" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="961" y="369" width="20" height="20" fill="#F0F5FC" stroke="#3b6fc0" stroke-width="1.5"/>
+<text x="1002" y="124" font-size="26" font-weight="700">Z<tspan font-size="18" dy="7">c</tspan><tspan dy="-7">​</tspan><tspan font-size="20" font-weight="400" fill="#555" dx="8">state of the line</tspan></text>
+<text x="1002" y="149" font-size="18" fill="#555">mean cell token, 8 program tokens</text>
 
-<!-- the auxiliary GeneEffect readout on V(g,c) -->
-<g id="geneeffect-readout">
-  <text x="846" y="124" font-size="22" font-weight="700" fill="#1F6E53">GeneEffect readout</text>
-  <text x="846" y="150" font-size="19" fill="#555">974 fit lines</text>
-  <path d="M1040,377 V292" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <use href="#map" transform="translate(1040,254) rotate(-90) scale(0.88) translate(-40,-41)" fill="#8FCDB0" stroke="#3E9575"/>
-  <text x="1040" y="261" font-size="21" text-anchor="middle">MLP</text>
-  <path d="M1040,217 V193" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <rect x="990" y="176" width="100" height="14" rx="7" fill="url(#dial)" stroke="#555" stroke-width="1.5"/>
-  <text x="1040" y="165" font-size="22" text-anchor="middle"><tspan font-weight="700">z</tspan>(g,c)</text>
-  <path d="M986,183 H949" stroke="#74787f" stroke-width="2.4" stroke-dasharray="7 5" fill="none" marker-end="url(#ahg)"/>
-  <rect x="846" y="170" width="100" height="64" rx="10" fill="#fff" stroke="#74787f" stroke-width="2" stroke-dasharray="7 5"/>
-  <text x="896" y="198" font-size="22" font-weight="700" text-anchor="middle">L<tspan font-size="15" dy="5">GE</tspan></text>
-  <text x="896" y="224" font-size="19" text-anchor="middle" fill="#555">MSE</text>
+<!-- the attention read of the gene vector over the state tokens -->
+<g stroke="#1a1a1a" fill="none" opacity="0.75"><path d="M990,167 L1066,273" stroke-width="2.6"/><path d="M990,197 L1066,273" stroke-width="1.0"/><path d="M990,223 L1066,273" stroke-width="1.6"/><path d="M990,249 L1066,273" stroke-width="0.8"/><path d="M990,275 L1066,273" stroke-width="1.2"/><path d="M990,301 L1066,273" stroke-width="0.8"/><path d="M990,327 L1066,273" stroke-width="2.0"/><path d="M990,353 L1066,273" stroke-width="0.8"/><path d="M990,379 L1066,273" stroke-width="1.1"/></g>
+<rect x="1066" y="215" width="220" height="116" rx="12" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
+<text x="1176" y="247" font-size="21" text-anchor="middle" font-weight="700">Attention read</text>
+<text x="1176" y="279" font-size="17" text-anchor="middle">a = softmax(q · Z<tspan font-size="13" dy="5">c</tspan><tspan dy="-5">​</tspan> / √256)</text>
+<text x="1176" y="309" font-size="17" text-anchor="middle">h = Σ<tspan font-size="13" dy="5">j</tspan><tspan dy="-5">​</tspan> a<tspan font-size="13" dy="5">j</tspan><tspan dy="-5">​</tspan> Z<tspan font-size="13" dy="5">c,j</tspan><tspan dy="-5">​</tspan></text>
+<path d="M1176,412 V334" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<text x="1188" y="378" font-size="17" fill="#555">q = W p<tspan font-size="13" dy="5">g</tspan><tspan dy="-5">​</tspan>, no bias</text>
+<path d="M1286,273 H1346" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<text x="1316" y="262" font-size="19" text-anchor="middle"><tspan font-weight="700">h</tspan>(g,c)</text>
+<!-- the conditional adapter on [p_g ; h], and the sum with p_g -->
+<rect x="1348" y="241" width="68" height="64" rx="6" fill="#fff" stroke="#555" stroke-width="1.8"/>
+<use href="#s4" x="1354" y="247"/><use href="#s4" x="1354" y="275"/>
+<text x="1382" y="230" font-size="17" text-anchor="middle">[p<tspan font-size="13" dy="5">g</tspan><tspan dy="-5">​</tspan> ; h], 512</text>
+<path d="M1382,412 V308" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<path d="M1416,273 H1434" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<g fill="#8FB5E7" stroke="#3b6fc0" stroke-width="2" stroke-linejoin="round"><path d="M1436,241 L1500,253 V293 L1436,305 z"/><path d="M1566,253 L1630,241 V305 L1566,293 z"/></g>
+<path d="M1500,273 H1508 M1558,273 H1566" stroke="#1a1a1a" stroke-width="2.2"/>
+<rect x="1508" y="257" width="50" height="32" rx="16" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
+<text x="1468" y="279" font-size="17" text-anchor="middle">Linear</text>
+<text x="1533" y="279" font-size="15" text-anchor="middle">GELU</text>
+<text x="1598" y="279" font-size="17" text-anchor="middle">Linear</text>
+<text x="1533" y="206" font-size="21" text-anchor="middle" font-weight="700">Conditional adapter</text>
+<text x="1468" y="328" font-size="16" text-anchor="middle" fill="#555">512 → 128</text>
+<text x="1598" y="328" font-size="16" text-anchor="middle" fill="#555">128 → 256</text>
+<text x="1598" y="349" font-size="16" text-anchor="middle" fill="#555">zero start</text>
+<path d="M1630,273 H1648" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<circle cx="1668" cy="273" r="18" fill="#E6E8EB" stroke="#1a1a1a" stroke-width="2"/>
+<path d="M1659,273 H1677 M1668,264 V282" stroke="#1a1a1a" stroke-width="2.4"/>
+<path d="M1686,273 H1705" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<rect x="1708" y="252" width="154" height="42" rx="9" fill="#fff" stroke="#3b6fc0" stroke-width="4"/>
+<g stroke="#3b6fc0" stroke-width="1.5"><rect x="1717" y="262" width="17" height="22" fill="#8FB5E7"/><rect x="1734" y="262" width="17" height="22" fill="#A0C0EB"/><rect x="1751" y="262" width="17" height="22" fill="#B1CBEF"/><rect x="1768" y="262" width="17" height="22" fill="#C2D6F3"/><rect x="1785" y="262" width="17" height="22" fill="#D3E1F6"/><rect x="1802" y="262" width="17" height="22" fill="#E1EAF8"/><rect x="1819" y="262" width="17" height="22" fill="#EBF1FA"/><rect x="1836" y="262" width="17" height="22" fill="#F4F8FC"/></g>
+<text x="1785" y="332" font-size="29" text-anchor="middle" font-weight="700">V(g,c)</text>
+<text x="1785" y="360" font-size="21" text-anchor="middle" fill="#555">gene-in-line</text>
+<text x="1785" y="385" font-size="21" text-anchor="middle" fill="#555">embedding, 256</text>
+
+<!-- gene sources (frozen), one token for each, and the gene encoder: the tokens read each other in 2 layers -->
+<g id="gene-sources" font-size="21" text-anchor="middle">
+<rect x="60" y="633" width="156" height="54" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
+<use href="#doc" x="70" y="641" width="30" height="38"/>
+<text x="152" y="657">function</text><text x="152" y="679">text</text>
+<use href="#snow" x="195" y="636" width="17" height="17"/>
+<rect x="60" y="703" width="156" height="54" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
+<use href="#protein" x="65" y="708" width="44" height="44"/>
+<text x="152" y="727">ESM C</text><text x="152" y="749">600M</text>
+<use href="#snow" x="195" y="706" width="17" height="17"/>
+<rect x="60" y="773" width="156" height="54" rx="10" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
+<use href="#net" x="69" y="782" width="36" height="36"/>
+<text x="152" y="807">STRING</text>
+<use href="#snow" x="195" y="776" width="17" height="17"/>
+</g>
+<path d="M216,660 H238" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<use href="#lin" x="240" y="634" fill="#8FB5E7" stroke="#3b6fc0"/>
+<text x="274" y="666" font-size="18" text-anchor="middle">Linear</text>
+<path d="M216,730 H238" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<use href="#lin" x="240" y="704" fill="#8FB5E7" stroke="#3b6fc0"/>
+<text x="274" y="736" font-size="18" text-anchor="middle">Linear</text>
+<path d="M216,800 H238" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<use href="#lin" x="240" y="774" fill="#8FB5E7" stroke="#3b6fc0"/>
+<text x="274" y="806" font-size="18" text-anchor="middle">Linear</text>
+<text x="60" y="850" font-size="17" fill="#555">RMSNorm, Linear to 256,</text>
+<text x="60" y="872" font-size="17" fill="#555">plus a type embedding</text>
+<text x="336" y="596" font-size="19" text-anchor="end" fill="#555">learned gene token</text>
+<g id="gene-encoder">
+<rect x="350" y="497" width="390" height="375" rx="12" fill="#DCE8F8" stroke="#3b6fc0" stroke-width="2"/>
+<text x="366" y="526" font-size="21" font-weight="700">Gene encoder</text>
+<text x="724" y="526" font-size="19" text-anchor="end">× 2 layers</text>
+<text x="466" y="558" font-size="18" text-anchor="middle">self-attention</text>
+<g stroke="#3b6fc0" stroke-width="1.3" opacity="0.5"><path d="M396,590 L536,590"/><path d="M396,590 L536,660"/><path d="M396,590 L536,730"/><path d="M396,590 L536,800"/><path d="M396,660 L536,590"/><path d="M396,660 L536,660"/><path d="M396,660 L536,730"/><path d="M396,660 L536,800"/><path d="M396,730 L536,590"/><path d="M396,730 L536,660"/><path d="M396,730 L536,730"/><path d="M396,730 L536,800"/><path d="M396,800 L536,590"/><path d="M396,800 L536,660"/><path d="M396,800 L536,730"/><path d="M396,800 L536,800"/></g>
+<g stroke="#3b6fc0" stroke-width="1.3" opacity="0.7"><path d="M562,590 H690"/><path d="M562,660 H690"/><path d="M562,730 H690"/><path d="M562,800 H690"/></g>
+<rect x="588" y="571" width="50" height="248" rx="8" fill="#fff" stroke="#3b6fc0" stroke-width="1.5"/>
+<text transform="translate(619,695) rotate(-90)" font-size="18" text-anchor="middle">feed-forward</text>
+<rect x="370" y="577" width="26" height="26" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+<rect x="536" y="577" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="690" y="577" width="26" height="26" fill="#8FB5E7" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="370" y="647" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="536" y="647" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="690" y="647" width="26" height="26" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5" opacity="0.35"/>
+<rect x="370" y="717" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="536" y="717" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="690" y="717" width="26" height="26" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5" opacity="0.35"/>
+<rect x="370" y="787" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="536" y="787" width="26" height="26" fill="#A9C6EE" stroke="#3b6fc0" stroke-width="1.5"/>
+<rect x="690" y="787" width="26" height="26" fill="#BDD3F2" stroke="#3b6fc0" stroke-width="1.5" opacity="0.35"/>
+<text x="703" y="848" font-size="16" text-anchor="middle" fill="#555">not read</text>
+</g>
+<path d="M308,660 H368" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<path d="M308,730 H368" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<path d="M308,800 H368" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<path d="M716,590 H778" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<g stroke="#3b6fc0" stroke-width="1.5"><rect x="780" y="579" width="18" height="22" fill="#A9C6EE"/><rect x="798" y="579" width="18" height="22" fill="#B3CCF0"/><rect x="816" y="579" width="18" height="22" fill="#BDD3F2"/><rect x="834" y="579" width="18" height="22" fill="#C7DAF4"/><rect x="852" y="579" width="18" height="22" fill="#D1E0F6"/><rect x="870" y="579" width="18" height="22" fill="#DBE7F8"/><rect x="888" y="579" width="18" height="22" fill="#E5EEFA"/><rect x="906" y="579" width="18" height="22" fill="#EFF4FC"/></g>
+<text x="780" y="634" font-size="26" font-weight="700">p<tspan font-size="18" dy="7">g</tspan><tspan dy="-7">​</tspan></text>
+<text x="780" y="662" font-size="20" fill="#555">gene vector, 256</text>
+<text x="780" y="730" font-size="17" fill="#555">ModDrop in training:</text>
+<text x="780" y="752" font-size="17" fill="#555">one source masked,</text>
+<text x="780" y="774" font-size="17" fill="#555">rate 0.15</text>
+<!-- p_g goes to the read, to the adapter and to the sum -->
+<path d="M924,590 H964 Q972,590 972,582 V420 Q972,412 980,412 H1660 Q1668,412 1668,404 V294" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<circle cx="1176" cy="412" r="4" fill="#1a1a1a"/><circle cx="1382" cy="412" r="4" fill="#1a1a1a"/>
+<text x="60" y="474" font-size="17" fill="#555">Each layer: pre-norm (RMSNorm), 4 heads, QK-norm, feed-forward 256 → 1,024 → 256, dropout 0.1</text>
 </g>
 
 <!-- ============ PANEL B: the SL pair head ============ -->
 <g id="panel-b">
-  <text x="1182" y="64" font-size="38" font-weight="700">b</text>
-  <text x="1232" y="64" font-size="31">SL pair head</text>
-  <text x="1432" y="64" font-size="21" fill="#555">gene pair (A, B) in line c · 76 training lines</text>
+<text x="1030" y="498" font-size="38" font-weight="700">b</text>
+<text x="1074" y="498" font-size="31">SL pair head</text>
+<text x="1266" y="498" font-size="21" fill="#555">gene pair (A, B) in line c</text>
+<g transform="translate(-170,365)">
 
   <!-- the encoder on the pair with the cells of the line, then with no cells -->
   <circle cx="1228" cy="170" r="17" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
@@ -299,7 +319,6 @@
   <text x="1384" y="517" font-size="19" fill="#555">no cells</text>
   <rect x="1592" y="358" width="46" height="108" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
   <text x="1615" y="421" font-size="27" text-anchor="middle">φ</text>
-  <text x="1615" y="136" font-size="19" text-anchor="middle" fill="#555">φ = [x+y ; x⊙y]</text>
 
   <!-- the line part reads the difference of the two passes; the pair part reads the pass with no cells -->
   <g stroke="#1a1a1a" stroke-width="2.2" fill="none">
@@ -341,52 +360,57 @@
   <text x="1968" y="448" font-size="22" font-weight="700" text-anchor="middle">L<tspan font-size="15" dy="5">SL</tspan></text>
   <text x="1968" y="474" font-size="19" text-anchor="middle" fill="#555">CM-MIS</text>
   <text x="1968" y="496" font-size="19" text-anchor="middle" fill="#555">pairwise</text>
+
+</g>
+<text x="1445" y="868" font-size="19" text-anchor="middle" fill="#555">φ = [x+y ; x⊙y], 512</text>
+<text x="1798" y="894" font-size="17" text-anchor="middle" fill="#555">76 training lines</text>
 </g>
 
-<!-- ============ PANEL C: evaluation ============ -->
-<g id="panel-c" transform="translate(0,-40)">
-  <text x="1182" y="700" font-size="38" font-weight="700">c</text>
-  <text x="1232" y="700" font-size="31">Evaluation on held-out lines</text>
-  <text x="1232" y="731" font-size="20" fill="#555">17 validation lines · 20 test lines</text>
-  <use href="#cells" transform="translate(1264,815) scale(0.62)"/>
-  <text x="1266" y="883" font-size="21" text-anchor="middle">held-out line c</text>
-  <path d="M1322,815 H1398" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <text x="1360" y="802" font-size="19" text-anchor="middle" fill="#555">SL score</text>
-  <g id="ranked-list">
-    <rect x="1412" y="754" width="150" height="44" fill="#EEF0F2"/>
-    <path d="M1414,754 V878" stroke="#555" stroke-width="2" stroke-dasharray="2 6"/>
-    <rect x="1424" y="760" width="124" height="13" fill="#9a9ca1" stroke="#555" stroke-width="1.3"/><rect x="1424" y="780" width="110" height="13" fill="#9a9ca1" stroke="#555" stroke-width="1.3"/><rect x="1424" y="800" width="92" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="820" width="78" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="840" width="64" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/><rect x="1424" y="860" width="52" height="13" fill="#fff" stroke="#555" stroke-width="1.3"/>
-    <path d="M1568,757 H1576 V795 H1568" stroke="#1a1a1a" stroke-width="2" fill="none"/>
-    <text x="1586" y="784" font-size="22">top 10%</text>
-    <text x="1586" y="850" font-size="19" fill="#555">ranked pairs</text>
-    <text x="1586" y="873" font-size="19" fill="#555">of the line</text>
-  </g>
-  <path d="M1712,815 H1788" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
-  <g font-size="22">
-    <text x="1812" y="779">normalized AUPRC</text>
-    <text x="1812" y="812">AUROC</text>
-    <text x="1812" y="845">Recall @ top 10%</text>
-    <text x="1812" y="878">NDCG @ top 10%</text>
-  </g>
-  <path d="M1798,758 V886" stroke="#c5c9c9" stroke-width="2"/>
+<!-- ============ PANEL C: the auxiliary GeneEffect readout on V(g,c) ============ -->
+<g id="panel-c">
+<text x="1910" y="128" font-size="38" font-weight="700">c</text>
+<text x="1946" y="126" font-size="28">GeneEffect</text>
+<text x="1946" y="158" font-size="28">readout</text>
+<text x="1946" y="186" font-size="19" fill="#555">974 fit lines</text>
+<path d="M1864,273 H1910" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<use href="#map" transform="translate(1912,240) scale(0.8)" fill="#8FCDB0" stroke="#3E9575"/>
+<text x="1944" y="280" font-size="20" text-anchor="middle">MLP</text>
+<text x="1908" y="330" font-size="16" fill="#555">256 → 128 → 1</text>
+<path d="M1976,273 H2000" stroke="#1a1a1a" stroke-width="2.2" fill="none" marker-end="url(#ah)"/>
+<rect x="2002" y="266" width="90" height="14" rx="7" fill="url(#dial)" stroke="#555" stroke-width="1.5"/>
+<text x="2047" y="254" font-size="22" text-anchor="middle"><tspan font-weight="700">z</tspan>(g,c)</text>
+<path d="M2030,282 V347" stroke="#74787f" stroke-width="2.4" stroke-dasharray="7 5" fill="none" marker-end="url(#ahg)"/>
+<rect x="1953" y="350" width="100" height="64" rx="10" fill="#fff" stroke="#74787f" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="2003" y="378" font-size="22" font-weight="700" text-anchor="middle">L<tspan font-size="15" dy="5">GE</tspan></text>
+<text x="2003" y="404" font-size="19" text-anchor="middle" fill="#555">MSE</text>
 </g>
+
+<!-- one step on the sum of the two losses -->
+<path d="M2003,414 V807" stroke="#74787f" stroke-width="2.4" stroke-dasharray="7 5" fill="none" marker-end="url(#ahg)"/>
+<path d="M1855,828 H1982" stroke="#74787f" stroke-width="2.4" stroke-dasharray="7 5" fill="none" marker-end="url(#ahg)"/>
+<circle cx="2003" cy="828" r="18" fill="#E6E8EB" stroke="#74787f" stroke-width="2"/>
+<path d="M1994,828 H2012 M2003,819 V837" stroke="#74787f" stroke-width="2.4"/>
+<text x="2003" y="874" font-size="22" font-weight="700" text-anchor="middle">L<tspan font-size="15" dy="5">SL</tspan><tspan dy="-5">​</tspan> + L<tspan font-size="15" dy="5">GE</tspan><tspan dy="-5">​</tspan></text>
+<text x="2003" y="899" font-size="19" text-anchor="middle" fill="#555">one AdamW step</text>
 
 <!-- ============ LEGEND ============ -->
-<g id="legend" font-size="26" transform="translate(0,-45)">
+<g id="legend" font-size="26" transform="translate(0,15)">
   <rect x="0" y="915" width="2120" height="70" fill="#EEF0F2"/>
   <path d="M0,915 H2120" stroke="#555" stroke-width="2"/>
   <rect x="40" y="932" width="38" height="36" rx="7" fill="#E6E8EB" stroke="#A6A7AB" stroke-width="2"/>
   <use href="#snow" x="47" y="938" width="24" height="24"/>
   <text x="90" y="959">frozen</text>
-  <rect x="225" y="932" width="38" height="36" rx="7" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
-  <text x="275" y="959">shared encoder, trained</text>
-  <rect x="610" y="932" width="38" height="36" rx="7" fill="#FDCDA4" stroke="#D98A55" stroke-width="2"/>
-  <text x="660" y="959">SL pair head</text>
-  <rect x="860" y="932" width="38" height="36" rx="7" fill="#BFE3D1" stroke="#3E9575" stroke-width="2"/>
-  <text x="910" y="959">GeneEffect readout, auxiliary</text>
-  <path d="M1310,950 H1370" stroke="#1a1a1a" stroke-width="2.5" marker-end="url(#ah)"/>
-  <text x="1382" y="959">data flow</text>
-  <path d="M1560,950 H1620" stroke="#74787f" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ahg)"/>
-  <text x="1632" y="959">loss, training only</text>
+  <rect x="215" y="932" width="38" height="36" rx="7" fill="#C7DAF4" stroke="#3b6fc0" stroke-width="2"/>
+  <text x="265" y="959">shared encoder, trained</text>
+  <rect x="585" y="937" width="26" height="26" fill="#3b6fc0" stroke="#1d3d73" stroke-width="1.5"/>
+  <text x="623" y="959">learned token</text>
+  <rect x="830" y="932" width="38" height="36" rx="7" fill="#FDCDA4" stroke="#D98A55" stroke-width="2"/>
+  <text x="880" y="959">SL pair head</text>
+  <rect x="1075" y="932" width="38" height="36" rx="7" fill="#BFE3D1" stroke="#3E9575" stroke-width="2"/>
+  <text x="1125" y="959">GeneEffect readout, auxiliary</text>
+  <path d="M1510,950 H1570" stroke="#1a1a1a" stroke-width="2.5" marker-end="url(#ah)"/>
+  <text x="1582" y="959">data flow</text>
+  <path d="M1740,950 H1800" stroke="#74787f" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ahg)"/>
+  <text x="1812" y="959">loss, training only</text>
 </g>
 </svg>
