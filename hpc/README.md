@@ -1400,7 +1400,7 @@ the first principal axes of the states of the SL training lines), with a part of
 over the lines for each gene, the part that is equal for every gene of a line, the gene-by-line rest) and without
 each term of the head; the shares of those parts in the layers of the transition; and the gradient of the SL
 loss and of each GeneEffect term at the gene encoder, the transition and the cell-state encoder (`gradients`).
-One call takes one GPU and about 40 minutes for a run.
+One call takes one GPU and 11 minutes for a run.
 
 ```bash
 i=0; for r in line_contrast_residual_best_seed0 line_contrast_control_best_seed0; do
