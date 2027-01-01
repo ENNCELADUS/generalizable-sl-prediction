@@ -474,18 +474,17 @@ def step_sets(
     return out
 
 
-def contrast_dependency_loss(
+def contrast_dependency_terms(
     model: UnifiedModel,
     data: embedding.Data,
     config: Mapping[str, Any],
     generator: torch.Generator,
-) -> Tensor | None:
-    """The GeneEffect loss of the line contrast for a block of
-    ``stage_one.genes_per_step`` genes by ``stage_one.lines_per_step`` fit lines,
-    each kind with its share of the fit lines: the gene-mean term; with
-    ``unified.geneeffect: mean_residual``, plus the residual term, with the line
-    part of each line centred on the other lines of its kind in the block. None
-    for a block without a value."""
+) -> dict[str, Tensor] | None:
+    """The GeneEffect terms of the line contrast (``mean`` and ``residual``) for a
+    block of ``stage_one.genes_per_step`` genes by ``stage_one.lines_per_step`` fit
+    lines, each kind with its share of the fit lines; the line part of each line
+    is centred on the other lines of its kind in the block. None for a block
+    without a value."""
     one, cells = config["stage_one"], config["cells"]
     genes = torch.randperm(len(data.genes), generator=generator)
     genes = genes[: one["genes_per_step"]].to(data.device)
@@ -506,9 +505,23 @@ def contrast_dependency_loss(
     lines = torch.cat(lines)
     if not torch.isfinite(data.targets[lines][:, genes]).any():
         return None
-    terms = embedding.geneeffect_terms(
+    return embedding.geneeffect_terms(
         model, data, "kind_residual", genes, lines, gene, torch.cat(parts)
     )
+
+
+def contrast_dependency_loss(
+    model: UnifiedModel,
+    data: embedding.Data,
+    config: Mapping[str, Any],
+    generator: torch.Generator,
+) -> Tensor | None:
+    """The GeneEffect loss of the line contrast (``contrast_dependency_terms``): the
+    gene-mean term; with ``unified.geneeffect: mean_residual``, plus the residual
+    term. None for a block without a value."""
+    terms = contrast_dependency_terms(model, data, config, generator)
+    if terms is None:
+        return None
     if config["unified"]["geneeffect"] == "mean":
         return terms["mean"]
     return terms["mean"] + terms["residual"]

@@ -257,3 +257,29 @@ def test_the_ridge_from_the_line_part_finds_a_planted_readout():
     # below 1 by the ridge alone
     assert torch.cosine_similarity(found, planted).item() > 0.99
     assert shares["ridge"] > 0.99 and shares["readout"] == 0
+
+
+def test_the_contrast_pass_is_the_score_and_a_patch_changes_what_it_names():
+    from src.experiments.sl import state_checks
+
+    config, data, model, pairs, _ = built("lc")
+    randomize(model)
+    data.real[48:52] = True  # the validation lines: one kind
+    record = diagnostics.contrast_state_record(model, data, pairs, config)
+    assert record["largest_difference"] < 1e-4 and finite(record)
+    scores, kind = record["scores"], record["kinds"]["cells"]
+    assert kind["step_sum"] < 1e-4 and kind["hidden_input"]["gene_line"] < 1e-9
+    assert scores["other_line_0"]["agreement"] < 1 > scores["static"]["agreement"]
+    # the same patches as the checks of the state, which read no traced pass
+    checks = state_checks.contrast_record(model, data, pairs, config)["scores"]
+    for name in ("static", "no_effect", "effect_gene_mean", "effect_rest", "sum_zero"):
+        assert scores[name]["metric"] == pytest.approx(checks[name]["metric"])
+    train = diagnostics.contrast_state_record(
+        model, data, pairs, config, "train", False
+    )
+    assert (
+        set(train["kinds"]) == {"cells", "bulk_only"}
+        and "in_span" not in (train["scores"])
+    )
+    gradients = diagnostics.gradient_record(model, data, pairs, config, 2)
+    assert finite(gradients) and gradients["adapter_all_norm_ge_residual"] > 0

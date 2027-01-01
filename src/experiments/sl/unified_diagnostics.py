@@ -5,10 +5,10 @@ validation rows are scored (no test row).
 Design: ``docs/specs/2026-12-29-state-transition-operator-design.md`` §6 (local). One
 call takes the finished runs of one seed; runs with equal inputs share one load of the
 data. A traced pass (``OperatorPass``, ``HeadPass``, ``TokenPass``, ``LinePass``,
-``ControlPass``) repeats the model's own computation with a named point (an identity
-layer) at each value that a read or a patch takes; the run stops when a pass and the
-model's score differ. A run folder without ``best.pt`` (a fit of the search,
-``--fit-only``) gives the selected weights of its ``resume.pt``.
+``ControlPass``, ``ContrastPass``) repeats the model's own computation with a named
+point (an identity layer) at each value that a read or a patch takes; the run stops
+when a pass and the model's score differ. A run folder without ``best.pt`` (a fit of
+the search, ``--fit-only``) gives the selected weights of its ``resume.pt``.
 
 Per run, ``<out>/<run>.json``:
 
@@ -28,6 +28,10 @@ Per run, ``<out>/<run>.json``:
   patched, and the reads of a grid of genes in every validation line.
 - ``sources`` (with the token encoders, ``source_record``): the attention of the
   gene token over the sources, and the validation metrics without each source.
+- ``contrast`` (the line-contrast operator, ``contrast_state_record``; design:
+  ``docs/specs/2026-12-31-line-contrast-operator-design.md`` §3): for the
+  validation rows and for the SL training rows, the metric with the state of the
+  line, the line part ``E`` or a term of the head patched, and the reads of ``F``.
 - ``grid`` (``grid_record``): a grid of gene pairs scored in every validation line,
   split into line, gene, pair, line-by-gene and line-by-pair parts.
 - ``gradients`` (``gradient_record``): the SL and GeneEffect gradients at the shared
@@ -85,6 +89,11 @@ GRADIENT_PART = 31
 CHUNK = 16384
 #: The scales of the second part of the head in two parts (``head_record``).
 SCALES = (0.5, 2.0, 4.0)
+#: The terms of the line part in the head of the line-contrast operator.
+CONTRAST_TERMS = ("sum", "reference_product", "effect_product")
+#: ``contrast_state_record``: the seeded maps to another line, the principal axes of
+#: the state that are moved one at a time, and the numbers of first axes that are kept.
+MAPS, AXES, KEPT = 4, 8, (1, 2, 4, 8, 16)
 
 
 def points(module: nn.Module, names: Sequence[str]) -> None:
@@ -223,6 +232,40 @@ class LinePass(nn.Module):
         return self.head(v_a, v_b, r_a, r_b, None, flag)
 
 
+class ContrastPass(nn.Module):
+    """``UnifiedModel.head_score`` of the line-contrast operator for rows of one line:
+    ``p`` (genes, width), the gene vectors; ``a`` and ``b`` (rows,), the places in
+    ``p`` of the two genes of each row; ``state`` (width,), ``h_c``; ``centre``
+    (genes, width), the mean of ``F(p, h)`` over the reference lines; ``others``
+    (lines, genes, width), ``E`` of the genes in those lines. ``F``
+    (``model.fusion.adapter``) runs one time, so its layers are points too. Points:
+    ``state``; ``effect``, ``E`` (genes, width) of the genes in the line; ``terms``
+    (3, rows), the score of each term of the line part (``CONTRAST_TERMS``)."""
+
+    def __init__(self, model: UnifiedModel) -> None:
+        super().__init__()
+        self.model = model
+        points(self, ("state", "effect", "terms"))
+
+    def forward(self, p, a, b, state, centre, others) -> Tensor:
+        m, width = self.model, self.model.width
+        h = self.state(state).expand(len(p), -1)
+        there = p.ne(0).any(dim=-1, keepdim=True).to(p.dtype)
+        delta = m.fusion["adapter"](torch.cat([p, h], dim=-1)) * there
+        e = self.effect(delta - centre)
+        e_a, e_b, r_a, r_b = e[a], e[b], p[a], p[b]
+        q = e_a * e_b - (others[:, a] * others[:, b]).mean(dim=0)
+        static = torch.cat([r_a + r_b, r_a * r_b], dim=-1)
+        static = F.pad(static, (0, m.head[0].in_features - 2 * width))
+        first, second = m.head[1].weight[0], m.head[2].weight[0]
+        terms = self.terms(torch.stack([
+            (e_a + e_b) @ first[:width],
+            (r_a * e_b + e_a * r_b) @ first[width:],
+            q @ second,
+        ]))  # fmt: skip
+        return m.head[0](static)[:, 0] + terms.sum(dim=0)
+
+
 # ------------------------------------------------------------------ rows and metrics
 
 
@@ -251,10 +294,14 @@ class Rows:
 
 
 class Held:
-    """The validation rows of a run: their metric and their lines."""
+    """The rows of one split of a run (the validation rows): their metric and their
+    lines."""
 
-    def __init__(self, data: embedding.Data, config: Mapping[str, Any]) -> None:
-        self.at = np.flatnonzero((data.rows["split"] == "val").to_numpy())
+    def __init__(
+        self, data: embedding.Data, config: Mapping[str, Any], split: str = "val"
+    ) -> None:
+        self.split = split
+        self.at = np.flatnonzero((data.rows["split"] == split).to_numpy())
         self.rows = data.rows.iloc[self.at]
         self.line = self.rows["line"].to_numpy()
         self.top_k = int(config["top_k"])
@@ -267,7 +314,7 @@ class Held:
             self.rows[keep],
             np.asarray(score, np.float64)[keep],
             self.top_k,
-        )["val"]
+        )[self.split]
         return float(np.mean([held[m] for m in METRICS]))
 
     def lines(self, value, keep: np.ndarray | None = None) -> float:
@@ -1337,6 +1384,197 @@ def source_record(
     }
 
 
+# ------------------------------------------------------- the line-contrast operator
+
+
+@embedding.scoring
+def contrast_state_record(
+    model: UnifiedModel,
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+    split: str = "val",
+    axes: bool = True,
+) -> dict[str, Any]:
+    """Of the line-contrast operator on the rows of ``split``: what the score takes
+    from the state of the line ``h_c``, with one patch of ``ContrastPass`` each. The
+    reference of a line is the SL training lines of its kind, as at evaluation (a
+    training line is one of its own reference lines). ``E = G + L + I``: ``G``, the
+    mean of ``E`` of a gene over the scored lines of the kind; ``L``, the mean of
+    ``E - G`` over the genes of a line (one vector for every gene); ``I``, the rest.
+
+    ``scores``: the metric, the metric of each line and the rank agreement with the
+    model's score in a line, with:
+
+    - ``other_line_<k>`` and ``mean_state``: ``h_c`` of another scored line of the
+      kind (``MAPS`` seeded maps), and the mean state of the reference lines;
+    - with ``axes``, ``first_<k>_axes`` and ``in_span``: ``h_c`` less that mean,
+      kept on the first ``k`` principal axes of the reference states, and on all of
+      them; ``axis_<k>_moved``: ``h_c`` plus one SD of the reference states along
+      axis ``k`` (``change``: the SD of the change of the score over that of the
+      score, in a line);
+    - ``no_effect``, ``effect_gene_mean``, ``effect_line_offset``,
+      ``effect_gene_by_line``, ``effect_rest`` and ``effect_without_line_offset``:
+      ``E`` replaced by zero, ``G``, ``L``, ``I``, ``L + I`` and ``G + I``;
+    - ``static`` and ``<term>_zero``: no term of the line part, and one term less.
+
+    ``kinds``, for the scored lines of each kind: ``two_way`` of ``E``, of the first
+    layer of ``F`` (``hidden_input``: a gene part plus a line part) and of its
+    hidden layer; the share of each first principal axis in the spread of the
+    reference states, their effective rank, and the share of ``h_c`` less their
+    mean that is in their span; ``step_sum``, the largest sum of ``E`` over eight
+    lines centred as a training step centres them, over the largest ``E``."""
+    if not model.line_contrast:
+        raise ValueError("contrast_state_record: the line-contrast operator")
+    held = Held(data, config, split)
+    at = torch.tensor(held.at, device=data.device)
+    line_of = pairs.line[at]
+    genes, place = torch.cat([pairs.a[at], pairs.b[at]]).unique(return_inverse=True)
+    a, b = place.chunk(2)
+    p = model.gene_vectors()[genes][:, : model.width]
+    there = p.ne(0).any(dim=-1)
+    adapter = model.fusion["adapter"]
+    traced, rows = NNsight(ContrastPass(model)), Rows(len(at))
+
+    def delta(states: Tensor) -> Tensor:
+        found = [adapter(torch.cat([p, h.expand(len(p), -1)], dim=-1)) for h in states]
+        return torch.stack(found) * there[:, None]
+
+    def one_kind(mine: Tensor) -> dict[str, Any]:
+        first = int(mine[0])
+        reference = embedding.contrast_reference(
+            model, data, first, data.training_lines
+        ).mean
+        own = embedding.contrast_reference(model, data, first, mine).mean
+        others = delta(reference)
+        centre = others.mean(dim=0)
+        others, e = others - centre, delta(own) - centre
+        gene_mean = e.mean(dim=0)
+        offset = (e - gene_mean)[:, there].mean(dim=1, keepdim=True) * there[:, None]
+        middle = reference.mean(dim=0)
+        _, sizes, axis = torch.linalg.svd(reference - middle, full_matrices=False)
+        sd, away = sizes / len(reference) ** 0.5, own - middle
+        in_span = (away @ axis.T) @ axis
+        maps = []
+        for k in range(MAPS):
+            order = np.random.default_rng([SEED, k]).permutation(len(mine))
+            other = np.empty_like(order)
+            other[order] = np.roll(order, 1)
+            maps.append(other)
+
+        def patches(i: int) -> dict[str, tuple[str, Tensor]]:
+            found = {
+                "mean_state": ("state", middle),
+                "no_effect": ("effect", torch.zeros_like(centre)),
+                "effect_gene_mean": ("effect", gene_mean),
+                "effect_line_offset": ("effect", offset[i]),
+                "effect_gene_by_line": ("effect", e[i] - gene_mean - offset[i]),
+                "effect_rest": ("effect", e[i] - gene_mean),
+                "effect_without_line_offset": ("effect", e[i] - offset[i]),
+                "static": ("terms", centre.new_zeros(3, 1)),
+            }
+            for k, other in enumerate(maps):
+                found[f"other_line_{k}"] = ("state", own[other[i]])
+            for j, term in enumerate(CONTRAST_TERMS):
+                keep = centre.new_ones(3, 1)
+                keep[j] = 0.0
+                found[f"{term}_zero"] = ("terms", keep)
+            if axes:
+                for k in (k for k in KEPT if k < len(axis)):
+                    first_axes = (away[i] @ axis[:k].T) @ axis[:k]
+                    found[f"first_{k}_axes"] = ("state", middle + first_axes)
+                found["in_span"] = ("state", middle + in_span[i])
+                for k in range(min(AXES, len(axis))):
+                    found[f"axis_{k}_moved"] = ("state", own[i] + sd[k] * axis[k])
+            return found
+
+        def passed(i: int, part: Tensor, patch=None, read: bool = False):
+            point, value = patch or (None, None)
+            with traced.trace(p, a[part], b[part], own[i], centre, others):
+                if point == "state":
+                    traced.state.output = value
+                if read:
+                    first_layer = traced.model.fusion.adapter[0].output.save()
+                    hidden_layer = traced.model.fusion.adapter[1].output.save()
+                if point == "effect":
+                    traced.effect.output = value
+                if point == "terms":
+                    traced.terms.output = traced.terms.output * value
+                terms = traced.terms.output.save()
+                score = traced.output.save()
+            return score, terms, [first_layer, hidden_layer] if read else None
+
+        hidden: list[list[Tensor]] = [[], []]
+        for i, line in enumerate(mine.tolist()):
+            found = patches(i)
+            every = torch.nonzero(line_of == line).squeeze(1)
+            for n, part in enumerate(every.split(CHUNK)):
+                score, terms, layers = passed(i, part, read=n == 0)
+                rows.put("model", part, score)
+                for term, value in zip(CONTRAST_TERMS, terms):
+                    rows.put(term, part, value)
+                if layers is not None:
+                    for kept, layer in zip(hidden, layers):
+                        kept.append(layer[there])
+                for name, patch in found.items():
+                    rows.put(name, part, passed(i, part, patch)[0])
+        spread = sizes.square()
+        step = model.effects(
+            p, embedding.line_tokens(model, data, mine[:8], None, None)
+        )[0]
+        return {
+            "lines": len(mine),
+            "reference_lines": len(reference),
+            "effect": two_way(e[:, there]),
+            "hidden_input": two_way(torch.stack(hidden[0])),
+            "hidden": two_way(torch.stack(hidden[1])),
+            "state": {
+                "axis_share": (spread / spread.sum()).tolist()[:AXES],
+                "effective_rank": float(effective_rank(spread)),
+                "in_span": float(
+                    (in_span.square().sum(-1) / away.square().sum(-1)).mean()
+                ),
+            },
+            "step_sum": float(
+                step.sum(dim=0).abs().max() / step.abs().max().clamp_min(1e-30)
+            ),
+        }
+
+    scored = torch.tensor(sorted(set(line_of.tolist())))
+    groups = [scored] if data.real is None else unified.kinds(data, scored)
+    kinds = {
+        name: one_kind(mine)
+        for name, mine in zip(("cells", "bulk_only"), groups)
+        if len(mine)
+    }
+    base = rows["model"]
+    score = embedding.pair_scores(model, data, pairs, held.at, config)
+    gap = close(torch.tensor(base), torch.tensor(score), "the contrast pass", True)
+    scores = {"model": held.score(base)}
+    for name in rows.values:
+        if name in ("model", *CONTRAST_TERMS):
+            continue
+        scores[name] = held.score(rows[name], base)
+        if name.endswith("_moved"):
+            change = rows[name] - base
+            scores[name]["change"] = held.lines(
+                lambda r, change=change: change[r].std() / base[r].std()
+            )
+    return {
+        "largest_difference": gap,
+        "split": split,
+        "rows": len(at),
+        "lines": len(scored),
+        "genes": int(there.sum()),
+        "scores": scores,
+        "term_spread": {
+            term: held.lines(lambda r, term=term: rows[term][r].std())
+            for term in CONTRAST_TERMS
+        },
+        "kinds": kinds,
+    }
+
+
 # ------------------------------------------------------------- every form of the model
 
 
@@ -1403,7 +1641,10 @@ def gradient_record(
     """The SL and GeneEffect gradients (``unified.gradients``) at the modules that
     both tasks read, the mean over ``steps`` training steps drawn as the trainer
     draws them; of each cosine also the share of steps below zero. With the head in
-    two parts: the size of the SL gradient at the weight of the flag."""
+    two parts: the size of the SL gradient at the weight of the flag. Of the
+    line-contrast operator, the two GeneEffect terms apart (``ge_mean`` and
+    ``ge_residual``; the arm without the residual term has no gradient of it but at
+    the residual readout)."""
     seed = int(config["seed"])
     generators = {
         t: embedding.part_generator(seed, unified.PARTS[t]) for t in ("sl", "ge")
@@ -1412,6 +1653,8 @@ def gradient_record(
         pairs.cm_mis, seed=seed + unified.STREAM * GRADIENT_PART
     )
     groups = unified.probes(model) | {"cell_token": list(model.cell_token.parameters())}
+    if model.line_contrast:
+        groups["residual_readout"] = [model.geneeffect_head["residual"].weight]
     if "adapter" in model.fusion:
         groups["adapter_all"] = list(model.fusion["adapter"].parameters())
     if model.transition is not None:
@@ -1430,13 +1673,19 @@ def gradient_record(
         if data.live is not None:  # the cells of a step through the encoder
             data.live.active = True
         try:
+            active = ("sl",) if model.line_contrast else ("sl", "ge")
             parts = unified.task_losses(
-                model, data, pairs, config, batch, generators, None, ("sl", "ge")
+                model, data, pairs, config, batch, generators, None, active
             )
+            if model.line_contrast:
+                terms = unified.contrast_dependency_terms(
+                    model, data, config, generators["ge"]
+                )
+                parts |= {f"ge_{name}": loss for name, loss in (terms or {}).items()}
         finally:
             if data.live is not None:
                 data.live.active = False
-        if "ge" in parts:
+        if len(parts) > 1:
             for name, value in unified.gradients(parts, groups).items():
                 found[name].append(value)
         if model.form == "shared" and model.head_form == "decoupled":
@@ -1514,7 +1763,14 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, steps: int) -> Path:
             "run": run_dir.name, "git": git_revision(), "check": kept["check"],
             "form": model.form, "head": model.head_form,
         }  # fmt: skip
-        if model.form == "operator":
+        if model.line_contrast:
+            record["contrast"] = {
+                split: contrast_state_record(
+                    model, data, pairs, config, split, split == "val"
+                )
+                for split in ("val", "train")
+            }
+        elif model.form == "operator":
             record["operator"] = operator_record(model, data, pairs, config)
             if model.programs:
                 record["tokens"] = token_record(model, data, config)

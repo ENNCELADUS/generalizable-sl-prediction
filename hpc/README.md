@@ -1394,6 +1394,21 @@ For a run of the line-contrast operator `sl-state-checks` writes the patches by 
 (`protocol`), the model's GeneEffect on the early-stop and validation lines (`geneeffect`), and the same with a
 ridge from the line part in the place of the residual readout (`geneeffect_ridge`, `ridge_explained_on_fit`).
 
+`sl-unified-diagnostics` reads a run of the line-contrast operator with nnsight (`contrast`, for the validation
+rows and for the SL training rows): the metric with the state of the line patched (another line, the mean state,
+the first principal axes of the states of the SL training lines), with a part of the line part patched (its mean
+over the lines for each gene, the part that is equal for every gene of a line, the gene-by-line rest) and without
+each term of the head; the shares of those parts in the layers of the transition; and the gradient of the SL
+loss and of each GeneEffect term at the gene encoder, the transition and the cell-state encoder (`gradients`).
+One call takes one GPU and about 40 minutes for a run.
+
+```bash
+i=0; for r in line_contrast_residual_best_seed0 line_contrast_control_best_seed0; do
+  (CUDA_VISIBLE_DEVICES=$i OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 PYTHONPATH=data/models/stack/site setsid nohup \
+  hpc/run.sh sl-unified-diagnostics --out outputs/sl/unified_diagnostics_line_contrast/$r outputs/sl/unified/$r \
+  > outputs/launches/unified_diagnostics_$r.log 2>&1 < /dev/null &); i=$((i+1)); done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
