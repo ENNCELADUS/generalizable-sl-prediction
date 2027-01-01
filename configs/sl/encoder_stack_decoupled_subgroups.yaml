@@ -1,6 +1,5 @@
-# Stack-Large soft subgroups (diagonal GMM, count 8) on the default layout (SL protocol §8 & §18.2):
-# configs/sl/encoder_stack_decoupled.yaml with `cells.subgroups.count: 8` (replaces the mean cell embedding with up to
-# 8 diagonal-GMM soft subgroups and keeps their spread in the readout and pair head).
+# Stack-Large uses up to eight soft subgroups on lines with real cells.
+# Only real cells have the counts for the diagonal GMM. Bulk-only lines use the mean token.
 # `CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/encoder_stack_decoupled_subgroups.yaml --run-id encoder_stack_decoupled_subgroups_seed0`
 kind: sl_embedding
 seed: 0
@@ -24,7 +23,7 @@ gene_sources:
 cell_embeddings: data/stack_basal_embeddings/v1/real
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
-bulk_cell_embeddings: data/stack_basal_embeddings/v1/bulk
+bulk_cell_embeddings: null
 encoder: null
 alignment: null
 top_k: 20

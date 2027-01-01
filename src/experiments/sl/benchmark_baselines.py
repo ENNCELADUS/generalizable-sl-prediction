@@ -381,11 +381,12 @@ NAMES |= {
         ("_other_lines", ", mean score on four other lines' inputs (control)"),
     )
 }  # fmt: skip
-# the arms of the root-cause plan (configs/sl/rootcause_*.yaml), each run of the three
-# seeds
+# Three seeds per model for the status page and the root-cause study.
 NAMES |= {
     f"{run}_s{seed}": f"Gene-knowledge model, {model}, seed {seed}"
     for run, model in (
+        ("head_decoupled_tx1", "Tx1-3B alone, two-part pair head"),
+        ("fusion_token_hadamard", "basal mean token alone, Hadamard product"),
         ("rootcause_soft_target", "soft target from the continuous score"),
         ("rootcause_soft_target_mining",
          "soft target, bounded mining of the hard not-called rows"),
@@ -488,6 +489,9 @@ def load_config(path: Path) -> dict[str, Any]:
     )  # fmt: skip
     if config["kind"] != "sl_benchmark_baselines":
         raise ValueError(f"{path} is a {config['kind']} config")
+    unknown = set(config["extra_scores"]) - set(NAMES)
+    if unknown:
+        raise ValueError(f"extra_scores names unknown scorers: {sorted(unknown)}")
     unknown = {n for pair in config["paired_differences"] for n in pair} - set(NAMES)
     if unknown:
         raise ValueError(f"paired_differences names unknown scorers: {sorted(unknown)}")

@@ -26,7 +26,7 @@ uv sync --locked                                          # Python 3.11–3.12
 .venv/bin/ruff format --check .
 ```
 
-The SL loader test builds small input files on the CPU. It checks that each line contributes once to the fit scale, including bulk-only lines with both SL and GeneEffect labels.
+The SL loader test builds small input files on the CPU. It checks that each line contributes once to the fit scale, including bulk-only lines with both SL and GeneEffect labels. The config tests load each SL YAML file. The benchmark loader rejects extra scores without a report name.
 
 The [commit hook](.pre-commit-config.yaml) fixes lint, sorts imports and formats staged
 Python files. Review and stage any fixes before you retry the commit. It also checks
