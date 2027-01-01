@@ -1,0 +1,31 @@
+# The line-contrast operator trained by SL, the control arm (roadmap §1.3.5; the design
+# docs/specs/2026-12-31-line-contrast-operator-design.md). unified_encoders with one state
+# token of a line (no program token, so cell_layers is not read), the transition
+# delta = F(gene vector, state), and the line part E = delta less its mean over the
+# other lines of the kind (with cells, or bulk-only). line_contrast: the lines of a
+# kind in an SL step (the sampler's lines and fill lines). geneeffect: the gene-mean
+# term alone, so only the SL loss trains E.
+# hpc/run.sh sl-unified configs/sl/unified_line_contrast.yaml --run-id unified_line_contrast_seed0
+kind: sl_unified
+base: configs/sl/cm_mis.yaml
+task: unified
+response_manifest: data/perturbseq/v1/unified_response
+unified:
+  form: shared
+  encoders:
+    gene_layers: 2
+    cell_layers: 2
+    programs: 0
+    dropout: 0.1
+    line_contrast: 8
+  geneeffect: mean
+  # the transformer layers in bfloat16 on a GPU: about half the memory of their activations
+  bf16: true
+  tasks: [sl, ge]
+  response: null
+  branches: []
+  gate: false
+  detach: false
+  basal: true
+  weighting: sum
+  fork: null

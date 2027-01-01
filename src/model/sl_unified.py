@@ -68,6 +68,16 @@ has ``V = u``. With ``contrast`` the second half of the head input is
 the mean ``V`` of a fixed panel of genes in the same line (``PANEL`` genes with a
 vector, one seeded draw); it is zero with a gene without a vector.
 
+With ``line_contrast`` (no program token; design:
+``docs/specs/2026-12-31-line-contrast-operator-design.md``, local) a line has one
+state token ``h_c``. ``delta = F(u, h_c)``, with ``F`` the adapter, and the line
+part is ``E = delta`` less its mean over the reference lines of the line
+(``Line.reference``: lines of its kind of basal input), so a map of the gene alone
+gives ``E = 0``; ``V = u + E``. The score is four linear terms: the static term
+on ``[u_A + u_B ; u_A * u_B]``, a term on ``[E_A + E_B ; u_A * E_B + E_A * u_B]``,
+and a term on ``E_A * E_B`` less its mean over the reference lines. The GeneEffect
+readout is the gene-mean MLP on ``u`` and a linear map without a bias on ``E``.
+
 A gene without a vector has a zero ``u`` and a zero ``z`` and ``v_t`` (the mask is
 applied after each adapter, so no bias of an adapter reaches it). Every score is the
 same for (A, B) and (B, A). Each module of this file starts from a stream of its own
@@ -120,7 +130,8 @@ PARTS = {
     "branch_response": 16, "correction_ge": 17, "correction_response": 18,
     "gate_ge": 19, "gate_response": 20, "response": 21,
     "operator": 24, "cell_token": 25, "cell_block": 26, "pool": 27, "queries": 28,
-    "gene_tokens": 29, "cell_state": 30, "transition": 31,
+    "gene_tokens": 29, "cell_state": 30, "transition": 31, "line_head": 32,
+    "line_readout": 33,
 }  # fmt: skip
 
 
@@ -235,6 +246,19 @@ class UnifiedModel(GeneLineModel):
             raise ValueError("encoders: no knowledge context that reads tokens")
         if contrast and (encoders is None or self.head_form not in TWO_PART):
             raise ValueError("contrast: with encoders and a head in two parts")
+        #: the line-contrast operator (``effects``, ``head_score``)
+        self.line_contrast = bool((encoders or {}).get("line_contrast"))
+        if self.line_contrast and (
+            contrast
+            or encoders.get("operator_layers")
+            or encoders["programs"]
+            or self.head_form != "decoupled"
+            or self.readout_form != "two_mlps"
+        ):
+            raise ValueError(
+                "line_contrast: no program tokens, no operator_layers, no contrast, "
+                "the decoupled head and the readout in two parts"
+            )
         width = self.width
 
         def apart(name: str, build) -> nn.Module:
@@ -288,6 +312,21 @@ class UnifiedModel(GeneLineModel):
                 self.transition = apart("transition", lambda: StateOperator(
                     width, sizes["operator_layers"], rate
                 ))  # fmt: skip
+            if self.line_contrast:
+                # one state token: no query. The static term keeps the first
+                # layer of the decoupled head; the terms of the line part have
+                # their own weights, and the residual readout is linear
+                self.query = nn.Identity()
+                self.head = nn.Sequential(self.head[0], *apart(
+                    "line_head", lambda: nn.Sequential(
+                        nn.Linear(2 * width, 1, bias=False),
+                        nn.Linear(width, 1, bias=False),
+                    )
+                ))  # fmt: skip
+                self.head_form = "line_contrast"
+                self.geneeffect_head["residual"] = apart(
+                    "line_readout", lambda: nn.Linear(width, 1, bias=False)
+                )
         #: the second half of the head input is the centred product
         self.contrast = bool(contrast)
         #: a control (no refit): the second half of the head input is zero
@@ -422,10 +461,50 @@ class UnifiedModel(GeneLineModel):
         v = self.transition(u, line.cells, line.mask)
         return v * u.ne(0).any(dim=-1, keepdim=True).to(v.dtype)
 
+    @staticmethod
+    def line_state(line: Line) -> Tensor:
+        """``h_c`` of a block of lines (lines, width): the basal mean token plus the
+        mean cell token; the ``mean`` of a block without cells, so a block
+        ``Line(states)`` holds states."""
+        return line.mean if line.cells is None else line.mean + line.cells[:, 0]
+
+    def effects(self, p: Tensor, line: Line) -> tuple[Tensor, Tensor]:
+        """The line part ``E`` (lines, genes, width) of the gene vectors ``p``
+        (genes, width) in a block ``line``, and ``E`` in the lines of its
+        ``reference`` (reference lines, genes, width; none without a reference).
+        ``E = delta - centre``, with ``delta = F(p, h_c)`` (zero for a gene without
+        a vector). In evaluation mode with a reference, the centre is the mean of
+        ``delta`` over the reference lines. Else the block and the reference are
+        the lines of one kind of one training step, and the centre of each line is
+        the mean over the other lines, so the sum of ``E`` over those lines is
+        zero. A line of the block without cells has no state: its ``E`` is zero."""
+
+        def delta(block: Line) -> Tensor:
+            h = self.line_state(block)[:, None].expand(-1, len(p), -1)
+            out = self.fusion["adapter"](torch.cat([p.expand_as(h), h], dim=-1))
+            return out * p.ne(0).any(dim=-1, keepdim=True).to(out.dtype)
+
+        own, reference = delta(line), line.reference
+        others = own[:0] if reference is None else delta(reference)
+        if reference is not None and not self.training:
+            centre = others.mean(dim=0)
+            own, others = own - centre, others - centre
+        else:
+            every = torch.cat([own, others])
+            if len(every) < 2:
+                raise ValueError("the line contrast: two lines or more, or a reference")
+            every = (every - every.mean(dim=0)) * (len(every) / (len(every) - 1))
+            own, others = every[: len(own)], every[len(own) :]
+        return (own if line.cells is not None else torch.zeros_like(own)), others
+
     def read(self, u, line, x=None, fixed=False) -> tuple[Tensor, Tensor]:
         """Of the ``operator`` form: the pooled state of each line (lines, 1, width)
         and the pooled state after each gene of ``u`` (lines, genes, width). With a
-        ``StateOperator``: ``u`` (1, genes, width) and ``transit``."""
+        ``StateOperator``: ``u`` (1, genes, width) and ``transit``. With the line
+        contrast: ``u`` (1, genes, width) and ``u + E`` (``effects``)."""
+        if self.line_contrast:
+            u = u[..., : self.width]
+            return u.unsqueeze(0), u + self.effects(u, line)[0]
         if self.transition is not None:
             u = u[..., : self.width]
             return u.unsqueeze(0), self.transit(u.detach() if fixed else u, line)
@@ -560,6 +639,20 @@ class UnifiedModel(GeneLineModel):
             # exactly 0 with a gene without a vector, not the rounding of the sum
             there = u_a.ne(0).any(dim=-1) & u_b.ne(0).any(dim=-1)
             return -torch.exp(self.score_scale) * e * there.to(e.dtype)
+        if self.line_contrast:
+            if line.reference is None:
+                raise ValueError("the line contrast reads Line.reference")
+            width, block = self.width, line.block()._replace(reference=line.reference)
+            r_a, r_b = u_a[..., :width], u_b[..., :width]
+            (e_a, o_a), (e_b, o_b) = self.effects(r_a, block), self.effects(r_b, block)
+            e_a, e_b = e_a[0], e_b[0]
+            # both changes in the line, less their mean over the reference lines
+            q = e_a * e_b - (o_a * o_b).mean(dim=0)
+            static = torch.cat([r_a + r_b, r_a * r_b], dim=-1)
+            # the other inputs of the static term (the flag) are zero
+            static = F.pad(static, (0, self.head[0].in_features - 2 * width))
+            part = torch.cat([e_a + e_b, r_a * e_b + e_a * r_b], dim=-1)
+            return (self.head[0](static) + self.head[1](part) + self.head[2](q))[:, 0]
         if self.cell_state is not None:  # the head has a flag input of zero
             combinatorial = torch.zeros_like(combinatorial)
         if self.form != "pair":

@@ -409,7 +409,9 @@ SECTIONS = {
 }  # fmt: skip
 #: The keys of ``model.representation`` (optional) and the forms of its ``target``.
 REPRESENTATION = {"parent", "readout", "readout_hidden", "target", "fusion_hidden"}
-TARGETS = ("full", "residual", "mean_residual")
+TARGETS = ("full", "residual", "mean_residual", "kind_residual")
+#: The targets with a gene-mean output and a residual output (the two-part readout).
+TWO_OUTPUTS = ("mean_residual", "kind_residual")
 #: The least scale of a target of ``model.representation``.
 SCALE_FLOOR = 1e-6
 #: The name of the pair lookup's term among the model's pair channel terms.
@@ -928,26 +930,40 @@ class GeneMeans(NamedTuple):
     mean of the means for a gene without a fit value, which has no target);
     ``support`` (genes,), its number of fit values; ``mean_scale``, the mean and the
     SD of the means over the genes with a value; ``residual_scale``, those of
-    ``GeneEffect - mean`` over the fit values. No SD is below ``SCALE_FLOOR``."""
+    ``GeneEffect - mean`` over the fit values. No SD is below ``SCALE_FLOOR``. With
+    the target ``kind_residual``, ``kind_shift`` (2, genes): each gene's mean over
+    the fit lines of a kind (row 1: the lines with cells; row 0: the bulk-only
+    lines) less ``mean``, and the residual is also less the shift of its line."""
 
     mean: Tensor
     support: Tensor
     mean_scale: tuple[float, float]
     residual_scale: tuple[float, float]
+    kind_shift: Tensor | None = None
 
 
-def gene_means(fit: pd.DataFrame) -> GeneMeans:
-    """``GeneMeans`` of the fit lines' GeneEffect (lines x genes, NaN: no value)."""
+def gene_means(fit: pd.DataFrame, real: np.ndarray | None = None) -> GeneMeans:
+    """``GeneMeans`` of the fit lines' GeneEffect (lines x genes, NaN: no value);
+    ``real`` (lines, bool): the lines with cells, for ``kind_shift``."""
     values = fit.to_numpy(np.float64)
     support = np.isfinite(values).sum(axis=0)
     mean = np.nansum(values, axis=0) / np.maximum(support, 1)
-    residual = (values - mean)[np.isfinite(values)]
+    centred, shift = values - mean, None
+    if real is not None:
+        shift = np.stack([
+            np.nansum(centred[real == kind], axis=0)
+            / np.maximum(np.isfinite(centred[real == kind]).sum(axis=0), 1)
+            for kind in (False, True)
+        ])  # fmt: skip
+        centred = centred - shift[real.astype(int)]
+    residual = centred[np.isfinite(values)]
     centre = float(mean[support > 0].mean())
     return GeneMeans(
         torch.tensor(np.where(support > 0, mean, centre), dtype=torch.float32),
         torch.tensor(support),
         (centre, max(float(mean[support > 0].std()), SCALE_FLOOR)),
         (float(residual.mean()), max(float(residual.std()), SCALE_FLOOR)),
+        None if shift is None else torch.tensor(shift, dtype=torch.float32),
     )
 
 
@@ -1038,14 +1054,23 @@ class Data:
         return torch.tensor(lines, dtype=torch.long)
 
 
-def study_targets(data: Data, fit: pd.DataFrame) -> dict[str, int]:
+def study_targets(
+    data: Data, fit: pd.DataFrame, by_kind: bool = False
+) -> dict[str, int]:
     """The targets of a config with ``model.representation``: sets
-    ``Data.gene_means`` from the fit lines' GeneEffect ``fit`` (lines x genes) and
-    removes the targets of each gene without a vector or without a fit value.
-    Returns the genes and the early-stop values that the GeneEffect comparison
-    loses."""
-    means = gene_means(fit)
-    data.gene_means = means._replace(mean=means.mean.to(data.device))
+    ``Data.gene_means`` from the fit lines' GeneEffect ``fit`` (lines x genes; the
+    index: the lines) and removes the targets of each gene without a vector or
+    without a fit value. ``by_kind``: with ``GeneMeans.kind_shift``. Returns the
+    genes and the early-stop values that the GeneEffect comparison loses."""
+    real = None
+    if by_kind:
+        at = {line: i for i, line in enumerate(data.lines)}
+        real = data.real[[at[line] for line in fit.index]].cpu().numpy()
+    means = gene_means(fit, real)
+    data.gene_means = means._replace(
+        mean=means.mean.to(data.device),
+        kind_shift=None if real is None else means.kind_shift.to(data.device),
+    )
     present = torch.stack([p for _, p in data.sources.values()]).any(dim=0)
     supported = (means.support > 0).to(data.device)
     valued = int(torch.isfinite(data.targets[data.stop]).sum())
@@ -1083,7 +1108,7 @@ def build_model(
     study = config["model"].get("representation")
     options = {} if study is None else {
         "fusion_hidden": study["fusion_hidden"],
-        "readout": "two_mlps" if study["target"] == "mean_residual"
+        "readout": "two_mlps" if study["target"] in TWO_OUTPUTS
         else study["readout"],
         "readout_hidden": study["readout_hidden"],
         "own_seed": int(config["seed"]),
@@ -1318,6 +1343,22 @@ def line_tokens(
     return block._replace(genes={n: t[at] for n, t in data.gene_context_inputs.items()})
 
 
+def contrast_reference(
+    model: GeneLineModel, data: Data, line: int, pool: Tensor
+) -> Line:
+    """The reference of ``line`` for a model with the line contrast: a block that
+    holds the state of each line of ``pool`` (line positions) of the kind of
+    ``line`` (with cells, or bulk-only; ``Data.real``), each read with every cell."""
+    pool = pool.to(data.device)
+    if data.real is not None:
+        pool = pool[data.real[pool] == data.real[line]]
+    # in parts: a block of every cell of many lines does not fit
+    return Line(torch.cat([
+        model.line_state(line_tokens(model, data, part, None, None))
+        for part in pool.split(32)
+    ]))  # fmt: skip
+
+
 def one_line(
     model: GeneLineModel,
     data: Data,
@@ -1331,7 +1372,8 @@ def one_line(
     """What the model reads of one line; with ``model.pair_features``, also its wide
     expression (among the gene-level tables); with ``model.pair_channels``, also its
     channel tables; with the head in two parts or a centred head, also the reference
-    input."""
+    input; with the line contrast and every cell (no draw: not a training step),
+    also the SL training lines of its kind (``contrast_reference``)."""
     tokens = line_tokens(
         model, data, torch.tensor([line]), per_line, generator, dropout, pooled,
         with_cells,
@@ -1350,6 +1392,10 @@ def one_line(
         )
     if model.head_form in (*TWO_PART, *CENTERED):
         tokens = tokens._replace(reference=reference_line(model, data))
+    if getattr(model, "line_contrast", False) and per_line is None:
+        tokens = tokens._replace(
+            reference=contrast_reference(model, data, line, data.training_lines)
+        )
     return tokens
 
 
@@ -1386,7 +1432,9 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
         line = line._replace(
             channels={n: torch.zeros_like(t[0]) for n, t in data.pair_channels.items()}
         )
-    return line._replace(reference=line) if model.head_form in TWO_PART else line
+    # with the line contrast it has no state: its own reference, and no line part
+    own = model.head_form in TWO_PART or getattr(model, "line_contrast", False)
+    return line._replace(reference=line) if own else line
 
 
 def line_features(
@@ -1477,7 +1525,7 @@ def geneeffect(data: Data, form: str, genes: Tensor, out: Tensor) -> Tensor:
     means = data.gene_means
     (mean_centre, mean_sd), (centre, sd) = means.mean_scale, means.residual_scale
     mean = means.mean[genes]
-    if form == "mean_residual":
+    if form in TWO_OUTPUTS:
         mean = mean_centre + mean_sd * out[..., 0]
     return (mean + centre + sd * out[..., -1] - data.centre) / data.scale
 
@@ -1493,17 +1541,20 @@ def geneeffect_terms(
 ) -> dict[str, Tensor]:
     """The terms of the GeneEffect loss of a block (``gene``, ``v``: ``read`` of the
     block), by name, each a masked MSE on its own standardized target: ``full``; or
-    ``residual``, over the block's values; with ``mean_residual`` also ``mean``, over
-    the genes with a value in the block, each once."""
+    ``residual``, over the block's values; with two outputs (``TWO_OUTPUTS``) also
+    ``mean``, over the genes with a value in the block, each once. With
+    ``kind_residual`` the residual is less the shift of the line's kind."""
     target, out = data.targets[lines][:, genes], model.readout(gene, v)
     if form == "full":
         return {"full": masked_mse(out[..., 0], target)}
     means = data.gene_means
     (mean_centre, mean_sd), (centre, sd) = means.mean_scale, means.residual_scale
     mean = means.mean[genes]
-    residual = (target * data.scale + data.centre - mean - centre) / sd
-    terms = {"residual": masked_mse(out[..., -1], residual)}
-    if form == "mean_residual":
+    residual = target * data.scale + data.centre - mean - centre
+    if form == "kind_residual":
+        residual = residual - means.kind_shift[data.real[lines].long()][:, genes]
+    terms = {"residual": masked_mse(out[..., -1], residual / sd)}
+    if form in TWO_OUTPUTS:
         some = torch.isfinite(target).any(dim=0)
         error = out[0, :, 0] - (mean - mean_centre) / mean_sd
         terms["mean"] = (error.square() * some).sum() / some.sum()
@@ -1648,12 +1699,19 @@ def predict_dependency(
 ) -> Tensor:
     """The model's GeneEffect on the scale of ``Data.targets`` (``geneeffect``;
     lines x genes, on the CPU) with every cell of each line; without the context
-    token of the knowledge context when ``context`` is false."""
+    token of the knowledge context when ``context`` is false. With the line
+    contrast, the reference of a line is the fit lines of its kind."""
     u = model.gene_vectors()[:-1]
     chunk, form = int(config["eval"]["genes_per_chunk"]), target_form(config)
     out = torch.empty(len(lines), len(u))
+    references: dict[bool, Line] = {}
     for i, line in enumerate(lines.tolist()):
         tokens = line_tokens(model, data, torch.tensor([line]), None, None)
+        if getattr(model, "line_contrast", False):
+            kind = data.real is None or bool(data.real[line])
+            if kind not in references:
+                references[kind] = contrast_reference(model, data, line, data.fit)
+            tokens = tokens._replace(reference=references[kind])
         if not context:
             tokens = tokens._replace(context=None)
         for part in torch.arange(len(u), device=u.device).split(chunk):
@@ -2269,12 +2327,14 @@ def cm_mis_loss(
     config: Mapping[str, Any],
     generator: torch.Generator,
     batch: CMMISBatch,
+    read: Mapping[int, Line] | None = None,
 ) -> Tensor:
     """The pair loss of one CM-MIS step (``stage_two.cm_mis``; the design
     ``docs/specs/2026-12-13-coverage-macro-mis-sampler.md``): each line of the batch
     read once on its cells of the step, its positive and negative rows scored on it,
     and each slot's loss (``cm_mis_slot_losses``; the loss of the step is their mean
-    weighted by ``batch.mis_weights``)."""
+    weighted by ``batch.mis_weights``). ``read``: what the model reads of each line
+    of the batch, in the place of ``one_line``."""
     cells = config["cells"]
     u = model.gene_vectors()
     at = torch.cat([batch.unique_pos_ids, batch.neg_ids]).to(data.device)
@@ -2282,8 +2342,17 @@ def cm_mis_loss(
     parts, order = [], []
     for c in batch.unique_entity_ids.tolist():
         mine = (line == c).nonzero().flatten()
-        tokens = one_line(
-            model, data, c, int(cells["per_step"]), generator, float(cells["dropout"])
+        tokens = (
+            read[c]
+            if read is not None
+            else one_line(
+                model,
+                data,
+                c,
+                int(cells["per_step"]),
+                generator,
+                float(cells["dropout"]),
+            )
         )
         features = line_features(model, data, u, tokens, config)
         parts.append(row_scores(model, pairs, u, at[mine], tokens, features))
@@ -4255,7 +4324,9 @@ def load_data(
     if channel_counts:
         counts_record["pair_channels"] = channel_counts
     if config["model"].get("representation") is not None:
-        counts_record["geneeffect_mask"] = study_targets(data, labelled.loc[fit])
+        counts_record["geneeffect_mask"] = study_targets(
+            data, labelled.loc[fit], target_form(config) == "kind_residual"
+        )
     if live_counts is not None:
         if subgroups is not None and len(data.cells) != len(token_lines):
             raise ValueError("encoder: a line does not have one row of cells")

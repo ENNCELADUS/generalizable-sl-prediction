@@ -26,6 +26,15 @@ A config names the SL model it starts from (``base``, the default
   for each cell). ``dropout``: of the stacks. Their width is ``model.width``. The SL
   head then has a flag input of zero. ``operator_layers`` (optional): the layers of
   the state operator, which is in the place of the default's read and adapter.
+  ``line_contrast`` (optional, with ``programs: 0`` and ``geneeffect``): the
+  line-contrast operator (``src/model/sl_unified.py``), with this number of lines
+  of a kind (with cells, or bulk-only) in an SL step: the CM-MIS sampler's lines
+  of the kind and fill lines that have no row (``step_sets``). A check reads the
+  SL training lines again from the encoder: they are the reference of a line.
+- ``geneeffect`` (with ``line_contrast``): ``mean_residual``, the GeneEffect loss
+  is the gene-mean term plus the residual term on the line part; ``mean``, the
+  gene-mean term alone. The block of a step has each kind of line at its share of
+  the fit lines (``contrast_dependency_loss``).
 - ``contrast`` (optional, ``true``, with ``encoders`` and a head in two parts): the
   second half of the head input is the product of the two gene-in-line vectors,
   each less its mean over a fixed panel of genes in the line.
@@ -103,7 +112,7 @@ from src.experiments.sl.conditional import KEYS, write_scores
 from src.experiments.sl.embedding import SCORER, SELECT
 from src.experiments.sl.representation_audit import spectrum_stats
 from src.experiments.sl.tracking import Tracker
-from src.model.sl_embedding import ADAPTER_HIDDEN, PLAIN, STREAM, TWO_PART
+from src.model.sl_embedding import ADAPTER_HIDDEN, PLAIN, STREAM, TWO_PART, Line
 from src.model.sl_unified import BRANCHES, FORMS, SHARED_HEADS, TASKS, UnifiedModel
 from src.model.stack_encoder import CHECKPOINT
 
@@ -114,8 +123,10 @@ FILE = {"kind", "base", "task", "response_manifest", "unified"}
 ARM = {"form", "tasks", "response", "branches", "gate", "detach", "basal",
        "weighting", "fork"}  # fmt: skip
 #: The keys that an arm can have.
-OPTIONAL = {"head", "tokens", "encoders", "contrast", "bf16"}
+OPTIONAL = {"head", "tokens", "encoders", "contrast", "bf16", "geneeffect"}
 ENCODERS = {"gene_layers", "cell_layers", "programs", "dropout"}
+#: ``unified.geneeffect`` of the line contrast: the GeneEffect terms of the loss.
+GENEEFFECT = ("mean", "mean_residual")
 WEIGHTINGS = ("sum", "gradnorm")
 READOUT_HIDDEN = 128
 ALPHA, GRADNORM_RATE, GRADNORM_FLOOR = 1.5, 1e-3, 1e-4
@@ -126,7 +137,7 @@ PARTS = {"sl": 20, "ge": 21, "response": 22, "loader": 23, "interval": 100}
 #: The genes of the representation statistics.
 PROBE_GENES = 512
 # the records of ``representation`` that a check of an encoder arm keeps
-SIZES = ("tokens", "head_input", "state_change")
+SIZES = ("tokens", "head_input", "state_change", "line_part")
 QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 #: A gate within this of 0 or 1, or a correction within it of -1 or 1, is saturated.
 SATURATED = 0.05
@@ -141,13 +152,32 @@ def check_arm(arm: Any) -> None:
     form, tasks, fork = arm["form"], arm["tasks"], arm["fork"]
     if "encoders" in more:
         sizes = arm["encoders"]
-        own = {"operator_layers"} & set(sizes) if isinstance(sizes, Mapping) else set()
+        own = set(sizes) if isinstance(sizes, Mapping) else set()
+        own &= {"operator_layers", "line_contrast"}
         require_keys(sizes, ENCODERS | own, "unified.encoders")
-        rate = sizes["dropout"]
+        rate, contrast = sizes["dropout"], "line_contrast" in own
+        if contrast and (
+            sizes["programs"] != 0
+            or sizes["line_contrast"] == 1
+            or "operator_layers" in own
+            or {"contrast", "head"} & more
+            or tasks != ["sl", "ge"]
+            or arm["weighting"] != "sum"
+            or arm["fork"] is not None
+            or arm.get("geneeffect") not in GENEEFFECT
+        ):
+            raise ValueError(
+                "unified.encoders.line_contrast: the lines of a kind in an SL step "
+                "(two or more), with programs 0, no operator_layers, contrast or "
+                f"head, the tasks [sl, ge], weighting sum, no fork and "
+                f"unified.geneeffect of {GENEEFFECT}"
+            )
         if (
             form != "shared"
             or not all(
-                embedding.whole(sizes[k]) for k in (ENCODERS | own) - {"dropout"}
+                embedding.whole(sizes[k])
+                # the line contrast has no program token
+                for k in (ENCODERS | own) - {"dropout", *(["programs"] * contrast)}
             )
             or isinstance(rate, bool)
             or not isinstance(rate, (int, float))
@@ -171,6 +201,8 @@ def check_arm(arm: Any) -> None:
         raise ValueError(
             "unified.contrast: true, with unified.encoders and a head in two parts"
         )
+    if "geneeffect" in more and "line_contrast" not in (arm.get("encoders") or {}):
+        raise ValueError("unified.geneeffect: with unified.encoders.line_contrast")
     if "bf16" in more and arm["bf16"] is not True:
         raise ValueError("unified.bf16: true, or no key")
     if "head" in more and (form != "shared" or arm["head"] not in SHARED_HEADS):
@@ -279,11 +311,14 @@ def resolve(
             "model.pair_channels and model.pair_lookup null"
         )
     learned = "ge" in arm["tasks"]
+    # the line contrast: a gene-mean output, and a residual less the mean of the kind
+    contrast = "line_contrast" in arm.get("encoders", {})
     model = base["model"] | {
         "head": head,
         "representation": {
             "parent": "stack_lora", "readout": "mlp" if learned else "sum",
-            "readout_hidden": READOUT_HIDDEN if learned else None, "target": "full",
+            "readout_hidden": READOUT_HIDDEN if learned else None,
+            "target": "kind_residual" if contrast else "full",
             "fusion_hidden": ADAPTER_HIDDEN,
         },
     }  # fmt: skip
@@ -395,6 +430,85 @@ def parameter_counts(model: UnifiedModel) -> dict[str, int]:
 # ------------------------------------------------------------------- one update
 
 
+def kinds(data: embedding.Data, lines: Tensor) -> list[Tensor]:
+    """``lines`` (positions) in two parts: those with cells, then the bulk-only
+    ones (``Data.real``); a part can be empty."""
+    real = data.real[lines.to(data.device)].cpu()
+    return [lines[real], lines[~real]]
+
+
+def step_sets(
+    model: UnifiedModel,
+    data: embedding.Data,
+    lines: Tensor,
+    config: Mapping[str, Any],
+    generator: torch.Generator,
+) -> dict[int, Line]:
+    """What the line contrast reads of each of the ``lines`` of an SL step. For
+    each kind, the set of the step is its lines among ``lines`` and fill lines: an
+    even draw without replacement from the other SL training lines of the kind,
+    up to ``unified.encoders.line_contrast`` lines. Each line of a set is read one
+    time on its cells of the step; the reference of a line is the states of the
+    other lines of its set."""
+    cells, count = config["cells"], config["unified"]["encoders"]["line_contrast"]
+    out = {}
+    for mine, pool in zip(kinds(data, lines.cpu()), kinds(data, data.training_lines)):
+        if not len(mine):
+            continue
+        rest = pool[~torch.isin(pool, mine)]
+        order = torch.randperm(len(rest), generator=generator)
+        both = torch.cat([mine, rest[order[: max(count - len(mine), 0)]]])
+        block = embedding.line_tokens(
+            model, data, both, int(cells["per_step"]), generator,
+            float(cells["dropout"]),
+        )  # fmt: skip
+        states = model.line_state(block)
+        for i, line in enumerate(mine.tolist()):
+            others = torch.arange(len(both), device=states.device) != i
+            out[line] = block.one(i)._replace(reference=Line(states[others]))
+    return out
+
+
+def contrast_dependency_loss(
+    model: UnifiedModel,
+    data: embedding.Data,
+    config: Mapping[str, Any],
+    generator: torch.Generator,
+) -> Tensor | None:
+    """The GeneEffect loss of the line contrast for a block of
+    ``stage_one.genes_per_step`` genes by ``stage_one.lines_per_step`` fit lines,
+    each kind with its share of the fit lines: the gene-mean term; with
+    ``unified.geneeffect: mean_residual``, plus the residual term, with the line
+    part of each line centred on the other lines of its kind in the block. None
+    for a block without a value."""
+    one, cells = config["stage_one"], config["cells"]
+    genes = torch.randperm(len(data.genes), generator=generator)
+    genes = genes[: one["genes_per_step"]].to(data.device)
+    pools = kinds(data, data.fit.cpu())
+    first = round(one["lines_per_step"] * len(pools[0]) / len(data.fit))
+    u, lines, parts = model.gene_vectors()[genes], [], []
+    for pool, count in zip(pools, (first, one["lines_per_step"] - first)):
+        mine = pool[torch.randperm(len(pool), generator=generator)[:count]]
+        if len(mine) < 2:
+            continue
+        tokens = embedding.line_tokens(
+            model, data, mine, int(cells["per_step"]), generator,
+            float(cells["dropout"]),
+        )  # fmt: skip
+        gene, v = model.read(u, tokens)
+        lines.append(mine.to(data.device))
+        parts.append(v)
+    lines = torch.cat(lines)
+    if not torch.isfinite(data.targets[lines][:, genes]).any():
+        return None
+    terms = embedding.geneeffect_terms(
+        model, data, "kind_residual", genes, lines, gene, torch.cat(parts)
+    )
+    if config["unified"]["geneeffect"] == "mean":
+        return terms["mean"]
+    return terms["mean"] + terms["residual"]
+
+
 def task_losses(
     model: UnifiedModel,
     data: embedding.Data,
@@ -406,10 +520,19 @@ def task_losses(
     active: Sequence[str],
 ) -> dict[str, Tensor]:
     """The loss of each task of ``active`` that has a batch at this update."""
-    slot = embedding.cm_mis_loss(model, data, pairs, config, generators["sl"], batch)
+    read = None
+    if model.line_contrast:
+        read = step_sets(model, data, batch.unique_entity_ids, config, generators["sl"])
+    slot = embedding.cm_mis_loss(
+        model, data, pairs, config, generators["sl"], batch, read
+    )
     weight = batch.mis_weights.to(slot.device, slot.dtype) / len(slot)
     out = {"sl": (weight * slot).sum()}
-    if "ge" in active:
+    if "ge" in active and model.line_contrast:
+        loss = contrast_dependency_loss(model, data, config, generators["ge"])
+        if loss is not None:
+            out["ge"] = loss
+    elif "ge" in active:
         one, generator = config["stage_one"], generators["ge"]
         genes = torch.randperm(len(data.genes), generator=generator)
         lines = torch.randperm(len(data.fit), generator=generator)
@@ -726,7 +849,12 @@ def validate(
     val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
     rows = data.rows.iloc[val]
     if data.live is not None:
-        data.live.refresh(model.encoder, data, sorted(set(rows["line"].tolist())))
+        lines = set(rows["line"].tolist())
+        if model.line_contrast:  # the reference of a line: the SL training lines
+            lines |= set(data.training_lines.tolist())
+        data.live.refresh(
+            model.encoder, data, sorted(m for m in lines if m < len(data.live.counts))
+        )
     model.trace = [] if model.branches else None
     try:
         scores = embedding.pair_scores(model, data, pairs, val, config)
@@ -940,6 +1068,10 @@ def representation(
     if not config["unified"]["basal"]:
         return out
     tokens = embedding.line_tokens(model, data, lines, None, None)
+    if model.line_contrast:
+        tokens = tokens._replace(reference=embedding.contrast_reference(
+            model, data, int(lines[0]), data.training_lines
+        ))  # fmt: skip
     # the cell-state encoder's tokens are the mean cell token, then the programs
     first = 0 if model.cell_state is None else 1
     if model.programs and tokens.mask[:, first].any():
@@ -963,6 +1095,9 @@ def representation(
         return out
     gene, v = model.represent("sl", vectors[genes], tokens, tokens.of(genes))
     v = model.own("sl", gene, v)
+    if model.line_contrast:
+        # the size of the line part beside the gene vector
+        out["line_part"] = quantiles((v - gene).norm(dim=-1) / gene.norm(dim=-1))
     a, b = v[:, 0 : len(genes) - 1 : 2], v[:, 1::2]
     panel = model.panel_vectors() if model.contrast else None
     pair = [
@@ -1013,6 +1148,8 @@ def evaluate(
         lines = {*rows["line"].tolist(), *data.stop.tolist()}
         if response is not None:
             lines |= set(response.line.tolist())
+        if model.line_contrast:  # the reference of a line's GeneEffect: the fit lines
+            lines |= set(data.fit.tolist())
         data.live.refresh(
             model.encoder, data, sorted(m for m in lines if m < len(data.live.counts))
         )

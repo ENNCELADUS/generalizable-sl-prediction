@@ -113,7 +113,10 @@ class CellStateEncoder(nn.Module):
         self.project = nn.Sequential(nn.RMSNorm(cell_dim), nn.Linear(cell_dim, width))
         self.norm = nn.RMSNorm(width)
         self.latents = nn.Parameter(torch.randn(programs, width))
-        self.stack = stack(width, layers, dropout, cross_attend=True)
+        # without program tokens the encoder has no stack (no weight without a loss)
+        self.stack = (
+            stack(width, layers, dropout, cross_attend=True) if programs else None
+        )
 
     def forward(
         self, cells: Tensor, mask: Tensor, real: Tensor | None = None
@@ -128,10 +131,15 @@ class CellStateEncoder(nn.Module):
         mean = (y * there).sum(dim=1) / there.sum(dim=1).clamp_min(1)
         # the programs read the spread alone: the mean token holds the common part
         spread = (y - mean.unsqueeze(1)) * there
-        with half(y, self.bf16):
-            programs = self.stack(
-                self.latents.expand(len(y), -1, -1), context=spread, context_mask=mask
-            ).float()
+        if len(self.latents):
+            with half(y, self.bf16):
+                programs = self.stack(
+                    self.latents.expand(len(y), -1, -1),
+                    context=spread,
+                    context_mask=mask,
+                ).float()
+        else:  # the mean cell token alone: no pass of the stack
+            programs = y.new_zeros(len(y), 0, y.shape[-1])
         some = mask.any(dim=1)
         own = some if real is None else some & real
         keep = torch.cat([some[:, None], own[:, None].expand(-1, len(self.latents))], 1)

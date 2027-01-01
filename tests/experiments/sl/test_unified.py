@@ -50,6 +50,12 @@ ARMS = {
     "enc": arm("shared", [S, G], encoders=SIZES),
     "con": arm("shared", [S, G], encoders=SIZES, contrast=True),
     "ops": arm("shared", [S, G], encoders=SIZES | {"operator_layers": 2}),
+    "lc": arm(
+        "shared",
+        [S, G],
+        encoders=SIZES | {"programs": 0, "line_contrast": 3},
+        geneeffect="mean_residual",
+    ),
     "u2": arm("shared", [S, G, R], "pcs"),
     "u4": arm("private", [S, G, R], "pcs"),
     "g0": arm("pair", [S], basal=False),
@@ -79,11 +85,23 @@ def toy_response(data: embedding.Data) -> unified_response.Response:
     )
 
 
+def by_kind(data: embedding.Data) -> embedding.Data:
+    """``data`` with two kinds of lines (each second line is bulk-only) and the
+    targets of the line contrast."""
+    data.real = torch.arange(len(data.lines)) % 2 == 0
+    values = data.targets[data.fit].double().numpy() * data.scale + data.centre
+    fit = pd.DataFrame(values, index=[data.lines[i] for i in data.fit.tolist()])
+    embedding.study_targets(data, fit, True)
+    return data
+
+
 def built(name: str, seed: int = 0, **stage):
     """The config, the data, the model, the pair rows and the response of an arm."""
     base = BASE | {"seed": seed, "stage_two": BASE["stage_two"] | stage}
     config = unified.resolve(base, ARMS[name], "unified", "manifest")
     data = distinct_world()
+    if name == "lc":
+        by_kind(data)
     response = toy_response(data) if ARMS[name]["response"] else None
     torch.manual_seed(seed)
     model = unified.build(config, data, response)
@@ -385,7 +403,7 @@ def test_an_operator_config_is_the_default_but_for_the_arm_and_the_cells(tmp_pat
         unified.resolve(lookup, ARMS["op"], "unified", None)
 
 
-@pytest.mark.parametrize("name", ["u4", "g3", "g5", "enc", "con", "ops"])
+@pytest.mark.parametrize("name", ["u4", "g3", "g5", "enc", "con", "ops", "lc"])
 def test_a_score_is_the_same_for_the_two_orders_of_a_pair(name: str):
     _, data, model, _, _ = built(name)
     randomize(model)
@@ -585,7 +603,7 @@ def test_the_merged_weights_are_on_the_grid_and_a_tie_keeps_the_first_branch(
     assert entry["logical_updates"] == 3 and entry["branch_updates"] == 9
 
 
-@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk", "enc", "con", "ops"])
+@pytest.mark.parametrize("name", ["fm3", "gn", "g4", "opk", "enc", "con", "ops", "lc"])
 def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     name: str, tmp_path, monkeypatch
 ):
@@ -624,11 +642,13 @@ def test_a_fit_that_stopped_goes_on_to_the_state_of_one_that_did_not(
     )
 
 
-@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS, "enc", "ops"])
+@pytest.mark.parametrize("name", ["u2", *SYMMETRIC, *OPERATORS, "enc", "ops", "lc"])
 def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
-    data, encoder = live_world(each=name in ("opk", "enc", "ops"))
+    data, encoder = live_world(each=name in ("opk", "enc", "ops", "lc"))
     rows = distinct_world().rows
     data.rows = rows
+    if name == "lc":
+        by_kind(data)
     # a symmetric head with the SL loss alone: the encoder's gradient is the head's
     arm = ARMS[name] | ({"tasks": [S]} if name in SYMMETRIC else {})
     config = unified.resolve(BASE, arm, "unified", "manifest")
@@ -645,6 +665,8 @@ def test_the_encoder_trains_from_the_first_update_and_validation_reads_it(name):
     assert any(k.startswith("encoder.") for k in state["best"]["weights"])
     assert not torch.equal(encoder.state_dict()["map.weight"], first["map.weight"])
     val = sorted(set(rows.loc[rows["split"] == "val", "line"]))
+    if name == "lc":  # a check also reads the reference lines again
+        val = sorted({*val, *data.training_lines.tolist()})
     first = data.offsets.long()
 
     def of(cells, lines):  # the rows of the lines: one of each, or one of each cell
@@ -1169,3 +1191,227 @@ def test_study_ranking_can_join_single_class_screens_only_in_one_line_and_study(
     assert held["auroc"] == pytest.approx(0.5)
     assert held["auprc_corrected"] == pytest.approx(0.5)
     assert rows.list_id.tolist() == list("abcdefgh")
+
+
+# ------------------------------------------------------------------- the line contrast
+
+
+def line_contrast():
+    """The line-contrast arm with values in the layers that start at zero, and the
+    gene vectors of four pairs."""
+    config, data, model, pairs, _ = built("lc")
+    randomize(model)
+    model.eval()  # no dropout draw; each test sets the mode of the contrast
+    u = model.gene_vectors()
+    a, b = torch.tensor([0, 3, 9, 11]), torch.tensor([5, 9, 2, 12])
+    return config, data, model, pairs, u[a], u[b]
+
+
+def static_term(model, u_a, u_b) -> torch.Tensor:
+    both = torch.cat([u_a + u_b, u_a * u_b, torch.zeros(len(u_a), 1)], dim=-1)
+    return model.head[0](both)[:, 0]
+
+
+def test_the_line_part_and_each_term_of_it_sum_to_zero_over_the_lines_of_a_step():
+    _, data, model, _, u_a, u_b = line_contrast()
+    model.train()
+    block = embedding.line_tokens(model, data, torch.tensor([40, 42, 44, 46]), 4, None)
+    part, _ = model.effects(u_a, block)
+    assert part.abs().max() > 1e-3 and part.sum(dim=0).abs().max() < 1e-5
+    states, flag = model.line_state(block), torch.zeros(4)
+
+    def terms() -> torch.Tensor:  # the score of each line of the set, less the static
+        return torch.stack([
+            model.pair(
+                u_a, u_b, flag,
+                block.one(i)._replace(
+                    reference=embedding.Line(states[torch.arange(4) != i])
+                ),
+            )
+            for i in range(4)
+        ]) - static_term(model, u_a, u_b)  # fmt: skip
+
+    both = terms()
+    assert both.abs().max() > 1e-3 and both.sum(dim=0).abs().max() < 1e-5
+    torch.nn.init.zeros_(model.head[1].weight)  # the term of both changes alone
+    alone = terms()
+    assert alone.abs().max() > 1e-4 and alone.sum(dim=0).abs().max() < 1e-5
+
+
+def test_a_transition_that_does_not_read_the_state_gives_no_line_part():
+    config, data, model, pairs, u_a, u_b = line_contrast()
+    width = model.width
+    with torch.no_grad():  # F reads the gene vector alone
+        model.fusion["adapter"][0].weight[:, width:] = 0
+    model.train()
+    batch = next(iter(embedding.make_cm_mis_loader(pairs.cm_mis, seed=0)))
+    generators = {t: embedding.part_generator(0, unified.PARTS[t]) for t in (S, G)}
+    parts = unified.task_losses(
+        model, data, pairs, config, batch, generators, None, [S]
+    )
+    model.zero_grad(set_to_none=True)
+    parts[S].backward()
+    first, bias, last, last_bias = (p.grad for p in model.fusion.parameters())
+    # no gradient at the function of the gene vector; one at the read of the state
+    for grad in (first[:, :width], bias, last, last_bias, model.head[1].weight.grad,
+                 model.head[2].weight.grad):  # fmt: skip
+        assert grad.abs().max() < 1e-6
+    assert first[:, width:].abs().max() > 1e-5
+    assert model.head[0].weight.grad.abs().max() > 1e-5
+    model.eval()
+    tokens = embedding.one_line(model, data, 48, None, None)
+    score = model.pair(u_a, u_b, torch.zeros(4), tokens)
+    assert torch.allclose(score, static_term(model, u_a, u_b), atol=1e-6)
+
+
+def test_the_score_of_a_held_out_line_reads_the_reference_lines_and_not_their_order():
+    _, data, model, _, u_a, u_b = line_contrast()
+    flag = torch.zeros(4)
+    tokens = embedding.one_line(model, data, 48, None, None)
+    reference = tokens.reference.mean
+    # the SL training lines of the kind of line 48, and a zero mean of their E
+    assert len(reference) == 4
+    assert (
+        model.effects(u_a, tokens.block()._replace(reference=tokens.reference))[1]
+        .mean(dim=0)
+        .abs()
+        .max()
+        < 1e-6
+    )
+    score = model.pair(u_a, u_b, flag, tokens)
+    assert (score - static_term(model, u_a, u_b)).abs().max() > 1e-3
+    order = torch.tensor([2, 0, 3, 1])
+    moved = tokens._replace(reference=embedding.Line(reference[order]))
+    assert torch.allclose(model.pair(u_a, u_b, flag, moved), score, atol=1e-6)
+    other = reference.clone()
+    other[0] = other[0] + 1.0
+    changed = tokens._replace(reference=embedding.Line(other))
+    assert not torch.allclose(model.pair(u_a, u_b, flag, changed), score, atol=1e-4)
+    # a line of the other kind has the other four training lines
+    assert not torch.equal(
+        embedding.one_line(model, data, 49, None, None).reference.mean, reference
+    )
+
+
+def test_the_line_contrast_starts_at_the_gene_vector_and_the_static_term():
+    _, data, model, _, _ = built("lc")
+    model.eval()
+    u = model.gene_vectors()
+    a, b = torch.tensor([0, 3, 9, 11]), torch.tensor([5, 9, 2, 12])
+    tokens = embedding.one_line(model, data, 48, None, None)
+    gene, v = model.read(u[a], tokens.block()._replace(reference=tokens.reference))
+    assert torch.equal(v[0], gene[0])
+    assert torch.equal(
+        model.pair(u[a], u[b], torch.ones(4), tokens), static_term(model, u[a], u[b])
+    )
+
+
+def test_the_set_of_a_kind_in_an_sl_step_has_the_lines_of_the_step_and_fill_lines(
+    monkeypatch,
+):
+    config, data, model, _, _, _ = line_contrast()
+    read, line_tokens = [], embedding.line_tokens
+
+    def seen(model, data, lines, *args, **kwargs):
+        read.append(lines.tolist())
+        return line_tokens(model, data, lines, *args, **kwargs)
+
+    monkeypatch.setattr(embedding, "line_tokens", seen)
+    step = torch.tensor([41, 40, 43, 45, 47])  # one line with cells, four bulk-only
+    out = unified.step_sets(model, data, step, config, torch.Generator().manual_seed(0))
+    assert sorted(out) == [40, 41, 43, 45, 47]
+    cells, bulk = read
+    assert cells[0] == 40 and len(set(cells)) == 3 and set(cells) <= {40, 42, 44, 46}
+    assert bulk == [41, 43, 45, 47]  # more than the count: every line of the step
+    assert len(out[40].reference.mean) == 2 and len(out[41].reference.mean) == 3
+    # the reference of a line: the states of the other lines of its set, in order
+    a, b, c = (out[line].reference.mean for line in (41, 43, 45))
+    assert torch.equal(b[0], c[0]) and torch.equal(a[0], c[1])
+    assert torch.equal(a[1:], b[1:]) and not torch.equal(a[0], b[0])
+
+
+def test_the_geneeffect_step_of_the_line_contrast_has_each_kind_at_its_share(
+    monkeypatch,
+):
+    config, data, model, _, _, _ = line_contrast()
+    model.train()
+    read, line_tokens = [], embedding.line_tokens
+
+    def seen(model, data, lines, *args, **kwargs):
+        read.append(lines)
+        return line_tokens(model, data, lines, *args, **kwargs)
+
+    monkeypatch.setattr(embedding, "line_tokens", seen)
+    config = config | {"stage_one": config["stage_one"] | {"lines_per_step": 10}}
+    generator = torch.Generator().manual_seed(0)
+    both = unified.contrast_dependency_loss(model, data, config, generator)
+    cells, bulk = read
+    assert len(cells) == len(bulk) == 5  # the world's fit lines: half of each kind
+    assert data.real[cells].all() and not data.real[bulk].any()
+    assert torch.isin(torch.cat(read), data.fit).all()
+    found = grads(both, model)
+    assert found["geneeffect_head.residual.weight"] and found["fusion.adapter.0.weight"]
+    mean = unified.contrast_dependency_loss(
+        model, data, config | {"unified": config["unified"] | {"geneeffect": "mean"}},
+        torch.Generator().manual_seed(0),
+    )  # fmt: skip
+    found = grads(mean, model)
+    assert not found["geneeffect_head.residual.weight"]
+    assert not found["fusion.adapter.0.weight"] and mean < both
+
+
+def test_the_residual_target_has_a_zero_mean_over_the_fit_lines_of_each_kind():
+    rng = np.random.default_rng(0)
+    values = rng.normal(size=(12, 5))
+    values[rng.random(values.shape) < 0.2] = np.nan
+    real = np.arange(12) % 3 == 0
+    means = embedding.gene_means(pd.DataFrame(values), real)
+    residual = values - means.mean.numpy() - means.kind_shift.numpy()[real.astype(int)]
+    for kind in (True, False):
+        assert np.abs(np.nanmean(residual[real == kind], axis=0)).max() < 1e-6
+    assert abs(means.residual_scale[1] - np.nanstd(residual)) < 1e-6
+    assert embedding.gene_means(pd.DataFrame(values)).kind_shift is None
+
+
+def test_the_geneeffect_of_the_line_contrast_reads_the_fit_lines_of_the_kind():
+    config, data, model, _, _, _ = line_contrast()
+    lines = torch.tensor([48, 49])
+    first = embedding.predict_dependency(model, data, lines, config)
+    assert torch.isfinite(first).all() and first[0].std() > 0
+    fit = data.fit
+    data.fit = fit[data.real[fit]]  # no bulk-only fit line: only line 49 changes
+    second = embedding.predict_dependency(model, data, lines[:1], config)
+    assert torch.allclose(first[0], second[0], atol=1e-6)
+
+
+def test_the_line_contrast_refuses_a_config_that_is_not_its_own():
+    sizes = ARMS["lc"]["encoders"]
+    for change in (
+        {"encoders": sizes | {"programs": 2}},
+        {"encoders": sizes | {"line_contrast": 1}},
+        {"encoders": sizes | {"operator_layers": 2}},
+        {"geneeffect": "full"},
+        {"contrast": True},
+    ):
+        with pytest.raises(ValueError, match="line_contrast"):
+            unified.resolve(BASE, ARMS["lc"] | change, "t", "m")
+    with pytest.raises(ValueError, match="geneeffect"):
+        unified.resolve(BASE, ARMS["enc"] | {"geneeffect": "mean"}, "t", "m")
+
+
+def test_the_line_contrast_configs_are_the_encoder_config_but_for_the_contrast():
+    base = unified.load_config(Path("configs/sl/unified_encoders.yaml"))
+    for stem, terms in (("", "mean"), ("_residual", "mean_residual")):
+        config = unified.load_config(
+            Path(f"configs/sl/unified_line_contrast{stem}.yaml")
+        )
+        sizes = base["unified"]["encoders"] | {"programs": 0, "line_contrast": 8}
+        assert config["unified"] == base["unified"] | {
+            "encoders": sizes, "geneeffect": terms,
+        }  # fmt: skip
+        target = {"target": "kind_residual"}
+        assert config["model"] == base["model"] | {
+            "representation": base["model"]["representation"] | target
+        }
+        for key in set(base) - {"unified", "model"}:
+            assert config[key] == base[key]

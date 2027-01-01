@@ -207,6 +207,11 @@ def test_a_study_of_a_unified_config_changes_the_arm_and_its_base(tmp_path: Path
     assert set(config["space"]) - set(
         search.load_search(REPO_ROOT / "configs/sl/search_encoders.yaml")[0]["space"]
     ) == {"unified.encoders.operator_layers"}
+    contrast, arm = search.load_search(
+        REPO_ROOT / "configs/sl/search_line_contrast.yaml"
+    )
+    assert arm["unified"]["geneeffect"] == "mean_residual" and contrast["folds"] == 1
+    assert set(contrast["space"]) < set(config["space"])
     base = base | {"output_root": str(tmp_path)}
     root = tmp_path / "search" / "study"
     root.mkdir(parents=True)
