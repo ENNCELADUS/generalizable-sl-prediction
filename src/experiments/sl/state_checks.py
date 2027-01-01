@@ -18,7 +18,12 @@ Per run, ``<out>/<run>.json``:
 - ``probe`` (``probe_record``): a ridge over the fit lines with cells from the
   state to the GeneEffect residual, scored on lines that are not in the fit.
 
-``python -m src.experiments.sl.state_checks RUN_DIR [RUN_DIR ...] --out DIR``
+With ``--bound``, the run's record is ``bound`` alone (``bound_record``): the
+validation metric of the model's score plus two terms of the measured GeneEffect
+residual of the two genes of a pair. It is the gain of a perfect read of that
+residual by the line part; the measured GeneEffect is not an input of a model.
+
+``python -m src.experiments.sl.state_checks RUN_DIR [RUN_DIR ...] --out DIR [--bound]``
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from torch import Tensor
 from src.data.io import write_json
 from src.experiments.run_dir import git_revision
 from src.experiments.sl import embedding, unified
+from src.experiments.sl.benchmark_baselines import study_lists
 from src.experiments.sl.representation_audit import ridge_predict
 from src.experiments.sl.unified_diagnostics import (
     CHUNK,
@@ -318,7 +324,83 @@ def probe_record(
     return out
 
 
-def run(run_dirs: Sequence[Path], out: Path, device: str) -> Path:
+def bound_record(
+    data: embedding.Data,
+    pairs: embedding.PairRows,
+    config: Mapping[str, Any],
+    score: np.ndarray,
+    gene_effect: pd.DataFrame,
+) -> dict[str, Any]:
+    """The validation metric of ``score`` (of every row) plus ``w_1 f_1 + w_2 f_2``,
+    with ``f_1 = -(r_A + r_B)``, ``f_2 = r_A r_B`` and ``r`` the measured GeneEffect
+    of a gene in the line less the gene's mean over the fit lines of the line's
+    kind, over one SD of those residuals. The metric is of the validation lines with
+    a measured GeneEffect; a row with a gene without a value there has zero terms.
+    The weights are of a logistic model of the label on the score and the two
+    terms, each less its mean in the line and study of the row: ``training``,
+    fitted on the SL training rows of the lines with GeneEffect (the model fits its
+    own score to those rows, so this weighs the terms too little); ``held_out``,
+    fitted for each validation line on the other validation lines."""
+    from sklearn.linear_model import LogisticRegression
+
+    frame = gene_effect.reindex(index=data.lines, columns=data.genes)
+    values = frame.to_numpy(np.float64)
+    real = np.ones(len(values), bool) if data.real is None else data.real.cpu().numpy()
+    fit = np.zeros(len(values), bool)
+    fit[data.fit.cpu().numpy()] = True
+    residual = np.full_like(values, np.nan)
+    for kind in (True, False):
+        mine = values[fit & (real == kind)]
+        count = np.isfinite(mine).sum(axis=0)
+        mean = np.where(
+            count > 0, np.nansum(mine, axis=0) / np.maximum(count, 1), np.nan
+        )
+        residual[real == kind] = values[real == kind] - mean
+    residual /= np.nanstd(residual[fit])
+    rows = data.rows
+    line = rows["line"].to_numpy()
+    r_a = residual[line, pairs.a.cpu().numpy()]
+    r_b = residual[line, pairs.b.cpu().numpy()]
+    terms = np.stack([-(r_a + r_b), r_a * r_b], axis=1)
+    valued = np.isfinite(terms).all(axis=1)
+    measured = np.isfinite(values).any(axis=1)[line]
+    inputs = np.column_stack([score, np.where(valued[:, None], terms, 0.0)])
+    groups = rows.groupby(["line", "study_id"], sort=False).ngroup().to_numpy()
+    centred = inputs - pd.DataFrame(inputs).groupby(groups).transform("mean").to_numpy()
+    label = rows["label"].to_numpy()
+
+    def weights(keep: np.ndarray) -> np.ndarray:
+        model = LogisticRegression(C=1e4, max_iter=1000)
+        return model.fit(centred[keep & valued], label[keep & valued]).coef_[0]
+
+    held = Held(data, config)
+    at, keep = held.at, measured[held.at]
+    train = embedding.training_rows(study_lists(rows)) & measured
+    w = weights(train)
+    scores = {"model": score[at], "training": (inputs @ w)[at]}
+    held_out, folds = score[at].copy(), {}
+    for m in np.unique(line[at][keep]):
+        others = np.zeros(len(rows), bool)
+        others[at] = keep & (line[at] != m)
+        found = weights(others)
+        folds[data.lines[m]] = found.tolist()
+        mine = at[line[at] == m]
+        held_out[line[at] == m] = inputs[mine] @ found
+    scores["held_out"] = held_out
+    return {
+        "lines": int(len(np.unique(line[at][keep]))),
+        "rows": int(keep.sum()),
+        "rows_with_the_terms": int((keep & valued[at]).sum()),
+        "training_rows": int((train & valued).sum()),
+        "weights": {"training": w.tolist(), "held_out": folds},
+        "scores": {
+            name: {"metric": held.metric(x, keep), "lines": held.by_line(x, keep)}
+            for name, x in scores.items()
+        },
+    }
+
+
+def run(run_dirs: Sequence[Path], out: Path, device: str, bound: bool = False) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     for run_dir in run_dirs:
         if (out / f"{run_dir.name}.json").exists():
@@ -340,6 +422,15 @@ def run(run_dirs: Sequence[Path], out: Path, device: str) -> Path:
             data.live.refresh(
                 model.encoder, data, [m for m in lines if m < len(data.live.counts)]
             )
+        if bound:
+            every = np.flatnonzero(data.rows["split"].isin(["train", "val"]).to_numpy())
+            score = np.zeros(len(data.rows))
+            score[every] = embedding.pair_scores(model, data, pairs, every, config)
+            write_json(out / f"{run_dir.name}.json", {
+                "run": run_dir.name, "git": git_revision(), "check": kept["check"],
+                "bound": bound_record(data, pairs, config, score, base.gene_effect),
+            })  # fmt: skip
+            continue
         frozen = data.cells if data.live is None else data.live.cache
         inputs = {
             "frozen_mean_cell": mean_cells(data, frozen, lines),
@@ -373,11 +464,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
+    parser.add_argument("--bound", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
-    print(f"state checks: {run(args.runs, args.out, args.device)}", flush=True)
+    done = run(args.runs, args.out, args.device, args.bound)
+    print(f"state checks: {done}", flush=True)
     return 0
 
 

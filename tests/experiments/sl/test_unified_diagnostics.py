@@ -174,3 +174,31 @@ def test_two_groups_with_one_mean_are_as_far_apart_as_a_random_split():
     x[:100] += 1.0
     moved = state_checks.apart(x, range(100), range(100, 200))
     assert moved["ratio"] > moved["random_largest"]
+
+
+def test_the_bound_adds_the_measured_residual_of_the_two_genes_to_the_score():
+    from src.experiments.sl import state_checks
+
+    config, data, model, pairs, _ = built("enc")
+    randomize(model)
+    rng = np.random.default_rng(0)
+    gene_effect = pd.DataFrame(
+        rng.normal(size=(len(data.lines), len(data.genes))),
+        index=data.lines, columns=data.genes,
+    )  # fmt: skip
+    rows = data.rows
+    line, a, b = rows["line"].to_numpy(), pairs.a.numpy(), pairs.b.numpy()
+    values = gene_effect.to_numpy()
+    # the label: the two genes of a pair have a low GeneEffect in the line
+    low = -(values[line, a] + values[line, b])
+    data.rows = rows.assign(
+        label=(low > pd.Series(low).groupby(line).transform("median")).astype(float)
+    )
+    score = rng.normal(size=len(rows))
+    record = state_checks.bound_record(data, pairs, config, score, gene_effect)
+    scores = record["scores"]
+    assert record["lines"] == 4 and record["rows"] == record["rows_with_the_terms"]
+    assert scores["training"]["metric"] > scores["model"]["metric"] + 0.2
+    assert scores["held_out"]["metric"] > scores["model"]["metric"] + 0.2
+    assert record["weights"]["training"][1] > 0
+    assert set(scores["held_out"]["lines"]) == set(scores["model"]["lines"])
