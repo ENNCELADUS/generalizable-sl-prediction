@@ -52,6 +52,7 @@ from src.experiments.run_dir import bind
 from src.experiments.sl.benchmark_baselines import (
     HEADLINE,
     LIST_KEYS,
+    STUDY_KEYS,
     benchmark_rows,
     read_gene_effect,
     sl_metrics,
@@ -501,7 +502,7 @@ def named_pairs(rows: pd.DataFrame, score: np.ndarray) -> list[dict[str, Any]]:
     """Each held-out row of a NAMED pair: its label, conditional score and percentile
     in its list (1: ranked first)."""
     frame = rows.assign(score=score)
-    frame["percentile"] = frame.groupby(LIST_KEYS)["score"].rank(pct=True)
+    frame["percentile"] = frame.groupby(STUDY_KEYS)["score"].rank(pct=True)
     wanted = {frozenset(p) for p in NAMED}
     named = np.array(
         [frozenset((a, b)) in wanted for a, b in zip(frame["gene_a"], frame["gene_b"])],

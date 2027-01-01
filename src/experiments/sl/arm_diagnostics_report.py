@@ -40,9 +40,9 @@ from src.data.io import write_parquet, write_text
 from src.eval.metrics import line_mean_interval
 from src.experiments.sl.arm_diagnostics import load_config
 from src.experiments.sl.benchmark_baselines import (
-    LIST_KEYS,
     MEAN_OF_FOUR,
     METRICS,
+    STUDY_KEYS,
     cross_line_ordering,
     line_records,
     list_records,
@@ -139,7 +139,7 @@ def stratum_masks(rows: pd.DataFrame) -> dict[str, np.ndarray]:
 def line_metrics(rows: pd.DataFrame, score: np.ndarray, keep: np.ndarray) -> Any:
     """Each line's metrics of ``score`` on the rows ``keep`` that have a score."""
     keep = keep & np.isfinite(score)
-    frame = rows.loc[keep, [*LIST_KEYS, "label"]].assign(
+    frame = rows.loc[keep, [*STUDY_KEYS, "label"]].assign(
         scorer="model", score=score[keep]
     )
     return line_records(list_records(frame, TOP_K)).reset_index()[

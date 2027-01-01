@@ -36,7 +36,7 @@ Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2026-12-1
 split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, [methods §5](data/sl-benchmark-methods.md#5-cell-line-split)) puts every Perturb-seq line and its patient
 on the training side; do not compare validation or test scores across it or across the label rebuild of 2026-12-12.
 
-- **Ranking unit for unified runs** (`ranking_unit: line_study`). Within a split, pool the labelled genetic rows of each (cell line, study) across screens and designs. Keep each observation. Require both classes after pooling. Compute the four metrics once per pool, average pools equally per line, then average lines equally. Use this rule for validation, controls and test. The earlier screen results and the separate two-stage baselines use one list per screen. Keep these results separate.
+- **Ranking unit for all SL benchmark runs** (`ranking_unit: line_study`). Within a split, pool the labelled genetic rows of each (cell line, study) across screens and designs. Keep each observation. Require both classes after pooling. Compute the four metrics once per pool, average pools equally per line, then average lines equally. Use this rule for validation, controls and test. This includes two-stage baselines and rescoring. Keep earlier per-screen results separate. Recompute metrics from row scores before comparing models. A change in validation ranking can also change checkpoint selection.
 - **Four ranking metrics** (`src/experiments/sl/benchmark_baselines.py`)
   1. **Normalized AUPRC** (chance-corrected AUPRC): $(\mathrm{AUPRC} - \pi) / (1 - \pi)$, where $\pi$ is the ranking list's
      positive rate (0 for random, 1 for perfect).
@@ -72,7 +72,7 @@ all genetic observations together within each of five pools. The [Table II displ
 uses only global seen and global new on test lines. The other pools remain in the diagnostic record.
 
 [Table III](../model-status.html#t3) uses Table I scoring on all pairs in the three test lines
-without measured GeneEffect. For unified runs use the same pooled lists and average studies within each line and then lines equally. This subgroup is descriptive.
+without measured GeneEffect. Use the same pooled lists and average studies within each line and then lines equally. This subgroup is descriptive.
 
 | Pool | Membership |
 |---|---|

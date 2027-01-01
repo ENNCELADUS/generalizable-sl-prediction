@@ -16,11 +16,11 @@ The training, validation, and test sets are split by cell line, containing 76, 1
 
 ## 2. Four Evaluation Metrics
 
-Each screen compares only candidates that were actually tested and carry unambiguous labels. Let $n$ be the number of candidates, $P$ the number of positives, $\pi=P/n$ the positive rate, and $k=0.1n$ the top-10% cutoff. Only screens containing both positives and negatives are included.
+Each ranking pool contains the labelled genetic observations for one cell line and study. Let $n$ be the number of candidates, $P$ the number of positives, $\pi=P/n$ the positive rate, and $k=0.1n$ the top-10% cutoff. Only pools containing both positives and negatives are included.
 
 | Metric | Definition | Question Answered |
 |:--|:--|:--|
-| Normalized AUPRC | $(\mathrm{AP}-\pi)/(1-\pi)$, where AP is average precision | How much does the model improve ranking positives ahead of negatives relative to the screen's positive-rate baseline? |
+| Normalized AUPRC | $(\mathrm{AP}-\pi)/(1-\pi)$, where AP is average precision | How much does the model improve ranking positives ahead of negatives relative to the pool's positive-rate baseline? |
 | AUROC | Probability that a randomly drawn positive scores higher than a randomly drawn negative (ties count as 0.5) | How well does the model distinguish positives from negatives? |
 | Recall@10% | Number of positives in the top 10% divided by $\min(P,k)$ | Within a fixed budget, what fraction of the maximum recoverable positives does the model retrieve? |
 | NDCG@10% | Positives in the top 10% weighted by rank $j$ as $1/\log_2(j+1)$, divided by the ideal ranking score | Does the model place positives at the very top of the validation list? |
@@ -31,12 +31,12 @@ Each screen compares only candidates that were actually tested and carry unambig
 
 | Comparison Item | SynLethDB 3.0 | SLKB | This Benchmark |
 |:--|:--|:--|:--|
-| Scope | Human SL and non-SL archived detail tables | Dual-gene perturbation results reported by primary studies | Filtered genetic screens eligible for evaluation |
+| Scope | Human SL and non-SL archived detail tables | Dual-gene perturbation results reported by primary studies | Original split inventory of genetic screens |
 | SL / non-SL records | 37,943 / 112,246 | 16,059 / 264,424 | 109,832 / 7,089,254 |
 | Total records | 150,189 | 280,483, covering 148,040 unique gene pairs | 7,199,086 |
 | Study and cell-line coverage | The non-SL table spans 11 PMIDs; 43.0% of SL records leave cell line blank or marked TBD | 11 studies, 22 cell lines, published 2016–2022 | 52 studies, 113 cell lines, 504 screens |
 | Recording format and granularity | Gene-pair relationships annotated with evidence; one row may list multiple PMIDs and cell lines | Retains original calls and scores by study, cell line, and gene pair; supports rescoring from sgRNA counts | Each row corresponds to one gene pair in one screen; within the same study and cell line, screens are separated by anchor gene, library, or experimental condition |
-| Labels and use | Integrates experimental, text-mining, and computational evidence; suited for retrieving reported pairs | Compares five scoring methods; majority voting operates across scoring methods with no cross-study voting rule | Retains both experimental hits and non-hits, supporting ranking evaluation over each screen's original candidate set in unseen cell lines |
+| Labels and use | Integrates experimental, text-mining, and computational evidence; suited for retrieving reported pairs | Compares five scoring methods; majority voting operates across scoring methods with no cross-study voting rule | Retains both experimental hits and non-hits, supporting ranking evaluation within each study and cell line in unseen cell lines |
 
 **Compared with SynLethDB, the main difference is whether the comparison universe of a screen can be reconstructed.** For example, the SynLethDB non-SL table lists K562, JURKAT, and two PMIDs (30033366, 31300006) on a single row for CTNNBL1–POLD3. The field documentation does not specify a one-to-one mapping between the two lists. From that row alone, one cannot determine which cell lines each study tested or recover the full candidate set of each screen.
 
@@ -70,4 +70,4 @@ $$
 
 $M$ represents the expected ranking performance when first drawing a test cell line uniformly at random and then drawing an evaluable study in that cell line uniformly at random. Studies do not receive higher weight for testing more gene pairs, and cell lines do not dominate the overall score by having more studies. Hierarchical averaging combines evaluation metrics across studies while keeping experimental labels separate.
 
-In the [current primary evaluation](sl-benchmark-methods.md#6-evaluation-metrics), if a study contains multiple screens in the same cell line, $M_{c,s}$ is the mean of the metric across its eligible screens. Pooling all candidates before recomputing metrics can yield different results.
+In the [primary evaluation](sl-benchmark-methods.md#6-evaluation-metrics), compute $M_{c,s}$ once on the pooled observations from all screens and designs of study $s$ in line $c$. A single-class screen contributes if the pool contains both classes.

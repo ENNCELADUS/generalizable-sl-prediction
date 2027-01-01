@@ -63,12 +63,11 @@ from src.data.io import write_json
 from src.experiments.run_dir import git_revision
 from src.experiments.sl import embedding, unified
 from src.experiments.sl.benchmark_baselines import (
-    LIST_KEYS,
     METRICS,
+    STUDY_KEYS,
     line_records,
     list_records,
     sl_metrics,
-    study_lists,
     training_rate,
 )
 from src.model.sl_embedding import SYMMETRIC, Line
@@ -265,7 +264,7 @@ class Held:
         of ``keep``)."""
         keep = slice(None) if keep is None else keep
         held = sl_metrics(
-            study_lists(self.rows[keep]),
+            self.rows[keep],
             np.asarray(score, np.float64)[keep],
             self.top_k,
         )["val"]
@@ -296,7 +295,7 @@ class Held:
         """The mean of the four metrics of ``score`` (on the rows of ``keep``) in
         each validation line that has both classes there."""
         keep = slice(None) if keep is None else keep
-        frame = study_lists(self.rows[keep])[[*LIST_KEYS, "label"]].assign(
+        frame = self.rows[keep][[*STUDY_KEYS, "label"]].assign(
             scorer="model", score=np.asarray(score, np.float64)[keep]
         )
         lines = line_records(list_records(frame, self.top_k))
@@ -839,9 +838,7 @@ def head_record(
     first, second = model.head[0].weight[0].detach(), model.head[1].weight[0].detach()
     tied = head_scores(model, acts, "tied")
     flag = acts["flag"].cpu().numpy()
-    lists = (
-        study_lists(held.rows).assign(flag=flag).groupby(LIST_KEYS)["flag"].nunique()
-    )
+    lists = held.rows.assign(flag=flag).groupby(STUDY_KEYS)["flag"].nunique()
     record["weights"] = {
         "prior_norm": float(first[: 2 * width].norm()),
         "delta_norm": float(second.norm()),

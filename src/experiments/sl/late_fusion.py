@@ -6,8 +6,8 @@ Each run's score is scaled to zero mean and unit SD in a line; a fused score is 
 mean of two scaled scores. For each arm of ``runs`` (its runs at several seeds): the
 single runs, and the mean of each two of its seeds. For each two arms: the mean of
 each run of the one with each run of the other. A row of the report is the mean, over
-those members, of each line's metrics (the harness's ``line_records``: screens, then
-studies, then lines). Differences are per line, with the harness's line bootstrap;
+those members, of each line's metrics (studies, then lines).
+Differences are per line, with the harness's line bootstrap;
 each arm is also compared with the ``reference`` arm, at one run and at the mean of
 two seeds.
 The agreement of two runs is the Spearman correlation of their scores in a line.
@@ -43,9 +43,9 @@ from src.eval.metrics import line_mean_interval
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
 from src.experiments.sl.benchmark_baselines import (
-    LIST_KEYS,
     MEAN_OF_FOUR,
     METRICS,
+    STUDY_KEYS,
     cross_line_ordering,
     line_records,
     list_records,
@@ -158,7 +158,7 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     top_k = int(config["top_k"])
 
     def lines_of(score: np.ndarray) -> pd.DataFrame:
-        frame = rows[[*LIST_KEYS, "label"]].assign(scorer="model", score=score)
+        frame = rows[[*STUDY_KEYS, "label"]].assign(scorer="model", score=score)
         records = line_records(list_records(frame, top_k))
         return records.set_index(["split", "model_id"])[[*METRICS, MEAN_OF_FOUR]]
 

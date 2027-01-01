@@ -1,5 +1,5 @@
 """SL benchmark baselines on a synthetic benchmark: scorer values, and the headline
-averaged over a study's genetic screens, a line's studies, then the lines."""
+pooled within a line and study, then averaged over studies and lines."""
 
 from __future__ import annotations
 
@@ -149,7 +149,24 @@ def test_recall_in_the_top_tenth_and_percentiles_of_a_known_list():
     assert np.isnan(percentile).all() and gain.sum() == pytest.approx(1.0)
 
 
-def test_a_line_averages_its_studies_of_screens_and_the_gap_is_per_line():
+def test_perfect_screens_can_rank_imperfectly_in_one_study():
+    rows = pd.DataFrame(
+        {
+            "split": "val",
+            "condition": "genetic",
+            "study_id": "S",
+            "model_id": "L",
+            "list_id": ["a", "a", "b", "b"],
+            "design": "anchor",
+            "label": [1, 0, 1, 0],
+        }
+    )
+    # Each positive beats its own negative. Only three of four comparisons win.
+    metrics = benchmark_baselines.sl_metrics(rows, np.array([4, 3, 2, 1]), 2)
+    assert metrics["val"]["auroc"] == pytest.approx(0.75)
+
+
+def test_pool_screens_before_ranking_then_average_studies_equally():
     def screen(study, name, condition, label):
         return pd.DataFrame(
             {"split": "test", "design": "anchor", "condition": condition,
@@ -159,28 +176,30 @@ def test_a_line_averages_its_studies_of_screens_and_the_gap_is_per_line():
 
     first, last = [1] + [0] * 9, [0] * 9 + [1]
     scores = pd.concat(
-        [screen("S", "a", "genetic", first), screen("S", "b", "genetic", last),
+        [screen("S", "a", "genetic", [1] * 10),
+         screen("S", "b", "genetic", [0] * 10).assign(design="combinatorial", score=-1),
          screen("T", "c", "genetic", first),
          screen("T", "d", "treatment", last),  # not in the headline
-         screen("T", "e", "genetic", [0] * 10)]  # one class: not in the headline
+         screen("U", "e", "genetic", [0] * 10)]  # one class: not in the headline
     )  # fmt: skip
     model = scores.assign(scorer="model")
     control = scores.assign(scorer="pair_identity", score=0.0)
     lists = list_records(pd.concat([model, control]), k=2)
     lines = line_records(lists).set_index("scorer")
-    # study S: screens credit 1 and 0 -> 0.5; study T: 1 -> line (0.5 + 1) / 2
-    # (pooling the positives would give 2/3)
-    assert lines.loc["model", "recall_top10"] == pytest.approx(0.75)
-    assert lines.loc["model", ["positives", "studies", "screens"]].tolist() == [3, 2, 3]
-    assert lines.loc["pair_identity", "recall_top10"] == pytest.approx(0.1)
+    # S has two single-class screens. Together they rank perfectly.
+    # The constant control gets 0.5 in S and 0.1 in T, with equal study weights.
+    assert lines.loc["model", "recall_top10"] == pytest.approx(1.0)
+    assert lines.loc["model", ["positives", "studies"]].tolist() == [11, 2]
+    assert lines.loc["pair_identity", "recall_top10"] == pytest.approx(0.3)
+    assert len(lists) == 8  # two scorers, three genetic pools and one treatment
     # the score that compares arms: the line's plain mean of its four metrics
     four = lines.loc["model", benchmark_baselines.METRICS].astype(float).mean()
     assert lines.loc["model", "four_metric_mean"] == pytest.approx(four)
     rows = summary(lines.reset_index(), {"all": {"L0"}}, reps=10, seed=0)
     model_row = next(r for r in rows if r["scorer"] == "model")
     assert model_row["four_metric_mean"] == pytest.approx(four)
-    assert model_row["minus_pair_identity"] == pytest.approx(0.65)
-    assert (model_row["lines"], model_row["positives"]) == (1, 3)
+    assert model_row["minus_pair_identity"] == pytest.approx(0.7)
+    assert (model_row["lines"], model_row["positives"]) == (1, 11)
 
 
 #: The two config keys of the cross-line measures, both empty.
@@ -265,8 +284,8 @@ def test_run_scores_every_list(tmp_path):
     ]
     assert measured["score"].tolist() == pytest.approx([1.6, 2.1, 1.5, 2.0])
     metrics = json.loads((out / "metrics.json").read_text())
-    assert {"split": "test", "condition": "genetic", "screens": 1, "two_class": 1,
-            "positives": 1} in metrics["screens"]  # fmt: skip
+    assert {"split": "test", "condition": "genetic", "pools": 1, "two_class": 1,
+            "positives": 1} in metrics["pools"]  # fmt: skip
     report = (out / "results.md").read_text()
     assert "Table 1" in report and "Measured GeneEffect" in report
     by = {

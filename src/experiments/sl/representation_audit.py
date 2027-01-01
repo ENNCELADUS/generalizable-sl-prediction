@@ -1191,7 +1191,6 @@ def sl_within_lines(out: Path, device: str, part: tuple[int, int]) -> None:
     counts = rows["line"].value_counts()
     tasks = [(state, int(line)) for line in counts.index for state in UNLABELLED]
     pairs = other_line(counts.index.tolist(), lines["patient"].tolist())
-    keys = [k for k in LIST_KEYS if k != "split"]
     for state, line in tasks[part[0] :: part[1]]:
         target = out / "sl" / state / f"{lines['line'][line]}.parquet"
         if target.exists():
@@ -1207,7 +1206,7 @@ def sl_within_lines(out: Path, device: str, part: tuple[int, int]) -> None:
             ARMS, torch.device(device),
         )  # fmt: skip
         table = pd.concat(
-            [probe.screen_table(mine[[*keys, "label"]], result["pooled"][p])
+            [probe.study_table(mine, result["pooled"][p])
              .assign(protocol=p) for p in probe.PROTOCOLS],
             ignore_index=True,
         )  # fmt: skip
@@ -1250,7 +1249,6 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
     for at in rows.groupby("line").indices.values():
         sampled[rng.choice(at, min(cap, len(at)), replace=False)] = True
     every = np.ones(len(sources[next(iter(sources))]), dtype=bool)
-    keys = [k for k in LIST_KEYS if k != "split"]
     tables: dict[str, list[pd.DataFrame]] = {p: [] for p in readers}
     for state in UNLABELLED:
         folder = out / "states" / state
@@ -1292,9 +1290,7 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
             log.info("SL readers of %s over held lines, fold %d: done", state, k)
         for protocol, mine in scores.items():
             tables[protocol].append(
-                probe.screen_table(rows[[*keys, "label"]], mine).assign(
-                    protocol=protocol, state=state
-                )
+                probe.study_table(rows, mine).assign(protocol=protocol, state=state)
             )
     for protocol, parts in tables.items():
         targets[protocol].parent.mkdir(parents=True, exist_ok=True)
@@ -1302,23 +1298,23 @@ def sl_held_lines(config: Mapping[str, Any], out: Path, device: str) -> None:
 
 
 def sl_summary(out: Path, bootstrap: Mapping[str, Any]) -> pd.DataFrame:
-    """Per state, protocol and arm: the mean over the lines (a line: the mean over
-    its studies of the mean over their screens) of each metric, on the screens that
-    every arm scored in every state, and the paired differences to ``V`` and to the
-    start state with their line intervals."""
-    screens = pd.concat(
+    """Average the study pools that every arm scored in every state within each
+    line. Report paired differences to V and to the start state with line intervals."""
+    studies = pd.concat(
         [pd.read_parquet(path) for path in sorted((out / "sl").rglob("*.parquet"))],
         ignore_index=True,
     )
+    if "list_id" in studies:
+        raise ValueError(
+            "Found per-screen SL metrics. Run the audit in a new directory."
+        )
     values = [*METRICS, MEAN_OF_FOUR]
-    key = ["state", "protocol", "model_id", "study_id", "list_id"]
-    screens = screens.dropna(subset=[MEAN_OF_FOUR])
-    scored = screens.groupby(key[1:])["arm"].transform("size")
-    full = screens["arm"].nunique() * screens["state"].nunique()
-    screens = screens[scored == full]
-    studies = screens.groupby(
-        ["state", "protocol", "model_id", "study_id", "arm"], as_index=False
-    )[values].mean()
+    studies = studies.dropna(subset=[MEAN_OF_FOUR])
+    scored = studies.groupby(["protocol", "model_id", "study_id"])["arm"].transform(
+        "size"
+    )
+    full = studies["arm"].nunique() * studies["state"].nunique()
+    studies = studies[scored == full]
     by_line = studies.groupby(["state", "protocol", "model_id", "arm"], as_index=False)[
         values
     ].mean()

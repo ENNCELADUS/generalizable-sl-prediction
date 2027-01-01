@@ -41,7 +41,7 @@ HAP1 = "ACH-002475"
 
 @dataclass
 class Rows:
-    """The benchmark rows (genetic screens with both classes on the 113 lines of the
+    """The benchmark rows (genetic study pools with both classes on the 113 lines of the
     split) as arrays, one entry a row: the pair, its two genes, the label, the screen
     and the line as integer codes."""
 
@@ -72,18 +72,15 @@ def encode(
     bulk: set[str],
 ) -> Rows:
     """``frame`` (label-file columns) as :class:`Rows`: the labelled rows of genetic
-    screens with both classes on the lines of ``side``. ``marked``: the Perturb-seq
+    study pools with both classes on the lines of ``side``. ``marked``: the Perturb-seq
     lines; ``bulk``: the lines without a single-cell profile."""
     frame = frame[
         frame["label"].notna()
         & (frame["condition"] == "genetic")
         & frame["model_id"].isin(side)
     ]
-    positives = frame.groupby("list_id")["label"].agg(["sum", "size"])
-    two_class = positives.index[
-        (positives["sum"] > 0) & (positives["sum"] < positives["size"])
-    ]
-    frame = frame[frame["list_id"].isin(two_class)].reset_index(drop=True)
+    classes = frame.groupby(["model_id", "study_id"])["label"].transform("nunique")
+    frame = frame[classes == 2].reset_index(drop=True)
     a, b = frame["gene_a"].to_numpy(), frame["gene_b"].to_numpy()
     first, second = np.where(a < b, a, b), np.where(a < b, b, a)
     genes = pd.Index(np.unique(np.concatenate([first, second])))
@@ -205,22 +202,31 @@ def screen_counts(rows: Rows, mask: np.ndarray) -> pd.DataFrame:
     return rows.screens.assign(n=n, positive=positive, negative=n - positive)
 
 
-def support(rows: Rows, mask: np.ndarray, minimum: int = 1) -> dict:
-    """Counts over the screens of ``mask`` with at least ``minimum`` rows of each
-    class: lines, studies, screens, anchor screens, rows, distinct pairs, classes."""
-    counts = screen_counts(rows, mask)
+def eligible_pools(rows: Rows, mask: np.ndarray, minimum: int):
+    """Return each row's pool code and the eligible pools in code order."""
+    groups = screen_counts(rows, mask).groupby(["model_id", "study_id"])
+    codes = groups.ngroup().to_numpy()[rows.screen]
+    counts = groups[["n", "positive", "negative"]].sum().reset_index()
     kept = counts[(counts["positive"] >= minimum) & (counts["negative"] >= minimum)]
-    inside = mask & counts.index.isin(kept.index)[rows.screen]
+    return codes, kept
+
+
+def support(rows: Rows, mask: np.ndarray, minimum: int = 1) -> dict:
+    """Count rows and original screens in eligible line-study pools."""
+    codes, kept = eligible_pools(rows, mask, minimum)
+    inside = mask & np.isin(codes, kept.index)
+    screens = rows.screens.iloc[np.unique(rows.screen[inside])]
     return {
         "lines": kept["model_id"].nunique(),
         "studies": kept["study_id"].nunique(),
-        "screens": len(kept),
-        "anchor_screens": int((kept["design"] == "anchor").sum()),
+        "pools": len(kept),
+        "screens": len(screens),
+        "anchor_screens": int((screens["design"] == "anchor").sum()),
         "rows": int(kept["n"].sum()),
         "pairs": int(len(np.unique(rows.pair[inside]))),
         "positive": int(kept["positive"].sum()),
         "negative": int(kept["negative"].sum()),
-        "median_screen_positive": float(kept["positive"].median()),
+        "median_pool_positive": float(kept["positive"].median()),
     }
 
 
@@ -312,7 +318,7 @@ def release_path(rows: Rows, drop_perturbseq: bool, minimum: int = 10) -> pd.Dat
     bulk-only line or (``drop_perturbseq``) a Perturb-seq line becomes unused, since
     neither may be a held-out line. Without ``drop_perturbseq`` a study with a
     Perturb-seq line cannot be released. Each step takes the study with the most new
-    held-out lines that have a screen of ``minimum`` unseen pairs of each class, for
+    held-out lines that have a study pool of ``minimum`` unseen pairs of each class, for
     each line that leaves training; ties go to the most new unseen SL pairs. The
     path stops when no release adds either."""
     train = set(rows.side("train"))
@@ -373,20 +379,14 @@ def release_path(rows: Rows, drop_perturbseq: bool, minimum: int = 10) -> pd.Dat
 def random_score_spread(
     rows: Rows, mask: np.ndarray, minimum: int, draws: int, seed: int = 0
 ) -> dict:
-    """The benchmark's line average under random scores: per screen with ``minimum``
-    rows of each class the four metrics, averaged over the screens of a study, the
-    studies of a line and the lines (equal weights), ``draws`` times. Returns the
-    mean and the standard deviation of the mean of the four metrics and of the
-    normalized AUPRC, and the standard deviation when each line has the weight of
-    the square root of its SL pairs."""
-    counts = screen_counts(rows, mask)
-    kept = counts[(counts["positive"] >= minimum) & (counts["negative"] >= minimum)]
+    """Rank random scores in each pool, then average studies and lines."""
+    codes, kept = eligible_pools(rows, mask, minimum)
     if kept.empty:
         return {"lines": 0}
-    order = np.flatnonzero(mask & counts.index.isin(kept.index)[rows.screen])
-    order = order[np.argsort(rows.screen[order], kind="stable")]
+    order = np.flatnonzero(mask & np.isin(codes, kept.index))
+    order = order[np.argsort(codes[order], kind="stable")]
     label = rows.label[order]
-    bounds = np.r_[0, np.cumsum(np.bincount(rows.screen[order])[kept.index])]
+    bounds = np.r_[0, kept["n"].cumsum()]
     rng = np.random.default_rng(seed)
     values = np.empty((draws, len(kept), 4))
     for d in range(draws):
@@ -401,19 +401,9 @@ def random_score_spread(
                 credit.sum() / min(y.sum(), TOP * len(y)),
                 gain.sum(),
             )
-    keys = pd.MultiIndex.from_frame(kept[["model_id", "study_id"]])
-    per_line = (
-        pd.DataFrame(values.reshape(draws, -1).T, index=keys.repeat(4))
-        .groupby(level=[0, 1], sort=True)
-        .mean()  # study in a line (metrics pooled here; averaging is linear)
-        .groupby(level=0, sort=True)
-        .mean()
-    )
-    auprc = (
-        pd.DataFrame(values[:, :, 0].T, index=keys)
-        .groupby(level=[0, 1], sort=True).mean()
-        .groupby(level=0, sort=True).mean()
-    )  # fmt: skip
+    lines = kept["model_id"].to_numpy()
+    per_line = pd.DataFrame(values.mean(axis=2).T, index=lines).groupby(level=0).mean()
+    auprc = pd.DataFrame(values[:, :, 0].T, index=lines).groupby(level=0).mean()
     weight = np.sqrt(kept.groupby("model_id")["positive"].sum().loc[per_line.index])
     return {
         "lines": len(per_line),

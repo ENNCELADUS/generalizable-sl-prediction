@@ -1,10 +1,10 @@
 """Baselines on the multi-study SL benchmark (docs/specs/2026-10-29-multi-study-sl-
 benchmark-design.md). A list's negatives are tested and not called, not true negatives,
 so the metrics are positive-unlabelled ones. Headline: recall in the top 10% of each
-genetic screen with both classes, over min(positives, top 10% of the list), so a
+genetic pool with both classes, over min(positives, top 10% of the list), so a
 perfect ranking gives 1 (a random ranking gives 0.10, or the positive rate where it
-is above 0.10), then the mean over a
-study's screens, over a line's studies and over a split's lines, and the per-line
+is above 0.10), then the mean over a line's studies and over a split's lines,
+and the per-line
 difference from pair identity. Three more metrics are averaged the same way: NDCG in
 the top 10% (as the recall, with each top place weighted by 1 / log2(place + 1), so
 the order inside the top 10% counts; a perfect ranking gives 1), AUROC (the mean
@@ -17,11 +17,11 @@ gene's mean GeneEffect over the training lines (pan-essentiality), stage one's
 prediction of GeneEffect in the line (the SL backbone's reader, fitted without the
 SL held-out lines, ``hpc/run.sh sl-conditional``), and the measured GeneEffect as a
 reference, never a bar (only lines with GeneEffect have it). Two checks of the
-benchmark code: the labels as the score (the ceiling, 1 per screen) and a seeded
+benchmark code: the labels as the score (the ceiling, 1 per pool) and a seeded
 random score (about 0.10). Every split is reported for all
 lines, the lines with and without GeneEffect, and the cancer and non-cancer lines,
 and for each stratum and subset of held-out pairs (STRATA, SUBSETS), ranked inside
-it in each screen. Each (scorer, control) pair of the config's ``paired_differences``
+it in each pool. Each (scorer, control) pair of the config's ``paired_differences``
 gets its per-line difference with the same line bootstrap. The training lines are
 scored too, all pairs only and in sample, by every scorer whose table covers them.
 Each derived scorer of ``scorer_means`` scores a row with the mean of its scorers'
@@ -51,6 +51,7 @@ from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
 
 SIDES = ("train", "val", "test")
+STUDY_KEYS = ["split", "condition", "study_id", "model_id"]
 LIST_KEYS = ["split", "design", "condition", "study_id", "list_id", "model_id"]
 #: The only condition the headline reads (the rules' ``condition`` column).
 HEADLINE = "genetic"
@@ -709,9 +710,9 @@ def ranking_metrics(label: np.ndarray, score: np.ndarray, k: int) -> dict[str, A
 
 
 def study_lists(rows: pd.DataFrame) -> pd.DataFrame:
-    """One ranking list per split, condition, line and study. Keep row order.
+    """Group training rows by split, condition, line and study. Keep row order.
 
-    Use this view only for ranking. The source design and list identify observations
+    Use this view only for sampling. The source design and list identify observations
     in score files and set the scale for experimental confidence weights.
     """
     ranking = rows.copy(deep=False)
@@ -721,16 +722,18 @@ def study_lists(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 def list_records(scores: pd.DataFrame, k: int) -> pd.DataFrame:
-    """Per held-out list and scorer: the known positives' summed top-10% credit and
+    """Pool screens and designs before ranking each line, study, condition and scorer.
+    Report the known positives' summed top-10% credit and
     percentile, the list's NDCG in the top 10%, and the ranking metrics (AUPRC and
     the positive rate)."""
     records = []
-    for keys, group in scores.groupby([*LIST_KEYS, "scorer"], sort=True):
+    columns = [*STUDY_KEYS, "scorer"]
+    for keys, group in scores.groupby(columns, sort=True):
         label, score = group["label"].to_numpy(), group["score"].to_numpy()
         credit, gain, percentile = positive_ranks(label, score)
         defined = percentile[np.isfinite(percentile)]
         records.append(
-            dict(zip([*LIST_KEYS, "scorer"], keys))
+            dict(zip(columns, keys))
             | ranking_metrics(label, score, k)
             | {"top_credit": float(credit.sum()), "ranked_positives": len(credit),
                "top_places": TOP * int(np.isfinite(score).sum()),
@@ -740,17 +743,17 @@ def list_records(scores: pd.DataFrame, k: int) -> pd.DataFrame:
     return pd.DataFrame(records)
 
 
-def screen_metrics(lists: pd.DataFrame) -> pd.DataFrame:
-    """The headline screens of ``lists`` (genetic, both classes ranked), each with its
+def study_metrics(lists: pd.DataFrame) -> pd.DataFrame:
+    """The headline studies of ``lists`` (genetic, both classes ranked), each with its
     recall and NDCG in the top 10%, AUROC (mean percentile of its positives) and
     normalized AUPRC."""
     two_class = (lists["ranked_positives"] > 0) & (lists["percentiles"] > 0)
-    screens = lists[two_class & (lists["condition"] == HEADLINE)]
-    if screens.empty:  # without a two-class list, ``lists`` has no AUPRC column
-        return screens.reindex(columns=[*lists.columns, *METRICS])
-    return screens.assign(
-        # a screen with more positives than top places is scored on its top places,
-        # so a perfect ranking gives 1 in every screen
+    studies = lists[two_class & (lists["condition"] == HEADLINE)]
+    if studies.empty:  # without a two-class list, ``lists`` has no AUPRC column
+        return studies.reindex(columns=[*lists.columns, *METRICS])
+    return studies.assign(
+        # a study with more positives than top places is scored on its top places,
+        # so a perfect ranking gives 1 in every study
         recall_top10=lambda x: (
             x["top_credit"] / np.minimum(x["ranked_positives"], x["top_places"])
         ),
@@ -763,25 +766,16 @@ def screen_metrics(lists: pd.DataFrame) -> pd.DataFrame:
 
 
 def line_records(lists: pd.DataFrame) -> pd.DataFrame:
-    """Per split, scorer and line: the four metrics of each headline screen
-    (``screen_metrics``), averaged over a study's
-    screens, then over the line's studies, so neither a large screen nor a study with
-    many screens dominates."""
+    """Average the eligible study pools equally in each line."""
     keys = ["split", "scorer", "model_id"]
-    columns = [*keys, "positives", "studies", "screens", *METRICS, MEAN_OF_FOUR]
-    screens = screen_metrics(lists)
-    if screens.empty:
-        return pd.DataFrame(columns=columns)  # e.g. a stratum with one class per screen
-    studies = screens.groupby([*keys, "study_id"]).agg(
-        **{m: (m, "mean") for m in METRICS},
-        positives=("ranked_positives", "sum"),
-        screens=("list_id", "size"),
-    )
+    columns = [*keys, "positives", "studies", *METRICS, MEAN_OF_FOUR]
+    studies = study_metrics(lists)
+    if studies.empty:
+        return pd.DataFrame(columns=columns)
     lines = studies.groupby(keys).agg(
         **{m: (m, "mean") for m in METRICS},
-        positives=("positives", "sum"),
-        screens=("screens", "sum"),
-        studies=("screens", "size"),
+        positives=("ranked_positives", "sum"),
+        studies=("study_id", "size"),
     )
     # skipna=False: a line without one of the four has no mean of the other three
     lines[MEAN_OF_FOUR] = lines[METRICS].mean(axis=1, skipna=False)
@@ -868,12 +862,12 @@ def cross_line_ordering(
     return out
 
 
-def screen_counts(lists: pd.DataFrame) -> list[dict[str, Any]]:
-    """Per split and condition: screens, those with both classes, and positives."""
+def pool_counts(lists: pd.DataFrame) -> list[dict[str, Any]]:
+    """Per split and condition: pools, those with both classes, and positives."""
     one = lists[lists["scorer"] == "pair_identity"]
     one = one.assign(two_class=(one["ranked_positives"] > 0) & (one["percentiles"] > 0))
     counts = one.groupby(["split", "condition"]).agg(
-        screens=("list_id", "size"),
+        pools=("study_id", "size"),
         two_class=("two_class", "sum"),
         positives=("ranked_positives", "sum"),
     )
@@ -952,7 +946,7 @@ def sl_metrics(
     line's normalized AUPRC, AUROC, and recall and NDCG in the top 10%. With
     ``with_geneeffect`` (the lines with measured GeneEffect), also the second test
     set, ``test_without_geneeffect``: the test lines outside it."""
-    frame = rows[[*LIST_KEYS, "label"]].assign(scorer="model", score=score)
+    frame = rows[[*STUDY_KEYS, "label"]].assign(scorer="model", score=score)
     lines = line_records(list_records(frame, top_k))
 
     def mean(group: pd.DataFrame) -> dict[str, Any]:
@@ -1147,7 +1141,8 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         "run_id": run_id,
         "rows": {"training": len(training), "held": len(held), **dropped,
                  "measured_rows_without_geneeffect": without},
-        "screens": screen_counts(lists),
+        "ranking_unit": "line_study",
+        "pools": pool_counts(lists),
         "strata": {k: int(v) for k, v in held["stratum"].value_counts().items()},
         "subsets": {k: {"rows": int(masks[k].sum()), "share": float(masks[k].mean())}
                     for k in SUBSETS if k in masks},
@@ -1177,7 +1172,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
     named in the config; Table 7, the ranking metrics on the two test sets (every
     test line; the test lines without measured GeneEffect); Table 8, the ranking
     metrics on the validation lines and their mean. The other line
-    groups and each screen are in metrics.json, lines.csv and lists.csv."""
+    groups and each pool are in metrics.json, lines.csv and lists.csv."""
     rows = {
         (r["split"], r["scorer"]): r
         for r in metrics["summary"]
@@ -1219,8 +1214,8 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         f"# SL benchmark baselines: {metrics['run_id']}",
         "",
         "**Table 1.** Recall in the top 10% on the multi-study SL benchmark, mean over "
-        "lines (each line: the mean over its studies of the mean over their genetic "
-        "screens with both classes). Higher is better; a random ranking gives 0.10. "
+        "lines. Pool genetic rows within each line and study. Average studies "
+        "with both classes within each line. Higher is better. "
         "Best in bold on validation and test. The training lines are in sample: the "
         "training SL fraction reads their own labels and every fitted model was "
         "fitted on them; — : the model has no score for every training row.",
@@ -1240,7 +1235,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
           for s in scorers if s not in {"pair_identity", "labels", "random"}),
         "",
         "**Table 3.** Recall in the top 10% for each stratum and subset of held-out "
-        "pairs, ranked inside it in each screen, mean over lines (validation / "
+        "pairs, ranked in each line-study pool, mean over lines (validation / "
         "test). Higher is better. Held-out rows per subset: "
         + "; ".join(f"{SUBSETS[k].lower()} {v['rows']:,} ({v['share']:.1%})"
                     for k, v in metrics["subsets"].items()) + ".",
@@ -1261,7 +1256,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         *validation_table(metrics["summary"], scorers),
         *agreement_lines(metrics["label_agreement"]),
         "Every metric of each row set and line group is in `summary.csv`; each "
-        "line in `lines.csv`; each screen, the non-genetic ones included, in "
+        "line in `lines.csv`; each pool, including non-genetic pools, in "
         "`lists.csv`.",
     ]  # fmt: skip
     return "\n".join(lines) + "\n"

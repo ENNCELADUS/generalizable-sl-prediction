@@ -20,8 +20,8 @@ genes of two folds is scored twice and its two probabilities are averaged). Ever
 transform of a fold is fit on the profiles the fold may read: all of the stratum, less
 the profiles of the held genes.
 
-Metrics are those of the SL benchmark (``benchmark_baselines``): per genetic screen
-with both classes, on the pooled out-of-fold scores, then screens, studies, lines.
+Pool out-of-fold scores by line and study. Require both classes, then average
+studies within each line and lines equally.
 
 ``python -m src.experiments.sl.perturbseq_probe CONFIG --run-id ID [--device cuda]
 [--datasets NAME ...]`` writes ``<output_root>/perturbseq_probe/<ID>/``: each stratum
@@ -31,7 +31,7 @@ in ``reliability.parquet`` and the fold of each row in ``predictions.npz``), the
 ``inventory.csv`` (every dataset
 of the manifest), ``strata.csv`` (every source stratum, its role and its noise
 summary), ``coverage.csv`` (stratum x SL screen), ``representations.csv``,
-``missing_fits.csv``, ``screens.parquet``, ``folds.parquet``, ``summary.csv``,
+``missing_fits.csv``, ``studies.parquet``, ``folds.parquet``, ``summary.csv``,
 ``drivers.csv``, ``probe.md``, ``probe.json``, ``lines/`` (the cross-line contrasts
 of ``perturbseq_lines``) and ``gi_check/`` (the historical K-562 check of
 ``perturbseq_gi_check``).
@@ -59,8 +59,9 @@ from src.experiments.sl.benchmark_baselines import (
     LIST_KEYS,
     MEAN_OF_FOUR,
     METRICS,
+    STUDY_KEYS,
     list_records,
-    screen_metrics,
+    study_metrics,
 )
 from src.experiments.sl.embedding import read_sources
 from src.experiments.sl.perturbseq_response import (
@@ -82,7 +83,7 @@ ITERATIONS = 300
 VALUES = [*METRICS, MEAN_OF_FOUR]
 #: the two values the reports lead with
 LEAD = (MEAN_OF_FOUR, "auprc_corrected")
-SCREEN = ["stratum", "model_id", "protocol", "study_id", "list_id"]
+STUDY = ["stratum", "model_id", "protocol", "study_id"]
 CONFIG_KEYS = {
     "manifest", "responses", "perturbations", "labels", "split", "line_identities",
     "depmap_model", "vectors", "gene_sources", "output_root", "bootstrap",
@@ -579,10 +580,10 @@ def probe_rows(
     return out
 
 
-def screen_table(rows: pd.DataFrame, scores: Mapping[str, np.ndarray]) -> pd.DataFrame:
-    """The four metrics and their mean of each arm on each genetic two-class screen
+def study_table(rows: pd.DataFrame, scores: Mapping[str, np.ndarray]) -> pd.DataFrame:
+    """The four metrics and their mean of each arm on each genetic two-class study pool
     of ``rows``, on the rows the arm scored."""
-    keys = [k for k in LIST_KEYS if k != "split"]
+    keys = [k for k in STUDY_KEYS if k != "split"]
     parts = []
     for arm, score in scores.items():
         seen = np.isfinite(score)
@@ -591,7 +592,7 @@ def screen_table(rows: pd.DataFrame, scores: Mapping[str, np.ndarray]) -> pd.Dat
         frame = rows.loc[seen, [*keys, "label"]].assign(
             split="train", scorer=arm, score=score[seen]
         )
-        parts.append(screen_metrics(list_records(frame, TOP_K)))
+        parts.append(study_metrics(list_records(frame, TOP_K)))
     if not parts:
         return pd.DataFrame(columns=[*keys, "arm", "pairs", "positives", *VALUES])
     table = pd.concat(parts, ignore_index=True).rename(columns={"scorer": "arm"})
@@ -622,12 +623,12 @@ def shuffle_mean(table: pd.DataFrame, keys: Sequence[str]) -> pd.DataFrame:
     return table.assign(arm=name).groupby([*keys, "arm"], as_index=False)[VALUES].mean()
 
 
-def with_differences(screens: pd.DataFrame) -> pd.DataFrame:
-    """Per screen and arm: the gain of the lead values over ``V`` on the same screen
+def with_differences(studies: pd.DataFrame) -> pd.DataFrame:
+    """Per study and arm: the gain of the lead values over ``V`` on the same study
     and, for a ``V`` plus response arm, the gap to its shuffled arm."""
-    out = screens.copy()
+    out = studies.copy()
     for value in LEAD:
-        wide = screens.pivot(index=SCREEN, columns="arm", values=value)
+        wide = studies.pivot(index=STUDY, columns="arm", values=value)
         shuffled = wide.filter(regex=r"^V\+shuffled:").rename(
             columns=lambda c: c.replace("V+shuffled:", "V+")
         )
@@ -638,38 +639,31 @@ def with_differences(screens: pd.DataFrame) -> pd.DataFrame:
         }
         for name, table in tables.items():
             long = table.stack(future_stack=True).rename(name).reset_index()
-            out = out.merge(long, on=[*SCREEN, "arm"], how="left")
+            out = out.merge(long, on=[*STUDY, "arm"], how="left")
     return out
 
 
-def hierarchy(screens: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
-    """The mean of each value over a study's screens, then over the studies, per
-    ``by``; with the number of screens and studies."""
+def hierarchy(studies: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
+    """Give each eligible study equal weight."""
     values = [
-        c for c in screens.columns if c in VALUES or c.endswith(("_gain", "_gap"))
+        c for c in studies.columns if c in VALUES or c.endswith(("_gain", "_gap"))
     ]
-    studies = screens.groupby([*by, "study_id"], dropna=False).agg(
-        **{v: (v, "mean") for v in values}, screens=("list_id", "nunique")
+    return studies.groupby(list(by), dropna=False, as_index=False).agg(
+        **{v: (v, "mean") for v in values}, studies=("study_id", "size")
     )
-    return (
-        studies.groupby(list(by), dropna=False)
-        .agg(**{v: (v, "mean") for v in values},
-             screens=("screens", "sum"), studies=("screens", "size"))
-        .reset_index()
-    )  # fmt: skip
 
 
 def summarize(
-    screens: pd.DataFrame, folds: pd.DataFrame, bootstrap: Mapping[str, Any]
+    studies: pd.DataFrame, folds: pd.DataFrame, bootstrap: Mapping[str, Any]
 ) -> pd.DataFrame:
     """The summary rows: per stratum (with the range over folds), per line (the
-    strata of a line averaged within each screen first) and over the lines (with a
+    strata of a line averaged within each study first) and over the lines (with a
     95% interval from resampling lines, for two lines or more)."""
-    screens = with_differences(shuffle_mean(screens, SCREEN))
-    stratum = hierarchy(screens, ["stratum", "model_id", "protocol", "arm"])
+    studies = with_differences(shuffle_mean(studies, STUDY))
+    stratum = hierarchy(studies, ["stratum", "model_id", "protocol", "arm"])
     if len(folds):
         per_fold = with_differences(
-            shuffle_mean(folds, [*SCREEN, "fold"])
+            shuffle_mean(folds, [*STUDY, "fold"])
             .rename(columns={"protocol": "p"})
             .assign(protocol=lambda t: t["p"] + ":" + t["fold"].astype(str))
         )
@@ -684,10 +678,10 @@ def summarize(
             ranges.reset_index(), on=["stratum", "protocol", "arm"], how="left"
         )
     values = [
-        c for c in screens.columns if c in VALUES or c.endswith(("_gain", "_gap"))
+        c for c in studies.columns if c in VALUES or c.endswith(("_gain", "_gap"))
     ]
-    merged = screens.groupby(
-        ["model_id", "protocol", "study_id", "list_id", "arm"], as_index=False
+    merged = studies.groupby(
+        ["model_id", "protocol", "study_id", "arm"], as_index=False
     )[values].mean()
     line = hierarchy(merged, ["model_id", "protocol", "arm"])
     rows = []
@@ -785,16 +779,16 @@ def write_scores(
     result: Mapping[str, Any],
     tags: Mapping[str, str],
 ) -> None:
-    """``<prefix>screens.parquet`` (the pooled out-of-fold scores),
+    """``<prefix>studies.parquet`` (the pooled out-of-fold scores),
     ``<prefix>folds.parquet`` (each fold alone) and ``<prefix>missing_fits.csv`` of
     the fits of ``result``."""
     pd.DataFrame(result["missing"]).assign(stratum=tags["stratum"]).to_csv(
         out / f"{prefix}missing_fits.csv", index=False
     )
     write_parquet(
-        out / f"{prefix}screens.parquet",
+        out / f"{prefix}studies.parquet",
         pd.concat(
-            [screen_table(rows, result["pooled"][p]).assign(**tags, protocol=p)
+            [study_table(rows, result["pooled"][p]).assign(**tags, protocol=p)
              for p in PROTOCOLS],
             ignore_index=True,
         ),
@@ -802,7 +796,7 @@ def write_scores(
     write_parquet(
         out / f"{prefix}folds.parquet",
         pd.concat(
-            [screen_table(rows, scores).assign(**tags, protocol=p, fold=fold)
+            [study_table(rows, scores).assign(**tags, protocol=p, fold=fold)
              for p in PROTOCOLS
              for fold, scores in enumerate(result["folds"][p])],
             ignore_index=True,
@@ -906,6 +900,8 @@ def run(
     ``strata/<dataset>/<stratum>/``; a stratum with a record is not run again. With
     every dataset (no ``datasets``), the tables of the run follow."""
     out = Path(config["output_root"]) / "perturbseq_probe" / run_id
+    if any((out / "strata").glob("*/*/screens.parquet")):
+        raise ValueError("Found per-screen probe results. Use a new run ID.")
     cohort = load_cohort(config)
     names = list(read_json(Path(config["manifest"]))["datasets"])
     unknown = sorted(set(datasets or ()) - set(names))
@@ -961,11 +957,11 @@ def write_report(config: Mapping[str, Any], out: Path, settings: Sequence[str]) 
         parts = [part for part in parts if len(part)]
         return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
-    screens, folds = gathered("screens.parquet"), gathered("folds.parquet")
+    studies, folds = gathered("studies.parquet"), gathered("folds.parquet")
     summary = (
-        summarize(screens, folds, config["bootstrap"]) if len(screens) else screens
+        summarize(studies, folds, config["bootstrap"]) if len(studies) else studies
     )
-    drivers = gathered("drivers_screens.parquet")
+    drivers = gathered("drivers_studies.parquet")
     if len(drivers):
         summarize(
             drivers, gathered("drivers_folds.parquet"), config["bootstrap"]
@@ -974,8 +970,8 @@ def write_report(config: Mapping[str, Any], out: Path, settings: Sequence[str]) 
     strata.to_csv(out / "strata.csv", index=False)
     for name in ("coverage.csv", "representations.csv", "missing_fits.csv"):
         gathered(name).to_csv(out / name, index=False)
-    if len(screens):
-        write_parquet(out / "screens.parquet", screens)
+    if len(studies):
+        write_parquet(out / "studies.parquet", studies)
         write_parquet(out / "folds.parquet", folds)
         summary.to_csv(out / "summary.csv", index=False)
     write_text(out / "probe.md", markdown(strata, summary))

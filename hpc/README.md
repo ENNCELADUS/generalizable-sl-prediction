@@ -253,11 +253,11 @@ and the backbone's GeneEffect table ([benchmark methods](../docs/data/sl-benchma
 list with pair identity, pan-essentiality, the predicted and the measured GeneEffect (a reference, on lines with
 GeneEffect only). It also scores the training lists, in sample and for all pairs only, with every scorer whose table
 covers them (Table 1's Training column). It writes `scores.parquet`, `lists.csv`, `lines.csv`, `summary.csv` (normalized AUPRC, AUROC, and recall and NDCG in the top 10% of every row, row set and line group), `metrics.json` and `results.md` to
-`outputs/sl/benchmark_baselines/<run id>/`. The headline is recall in the top 10% of each list (the known positives of
-a line's lists pooled, then the mean over lines), with the per-line difference from pair identity; AUROC and AUPRC over
-the positive rate follow. Each row is given for all lines, the lines with and without GeneEffect, and the cancer and
-non-cancer lines. An anchor list is ranked by gene B, so drug anchors keep their lists. Table 3 repeats the headline for each stratum of held-out pairs, ranked inside the
-stratum of each screen: a seen pair (the same study labelled it in a training line) whose label agrees with the
+`outputs/sl/benchmark_baselines/<run id>/`. The harness pools scores by split, condition, study, line and scorer in `lists.csv`.
+The headline uses genetic pools with both classes. Average studies within each line, then average lines equally.
+The `pools` field in `metrics.json` counts the pools by split and condition. Only `scores.parquet` keeps the
+original screen and design for each row. Table 3 applies each pair subset before ranking within a pool. It includes
+a seen pair (the same study labelled it in a training line) whose label agrees with the
 majority of those labels, a seen pair whose label differs, and a new pair whose genes the training rows have. The
 labels as the score (the ceiling) and a seeded random score (about 0.10) check the code. Table 3 also gives
 subsets. Four of them read no label of the held-out line: the seen pairs, and the seen pairs that no, some or
@@ -1186,7 +1186,7 @@ The runs are `outputs/sl/embedding/v2_losses_<arm>[_trial<NN>]_seed<N>/` with `b
 
 ### The default (SL protocol §26)
 
-Unified multitask Stack-Large LoRA (`unified_u1`) trains SL ranking (CM-MIS sampling and the within-screen pairwise
+Unified multitask Stack-Large LoRA (`unified_u1`) trains SL ranking (CM-MIS sampling and the within-study, within-line pairwise
 loss) and DepMap GeneEffect regression jointly from the first update on a shared conditional adapter. Use the same
 config for all seeds.
 
@@ -1484,7 +1484,9 @@ writes the model before any SL update and its gene vectors V(g, c) of the SL tra
 sums (`stack_mean.npy`, `stack.json`; one GPU, about 4,000 cells a second after the dataset is read into memory); a
 dataset without it has no `stack_delta` setting in the probe.
 `sl-perturbseq-probe` (`src.experiments.sl.perturbseq_probe`, `configs/sl/perturbseq_probe.yaml`) then fits the readers
-of measured responses against V on one GPU. It writes each source stratum under
+of measured responses against V on one GPU. It writes pooled metrics in `studies.parquet` and retains the source
+screen counts in `coverage.csv`. Use a new run ID for probes and representation audits if the previous run stored
+per-screen metrics. The probe writes each source stratum under
 `outputs/sl/perturbseq_probe/<id>/strata/` as it ends and skips a finished stratum. With `--datasets`, several calls
 share one run id; the call without `--datasets` runs what remains, then the cross-line contrasts
 (`src.experiments.sl.perturbseq_lines`, into `lines/`) and the historical K-562 check

@@ -10,7 +10,7 @@ benchmark is constructed and evaluated in five steps (Table 1):
    SLKB, and published surveys or citation tracing. Title/abstract screening and full-text review yielded 62
    experimental studies covering 612 screens, 135 cell lines, and 8,101,917 tested pairs (after removing overlapping
    HAP1 pairs).
-2. Filtering to usable SL pairs. We dropped non-genetic screens (drug/irradiation, gain-of-function anchors, and
+2. Original split inventory (Table 1). We dropped non-genetic screens (drug/irradiation, gain-of-function anchors, and
    line-group calls), unresolved pairs, single-class screens, and six cell lines lacking any basal expression profile.
    This leaves 113 usable cell lines across 52 studies and 504 screens, totaling 7,199,086 pairs (109,832 SL pairs and
    7,089,254 non-SL pairs).
@@ -19,10 +19,9 @@ benchmark is constructed and evaluated in five steps (Table 1):
    every screen's measurement separately, even when two screens assign opposite labels to (A, B).
 4. Cell-line split. We assigned 76 lines to training, 17 to validation and 20 to test.
    We kept each patient on one side and assigned all Perturb-seq lines to training.
-5. Within-screen evaluation and hierarchical averaging. On held-out lines, models are scored strictly within each
-   screen using four ranking metrics (normalized AUPRC, AUROC, Recall@10%, and NDCG@10%) and their unweighted mean.
-   Scores are then averaged hierarchically from screens to studies, from studies to cell lines, and equally across
-   held-out cell lines.
+5. Evaluation. Pool genetic observations within each cell line and study before checking for both classes.
+   Compute normalized AUPRC, AUROC, Recall@10% and NDCG@10% on each pool. Average studies within each line,
+   then average lines equally.
 
 <table>
 <thead>
@@ -42,14 +41,14 @@ benchmark is constructed and evaluated in five steps (Table 1):
 <tr><td><b>All collected screens</b> (incl. 60,493 unresolved pairs)</td><td align="right"><b>62</b></td><td align="right"><b>612</b></td><td align="right"><b>135</b></td><td align="right"><b>8,101,917</b></td><td align="right"><b>123,124</b></td><td align="right"><b>7,918,300</b></td></tr>
 <tr><td>&nbsp;&nbsp;Dropped: non-genetic screens (drug/irradiation, gain-of-function, group calls)</td><td align="right">−9</td><td align="right">−42</td><td align="right">−11</td><td align="right">−558,074</td><td align="right">−12,667</td><td align="right">−540,234</td></tr>
 <tr><td>&nbsp;&nbsp;Dropped: unresolved pairs in genetic screens</td><td align="right">0</td><td align="right">0</td><td align="right">0</td><td align="right">−55,320</td><td align="right">0</td><td align="right">0</td></tr>
-<tr><td>&nbsp;&nbsp;Dropped: single-class genetic screens (unrankable)</td><td align="right">0</td><td align="right">−48</td><td align="right">−5</td><td align="right">−78,001</td><td align="right">−1</td><td align="right">−78,000</td></tr>
+<tr><td>&nbsp;&nbsp;Dropped for the original split inventory: single-class genetic screens</td><td align="right">0</td><td align="right">−48</td><td align="right">−5</td><td align="right">−78,001</td><td align="right">−1</td><td align="right">−78,000</td></tr>
 <tr><td>&nbsp;&nbsp;Dropped: 6 lines without any basal expression profile</td><td align="right">−1</td><td align="right">−18</td><td align="right">−6</td><td align="right">−211,436</td><td align="right">−624</td><td align="right">−210,812</td></tr>
 <tr><td><b>SL benchmark total</b></td><td align="right"><b>52</b></td><td align="right"><b>504</b></td><td align="right"><b>113</b></td><td align="right"><b>7,199,086</b></td><td align="right"><b>109,832</b></td><td align="right"><b>7,089,254</b></td></tr>
 </tbody>
 </table>
 
-<p><sub><b>Table 1.</b> Data selection from literature candidates to the SL classification benchmark, before
-model-specific gene filters. Pair counts are screen-pair measurements. All collected screens include 60,493 unresolved
+<p><sub><b>Table 1.</b> Original screen counts for split construction, before model-specific gene filters.
+For scoring on the fixed split, use all eligible genetic observations, including those from single-class screens (§6). Pair counts are screen-pair measurements. All collected screens include 60,493 unresolved
 pairs, none of which enter the benchmark.</sub></p>
 
 ## 1. Data sources
@@ -119,8 +118,7 @@ non-SL calls per study and cell line instead of merging them into one consensus 
 experimental SL criterion at the screen level. Studies vary in screening platform, library composition, scoring
 pipeline, and statistical power, so two studies testing the same gene pair can assign different labels, even in the
 same cell line. We keep those discordant labels as reported and do not force a consensus or drop conflicting pairs.
-Because evaluation ranks pairs strictly within each screen (Section 6.1), differing study thresholds need no
-cross-study calibration.
+The primary ranking compares scores across screens of the same study in a line (Section 6.1). It does not compare scores across studies.
 
 We took the sign convention of an SL effect from each study's text. When a study flagged a gene as lethal on its own,
 we left non-hit pairs involving that gene unresolved instead of calling them negatives.
@@ -137,7 +135,7 @@ gene first in anchor screens. When a screen tested a pair with multiple construc
 into one entry: SL if any construct was SL, non-SL only if every construct was non-SL, and unresolved otherwise. To
 avoid duplicating pairs already screened in HAP1 by earlier studies, we removed 180,055 overlapping pairs from the
 Billmann et al. (2026) HAP1 map, keeping 5,120,174; across all other lines, screens from different studies stay
-separate even when they disagree. Finally, from the 612 collected screens across 135 lines (8,101,917 pairs), applying
+separate even when they disagree. For the original split inventory, from the 612 collected screens across 135 lines (8,101,917 pairs), applying
 four inclusion criteria (Table 1: genetic screens only, resolved binary labels only, two-class screens, and an
 available basal expression profile) retains 52 studies, 504 screens, 113 cell lines, and 7,199,086 pairs (109,832 SL;
 7,089,254 non-SL).
@@ -193,18 +191,15 @@ We report test performance on all 20 test lines and separately on the 3 test lin
 
 ### 6.1 Unit of evaluation
 
-A model assigns a score to each labelled pair in a held-out cell line. We evaluate rankings strictly within each
-screen, never comparing scores across screens or lines. Because screens differ in library size and positive rate,
-within-screen ranking requires no cross-screen calibration and gives no reward for predicting screen-level hit rates.
-
-A screen enters evaluation if it is a genetic screen of a validation or test line and holds at least one SL pair and
-one non-SL pair after gene-vocabulary filters (requiring both genes of a combinatorial pair and the partner gene of an
-anchor pair). Unresolved pairs are never scored. Every method is evaluated on the same pair universe; pairs uncovered
+For each split and scorer, pool the labelled genetic observations of each cell line and study across screens and
+designs. Keep repeated measurements and conflicting labels. Apply the gene vocabulary and pair subset filters
+before ranking. Require both classes in the resulting pool. A screen with only one class can contribute to a pool.
+Unresolved pairs are never scored. Every method is evaluated on the same pair universe; pairs uncovered
 by a published baseline receive the median score of its covered held-out pairs so no pair is dropped after scoring.
 
-### 6.2 Metrics of one screen
+### 6.2 Metrics of one pool
 
-Let a screen hold $n$ scored pairs, $P$ SL pairs, and $N = n - P$ non-SL pairs, with SL fraction $\pi = P/n$. We
+Let a pool hold $n$ scored pairs, $P$ SL pairs, and $N = n - P$ non-SL pairs, with SL fraction $\pi = P/n$. We
 compute four metrics, each handling ties explicitly so a constant score equals a random ranking.
 
 Normalized AUPRC rescales average precision (AP, the step-wise area under the precision-recall curve) so that random
@@ -214,7 +209,7 @@ $$
 \mathrm{AUPRC}_{\mathrm{norm}} = \frac{\mathrm{AP} - \pi}{1 - \pi}.
 $$
 
-AUROC measures the probability that a random SL pair ranks above a random non-SL pair in the same screen, with ties
+AUROC measures the probability that a random SL pair ranks above a random non-SL pair in the same pool, with ties
 counted as half (random equals 0.5):
 
 $$
@@ -222,7 +217,7 @@ $$
 $$
 
 Recall in the top 10% measures the fraction of SL pairs ranked in the top $k = 0.1\,n$ places, normalized by
-$\min(P, k)$ so a perfect ranking equals 1 in every screen:
+$\min(P, k)$ so a perfect ranking equals 1 in every pool:
 
 $$
 \mathrm{Recall@10\%} = \frac{\sum_{i \in \mathrm{SL}} c_i}{\min(P,\,k)},
@@ -240,18 +235,13 @@ $$
 where $w_r$ is the weight of place $r$ inside the top $k$ and $\bar d(r_i)$ is the mean of $d$ over pair $i$'s tied
 block.
 
-We summarize each screen with the unweighted mean of the four metrics, weighing overall ranking (AUROC and normalized
+We summarize each pool with the unweighted mean of the four metrics, weighing overall ranking (AUROC and normalized
 AUPRC) alongside top-10% prioritization (Recall@10% and NDCG@10%).
 
-### 6.3 Hierarchical aggregation over screens, studies and lines
+### 6.3 Aggregation over studies and lines
 
-We average each metric in three hierarchical steps so that neither a large screen nor a multi-screen study dominates a
-cell line, and no single line dominates a split:
-
-1. Average each metric across a study's screens in a given line.
-2. Average across all studies that screened that line.
-3. Average across the cell lines in the validation set (17 lines), all 20 test lines, or the 3 test lines without
-   measured gene effect.
+1. Give each eligible study equal weight within a cell line.
+2. Give each eligible cell line equal weight in the validation set, test set or test subset without measured GeneEffect.
 
 A line's four-metric mean is the mean of its four line-level metrics. Because the final set score averages equally
 across cell lines, it directly measures generalization to unseen lines.

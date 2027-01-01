@@ -1131,19 +1131,19 @@ def score_groups(
     runs: Mapping[str, Sequence[Job]], names: Mapping[str, str], tables: dict[str, Any]
 ) -> list[str]:
     """The reading of the score groups on validation, for interpretation only: in
-    each validation screen (genetic, both classes) the oriented score and class
+    each genetic validation screen the oriented score and class
     percentile q from the validation rows alone (``screen_oriented_z``; training
     values do not change); the SL rows split at q 0.5 and the other rows at q 0.95
     (upper: above). For each group, the share of its rows in the top 10% of the
-    whole screen (with the benchmark's tie credit) and the Spearman correlation of
-    the model's logits with the oriented score inside each class; screens, then
-    studies, then lines, then seeds within a line, then lines. Rows without a score
+    line-study pool (with tie credit) and the Spearman correlation of
+    the model's logits with the oriented score inside each class. Average
+    studies, then seeds within a line, then lines. Rows without a score
     and undefined correlations are counted, not scored."""
     out = [
         "",
         "**Table 9.** Validation score groups (interpretation only; higher ordinal "
         "agreement alone does not show a better binary ranking). Share in the top 10% "
-        "of the screen, and within-class Spearman of the logits with the oriented "
+        "of the line-study pool, and within-class Spearman with the oriented "
         "score.",
         "",
         "| Objective | SL upper | SL lower | Not-SL upper | Not-SL lower | Spearman "
@@ -1176,7 +1176,7 @@ def group_reading(rows: pd.DataFrame) -> dict[str, Any]:
     """``score_groups`` of one run's validation rows (``validation_rows.parquet``):
     lines x readings, the rows without a score and the undefined correlations."""
     rows = rows[rows["condition"] == HEADLINE].reset_index(drop=True)
-    both = rows.groupby("list_id")["label"].transform("nunique") == 2
+    both = rows.groupby(["study_id", "model_id"])["label"].transform("nunique") == 2
     rows = rows[both].reset_index(drop=True)
     z = screen_oriented_z(rows, np.ones(len(rows), dtype=bool))
     rows = rows.assign(z=z, q=percentile_of(rows, z))
@@ -1186,24 +1186,24 @@ def group_reading(rows: pd.DataFrame) -> dict[str, Any]:
         "neg_upper": (rows["label"] == 0) & (rows["q"] > 0.95),
         "neg_lower": (rows["label"] == 0) & (rows["q"] <= 0.95),
     }
-    screens, undefined = [], 0
-    for (study, line, _), screen in rows.groupby(["study_id", "model_id", "list_id"]):
-        logit = screen["logit"].to_numpy()
-        record = {"study_id": study, "model_id": line}
+    pools, undefined = [], 0
+    for (_, line), pool in rows.groupby(["study_id", "model_id"]):
+        logit = pool["logit"].to_numpy()
+        record = {"model_id": line}
         for name, member in groups.items():
-            inside = member.loc[screen.index].to_numpy()
+            inside = member.loc[pool.index].to_numpy()
             if inside.any():
                 credit = positive_ranks(inside, logit)[0]
                 record[name] = float(credit.sum() / inside.sum())
         for name, label in (("rho_pos", 1), ("rho_neg", 0)):
-            part = screen[(screen["label"] == label) & np.isfinite(screen["z"])]
+            part = pool[(pool["label"] == label) & np.isfinite(pool["z"])]
             if part["z"].nunique() > 1 and part["logit"].nunique() > 1:
                 record[name] = float(part["logit"].corr(part["z"], method="spearman"))
             else:
                 undefined += 1
-        screens.append(record)
-    table = pd.DataFrame(screens)
-    lines = table.groupby(["model_id", "study_id"]).mean().groupby(level=0).mean()
+        pools.append(record)
+    table = pd.DataFrame(pools)
+    lines = table.groupby("model_id").mean(numeric_only=True)
     lines = lines.reindex(columns=list(READINGS))
     return {
         "lines": lines,

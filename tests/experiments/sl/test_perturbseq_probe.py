@@ -166,9 +166,12 @@ def test_a_run_finds_the_response_signal_and_not_its_shuffle(tmp_path, monkeypat
         assert (
             abs(lines.loc[(protocol, "V+shuffled:raw"), f"{MEAN_OF_FOUR}_gain"]) < 0.1
         )
-    screens = pd.read_parquet(out / "screens.parquet")
-    assert set(screens["list_id"]) == {"S:1", "S:2"}
-    assert screens["arm"].nunique() == 2 + 2 * (3 + probe.SHUFFLES) + 1
+    studies = pd.read_parquet(out / "studies.parquet")
+    assert set(studies["study_id"]) == {"S"}
+    assert not studies.duplicated(
+        ["stratum", "protocol", "arm", "model_id", "study_id"]
+    ).any()
+    assert studies["arm"].nunique() == 2 + 2 * (3 + probe.SHUFFLES) + 1
     assert stratum["driver_rows"] == 0  # no target of the world is a readout gene
     coverage = pd.read_csv(out / "coverage.csv").fillna("").set_index("list_id")
     assert (

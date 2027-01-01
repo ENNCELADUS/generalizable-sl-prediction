@@ -3,7 +3,13 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from src.experiments.sl.pair_split_feasibility import design, encode, support, uniform
+from src.experiments.sl.pair_split_feasibility import (
+    design,
+    encode,
+    random_score_spread,
+    support,
+    uniform,
+)
 
 
 def rows():
@@ -53,3 +59,24 @@ def test_without_holdout_only_natural_pairs_are_unseen():
     assert masks["train"].sum() == 47
     assert masks["test"]["unseen"].sum() == 1 and not masks["val"]["unseen"].any()
     assert np.array_equal(masks["test"]["unseen"], masks["test"]["natural"])
+
+
+def test_pool_single_class_screens_before_counting_support_and_ranking():
+    frame = pd.DataFrame(
+        {
+            "list_id": ["a", "b"],
+            "study_id": "S",
+            "model_id": "L",
+            "gene_a": "A",
+            "gene_b": ["B", "C"],
+            "label": [1, 0],
+            "design": ["anchor", "combinatorial"],
+            "condition": "genetic",
+        }
+    )
+    data = encode(frame, {"L": "test"}, pd.Series({"L": "P"}), set(), set())
+    mask = data.flag(["L"])
+    counts = support(data, mask)
+    assert (counts["screens"], counts["pools"], counts["rows"]) == (2, 1, 2)
+    assert random_score_spread(data, mask, minimum=1, draws=3)["lines"] == 1
+    assert random_score_spread(data, mask, minimum=2, draws=3) == {"lines": 0}

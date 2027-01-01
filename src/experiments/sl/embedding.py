@@ -345,6 +345,7 @@ from src.experiments.run_dir import bind, git_revision
 from src.experiments.sl.benchmark_baselines import (
     LIST_KEYS,
     METRICS,
+    STUDY_KEYS,
     line_records,
     list_records,
     sl_metrics,
@@ -4405,9 +4406,8 @@ def controls_named(controls: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
 def line_table(
     rows: pd.DataFrame, scores: np.ndarray, top_k: int
 ) -> list[dict[str, Any]]:
-    """The benchmark's per-line metrics of ``scores`` (``line_records``: screens,
-    then studies, then the line) on each side of ``rows``."""
-    frame = rows[[*LIST_KEYS, "label"]].assign(scorer=SCORER, score=scores)
+    """Average study metrics in each line and split."""
+    frame = rows[[*STUDY_KEYS, "label"]].assign(scorer=SCORER, score=scores)
     table = line_records(list_records(frame, top_k))
     return table.drop(columns="scorer").to_dict("records")
 

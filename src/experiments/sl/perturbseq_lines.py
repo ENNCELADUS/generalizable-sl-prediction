@@ -26,8 +26,8 @@ same reader). The basis is fit without the profiles of the held patient. ``V`` i
 the one stage-one model, which has read the GeneEffect of the held line: the contrast
 holds out the reader's SL rows, not stage one.
 
-``paired`` gives the differences between two arms on the same screens (matched minus
-pooled, matched minus ``V``, ...): per screen, then the screens of a study, the
+``paired`` gives the differences between two arms on the same study pools (matched minus
+pooled, matched minus ``V``, ...): per study in a line, then the
 studies of a line, the lines, with a 95% interval from resampling lines.
 """
 
@@ -73,26 +73,23 @@ TRANSFER_PAIRS = [
 
 
 def paired(
-    screens: pd.DataFrame,
+    pools: pd.DataFrame,
     pairs: Sequence[tuple[str, str]],
     bootstrap: Mapping[str, Any],
 ) -> pd.DataFrame:
-    """The mean over the lines of an arm minus another on the same screens (the
-    strata of a line averaged inside a screen first), for the two lead values."""
+    """The mean over the lines of an arm minus another on the same pools (the
+    strata of a line averaged inside a study first), for the two lead values."""
     rows = []
     for value in probe.LEAD:
-        wide = screens.pivot_table(
-            index=["protocol", "model_id", "study_id", "list_id"],
+        wide = pools.pivot_table(
+            index=["protocol", "model_id", "study_id"],
             columns="arm", values=value,
         )  # fmt: skip
         for arm, reference in pairs:
             if arm not in wide or reference not in wide:
                 continue
             difference = (wide[arm] - wide[reference]).dropna()
-            line = (
-                difference.groupby(["protocol", "model_id", "study_id"]).mean()
-                .groupby(["protocol", "model_id"]).mean()
-            )  # fmt: skip
+            line = difference.groupby(["protocol", "model_id"]).mean()
             for protocol, part in line.groupby("protocol"):
                 row = {
                     "protocol": protocol, "contrast": f"{arm} minus {reference}",
@@ -225,13 +222,13 @@ def transfer(
     device: torch.device,
 ) -> tuple[list[dict[str, Any]], pd.DataFrame]:
     """The transfer of a frozen reader in one SL study: ``members`` are the compatible
-    strata of each probed line of the study. Returns a record and the screen metrics
+    strata of each probed line of the study. Returns a record and the study metrics
     of each held line."""
     axis = shared_axis([g for groups in members.values() for g in groups])
     tables = {m: line_mean([on_axis(g, axis) for g in gs]) for m, gs in members.items()}
     labels = cohort.labels
     labels = labels[(labels["study_id"] == study) & (labels["condition"] == HEADLINE)]
-    records, screens = [], []
+    records, pools = [], []
     for held in sorted(members):
         patient = cohort.patient.get(held, held)
         rest = [m for m in sorted(members) if cohort.patient.get(m, m) != patient]
@@ -304,13 +301,13 @@ def transfer(
             z = (torch.cat([learned, block], dim=1) - mean) / sd
             scores[arm] = torch.sigmoid(z @ w[:-1] + w[-1]).cpu().numpy().astype(float)
         scores = {arm: np.where(fit, np.nan, values) for arm, values in scores.items()}
-        screens.append(
-            probe.screen_table(rows, scores).assign(
+        pools.append(
+            probe.study_table(rows, scores).assign(
                 stratum=f"{study}:{held}", model_id=held, protocol="held line"
             )
         )
         records.append(record)
-    table = pd.concat(screens, ignore_index=True) if screens else pd.DataFrame()
+    table = pd.concat(pools, ignore_index=True) if pools else pd.DataFrame()
     return records, table
 
 
@@ -335,7 +332,7 @@ def run(
                         group.target_modality,
                     )
                     strata.setdefault(key, []).append((group, line))
-    records, screens, folds = [], [], []
+    records, pools, folds = [], [], []
     transfers, tables = [], []
     labels = cohort.labels[cohort.labels["condition"] == HEADLINE]
     studies = labels.groupby("study_id")["model_id"].unique()
@@ -352,13 +349,13 @@ def run(
                 continue
             of = {"stratum": record["stratum"], "model_id": line}
             for p in probe.PROTOCOLS:
-                screens.append(
-                    probe.screen_table(rows, result["pooled"][p]).assign(
+                pools.append(
+                    probe.study_table(rows, result["pooled"][p]).assign(
                         **of, protocol=p
                     )
                 )
                 folds += [
-                    probe.screen_table(rows, scores).assign(**of, protocol=p, fold=fold)
+                    probe.study_table(rows, scores).assign(**of, protocol=p, fold=fold)
                     for fold, scores in enumerate(result["folds"][p])
                 ]
         # the SL studies with probed lines of two or more patients in this assay
@@ -375,21 +372,21 @@ def run(
                 tables.append(table.assign(**tags))
             log.info("transfer %s %s: %s", study, key, found)
     target.mkdir(parents=True, exist_ok=True)
-    if screens:
-        screens, folds = (
-            pd.concat(screens, ignore_index=True),
+    if pools:
+        pools, folds = (
+            pd.concat(pools, ignore_index=True),
             pd.concat(folds, ignore_index=True),
         )
-        write_parquet(target / "line_contrast_screens.parquet", screens)
-        probe.summarize(screens, folds, config["bootstrap"]).to_csv(
+        write_parquet(target / "line_contrast_studies.parquet", pools)
+        probe.summarize(pools, folds, config["bootstrap"]).to_csv(
             target / "line_contrast.csv", index=False
         )
         paired(
-            probe.shuffle_mean(screens, probe.SCREEN), LINE_PAIRS, config["bootstrap"]
+            probe.shuffle_mean(pools, probe.STUDY), LINE_PAIRS, config["bootstrap"]
         ).to_csv(target / "line_contrast_paired.csv", index=False)
     if tables:
         table = pd.concat(tables, ignore_index=True)
-        write_parquet(target / "transfer_screens.parquet", table)
+        write_parquet(target / "transfer_studies.parquet", table)
         paired(table, TRANSFER_PAIRS, config["bootstrap"]).to_csv(
             target / "transfer_paired.csv", index=False
         )
