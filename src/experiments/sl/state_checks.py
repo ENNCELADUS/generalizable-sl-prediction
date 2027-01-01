@@ -371,7 +371,10 @@ def bound_record(
 
     def weights(keep: np.ndarray) -> np.ndarray:
         model = LogisticRegression(C=1e4, max_iter=1000)
-        return model.fit(centred[keep & valued], label[keep & valued]).coef_[0]
+        found = model.fit(centred[keep & valued], label[keep & valued]).coef_[0]
+        if found[0] <= 0:  # else the sum is not the score plus the two terms
+            raise ValueError("bound_record: the weight of the score is not above 0")
+        return found
 
     held = Held(data, config)
     at, keep = held.at, measured[held.at]

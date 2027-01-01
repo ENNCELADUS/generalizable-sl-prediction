@@ -194,7 +194,7 @@ def test_the_bound_adds_the_measured_residual_of_the_two_genes_to_the_score():
     data.rows = rows.assign(
         label=(low > pd.Series(low).groupby(line).transform("median")).astype(float)
     )
-    score = rng.normal(size=len(rows))
+    score = 0.5 * data.rows["label"].to_numpy() + rng.normal(size=len(rows))
     record = state_checks.bound_record(data, pairs, config, score, gene_effect)
     scores = record["scores"]
     assert record["lines"] == 4 and record["rows"] == record["rows_with_the_terms"]

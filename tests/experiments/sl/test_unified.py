@@ -1293,6 +1293,35 @@ def test_the_score_of_a_held_out_line_reads_the_reference_lines_and_not_their_or
     )
 
 
+def test_a_control_without_the_cells_of_the_line_is_the_static_term():
+    config, data, model, pairs, _, _ = line_contrast()
+    val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
+    u = model.gene_vectors()
+    static = static_term(model, u[pairs.a[val]], u[pairs.b[val]]).detach().numpy()
+    scores = embedding.pair_scores(model, data, pairs, val, config)
+    controls = embedding.basal_input_controls(model, data, pairs, config, val)
+    assert np.abs(scores - static).max() > 1e-3
+    assert np.allclose(controls["mean_input"], static, atol=1e-5)
+    assert np.abs(controls["other_line"] - scores).max() > 1e-4
+    # a line without cells has no line part, and it keeps its reference lines:
+    # the static term less the mean product of the two changes over those lines
+    assert np.abs(controls["no_cells"] - static).max() > 1e-4
+    torch.nn.init.zeros_(model.head[2].weight)
+    controls = embedding.basal_input_controls(model, data, pairs, config, val)
+    assert np.allclose(controls["no_cells"], static, atol=1e-5)
+    sizes = unified.representation(model, data, config)
+    assert sizes["line_part"]["0.5"] > 0
+
+
+def test_the_control_arm_has_no_residual_output_of_geneeffect():
+    arm = ARMS["lc"] | {"geneeffect": "mean"}
+    config = unified.resolve(BASE, arm, "unified", "manifest")
+    data = by_kind(distinct_world())
+    model = unified.build(config, data, None)
+    assert not model.geneeffect_head["residual"].weight.any()
+    assert built("lc")[2].geneeffect_head["residual"].weight.any()
+
+
 def test_the_line_contrast_starts_at_the_gene_vector_and_the_static_term():
     _, data, model, _, _ = built("lc")
     model.eval()

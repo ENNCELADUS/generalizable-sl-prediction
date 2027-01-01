@@ -33,8 +33,9 @@ A config names the SL model it starts from (``base``, the default
   SL training lines again from the encoder: they are the reference of a line.
 - ``geneeffect`` (with ``line_contrast``): ``mean_residual``, the GeneEffect loss
   is the gene-mean term plus the residual term on the line part; ``mean``, the
-  gene-mean term alone. The block of a step has each kind of line at its share of
-  the fit lines (``contrast_dependency_loss``).
+  gene-mean term alone, and the residual readout is zero. The block of a step has
+  each kind of line at its share of the fit lines
+  (``contrast_dependency_loss``).
 - ``contrast`` (optional, ``true``, with ``encoders`` and a head in two parts): the
   second half of the head input is the product of the two gene-in-line vectors,
   each less its mean over a fixed panel of genes in the line.
@@ -368,6 +369,10 @@ def build(
         response=None if response is None
         else (response.target.shape[1], len(response.sources)),
     )  # fmt: skip
+    if arm.get("geneeffect") == "mean":
+        # no loss trains the residual readout: the model's GeneEffect is the gene
+        # mean alone, not a map of the line part that nothing fitted
+        torch.nn.init.zeros_(model.geneeffect_head["residual"].weight)
     if arm.get("bf16"):
         for module in model.modules():
             if hasattr(module, "bf16"):
@@ -1067,6 +1072,9 @@ def representation(
     out = {"u": spread(vectors[genes][:, : model.width])}
     if not config["unified"]["basal"]:
         return out
+    if model.line_contrast and data.real is not None:
+        # one reference: the validation lines of the kind of the first one
+        lines = lines[(data.real[lines] == data.real[lines[0]]).cpu()]
     tokens = embedding.line_tokens(model, data, lines, None, None)
     if model.line_contrast:
         tokens = tokens._replace(reference=embedding.contrast_reference(

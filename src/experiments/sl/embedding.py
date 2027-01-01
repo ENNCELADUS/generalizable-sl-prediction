@@ -1432,9 +1432,10 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
         line = line._replace(
             channels={n: torch.zeros_like(t[0]) for n, t in data.pair_channels.items()}
         )
-    # with the line contrast it has no state: its own reference, and no line part
-    own = model.head_form in TWO_PART or getattr(model, "line_contrast", False)
-    return line._replace(reference=line) if own else line
+    if getattr(model, "line_contrast", False):
+        # it has no state: a block of itself is its reference, and no line part
+        return line._replace(reference=line.block())
+    return line._replace(reference=line) if model.head_form in TWO_PART else line
 
 
 def line_features(
