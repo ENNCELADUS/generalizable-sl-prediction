@@ -201,6 +201,8 @@ def test_the_bound_adds_the_measured_residual_of_the_two_genes_to_the_score():
     assert scores["training"]["metric"] > scores["model"]["metric"] + 0.2
     assert scores["held_out"]["metric"] > scores["model"]["metric"] + 0.2
     assert record["weights"]["training"][1] > 0
+    assert record["weights"]["terms_alone"][0] > 0
+    assert scores["terms_alone"]["metric"] > scores["model"]["metric"]
     assert set(scores["held_out"]["lines"]) == set(scores["model"]["lines"])
 
 

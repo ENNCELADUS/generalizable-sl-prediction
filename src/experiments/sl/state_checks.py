@@ -461,7 +461,8 @@ def bound_record(
     terms, each less its mean in the line and study of the row: ``training``,
     fitted on the SL training rows of the lines with GeneEffect (the model fits its
     own score to those rows, so this weighs the terms too little); ``held_out``,
-    fitted for each validation line on the other validation lines."""
+    fitted for each validation line on the other validation lines. ``terms_alone``:
+    the two terms without the score, their weights fitted on those training rows."""
     from sklearn.linear_model import LogisticRegression
 
     frame = gene_effect.reindex(index=data.lines, columns=data.genes)
@@ -490,18 +491,23 @@ def bound_record(
     centred = inputs - pd.DataFrame(inputs).groupby(groups).transform("mean").to_numpy()
     label = rows["label"].to_numpy()
 
-    def weights(keep: np.ndarray) -> np.ndarray:
+    def weights(keep: np.ndarray, first: int = 0) -> np.ndarray:
         model = LogisticRegression(C=1e4, max_iter=1000)
-        found = model.fit(centred[keep & valued], label[keep & valued]).coef_[0]
-        if found[0] <= 0:  # else the sum is not the score plus the two terms
+        keep = keep & valued
+        found = model.fit(centred[keep, first:], label[keep]).coef_[0]
+        if not first and found[0] <= 0:  # else the sum is not the score plus the terms
             raise ValueError("bound_record: the weight of the score is not above 0")
         return found
 
     held = Held(data, config)
     at, keep = held.at, measured[held.at]
     train = embedding.training_rows(study_lists(rows)) & measured
-    w = weights(train)
-    scores = {"model": score[at], "training": (inputs @ w)[at]}
+    w, alone = weights(train), weights(train, 1)
+    scores = {
+        "model": score[at],
+        "training": (inputs @ w)[at],
+        "terms_alone": (inputs[:, 1:] @ alone)[at],
+    }
     held_out, folds = score[at].copy(), {}
     for m in np.unique(line[at][keep]):
         others = np.zeros(len(rows), bool)
@@ -516,7 +522,11 @@ def bound_record(
         "rows": int(keep.sum()),
         "rows_with_the_terms": int((keep & valued[at]).sum()),
         "training_rows": int((train & valued).sum()),
-        "weights": {"training": w.tolist(), "held_out": folds},
+        "weights": {
+            "training": w.tolist(),
+            "terms_alone": alone.tolist(),
+            "held_out": folds,
+        },
         "scores": {
             name: {"metric": held.metric(x, keep), "lines": held.by_line(x, keep)}
             for name, x in scores.items()
