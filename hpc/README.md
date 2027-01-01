@@ -1378,6 +1378,22 @@ for arm in line_contrast line_contrast_residual; do
 done
 ```
 
+The two tracked configs have the start sizes. The fits at the chosen sizes (2027-01-01) ran the search's
+`best.yaml`, and for the control a copy of it with `geneeffect: mean`. A fit is 63 minutes and 74 minutes with
+scoring, at a peak of 56 GiB on one GPU; the search of 16 trials took 4.2 hours on four GPUs. A fit is
+deterministic, so the run of `best.yaml` repeats the best trial.
+
+```bash
+S=outputs/sl/search/search_line_contrast_line_study
+sed 's/geneeffect: mean_residual/geneeffect: mean/' $S/best.yaml > outputs/launches/line_contrast_control_best.yaml
+PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified $S/best.yaml --run-id line_contrast_residual_best_seed0
+PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified outputs/launches/line_contrast_control_best.yaml --run-id line_contrast_control_best_seed0
+```
+
+For a run of the line-contrast operator `sl-state-checks` writes the patches by the terms of its head
+(`protocol`), the model's GeneEffect on the early-stop and validation lines (`geneeffect`), and the same with a
+ridge from the line part in the place of the residual readout (`geneeffect_ridge`, `ridge_explained_on_fit`).
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
