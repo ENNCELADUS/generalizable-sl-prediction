@@ -25,31 +25,6 @@ def _split() -> FixedSplit:
     )
 
 
-def _labels() -> pd.DataFrame:
-    rows = []
-    values = {
-        "A": [1, 2, 3, 4, 5],
-        "B": [0, 0, 0, 0, 0],
-        "TIE": [-2, -1, 0, 1, 2],
-        "LOW": [1, 1, 1, 1, 1],
-    }
-    for gene, train_values in values.items():
-        rows.extend(
-            {"model_id": f"T{i}", "gene_symbol": gene, "gene_effect": value}
-            for i, value in enumerate(train_values, 1)
-        )
-        rows.extend(
-            {"model_id": model_id, "gene_symbol": gene, "gene_effect": float(i)}
-            for i, model_id in enumerate(("V1", "V2", "V3"), 1)
-        )
-        rows.extend(
-            {"model_id": model_id, "gene_symbol": gene, "gene_effect": float(i)}
-            for i, model_id in enumerate(("E1", "E2", "E3"), 1)
-        )
-    rows.append({"model_id": "T1", "gene_symbol": "SPARSE", "gene_effect": 1.0})
-    return pd.DataFrame(rows)
-
-
 def test_geneeffect_duplicate_symbol_rejection(tmp_path: Path) -> None:
     split = _split()
     frame = pd.DataFrame(

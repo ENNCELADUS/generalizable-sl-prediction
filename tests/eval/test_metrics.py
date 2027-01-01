@@ -19,22 +19,6 @@ from src.eval.metrics import (
 )
 
 
-def _long_frame(genes: list[str], lines: list[str], truth_fn, pred_fn) -> pd.DataFrame:
-    """Build a long-form (model_id, gene_symbol, truth, pred) frame."""
-    rows = []
-    for line in lines:
-        for gene in genes:
-            rows.append(
-                {
-                    "model_id": line,
-                    "gene_symbol": gene,
-                    "truth": truth_fn(gene, line),
-                    "pred": pred_fn(gene, line),
-                }
-            )
-    return pd.DataFrame(rows)
-
-
 def _unit(correlation, truth: np.ndarray, pred: np.ndarray) -> float:
     """The per-unit reference: scipy's ``correlation`` over the finite pairs; NaN
     with fewer than three pairs or a constant side."""
