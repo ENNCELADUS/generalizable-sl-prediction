@@ -1353,6 +1353,31 @@ i=0; for r in unified_u1_seed0 search_encoders_line_study_trial015_fold0 \
   > outputs/launches/state_checks_$r.log 2>&1 < /dev/null &); i=$((i+1)); done
 ```
 
+With `--bound` a call writes the bound alone: the validation metric of the run's score plus two terms of the
+measured GeneEffect residual of the two genes of a pair, on the validation lines with GeneEffect.
+
+```bash
+(CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 PYTHONPATH=data/models/stack/site setsid nohup \
+  hpc/run.sh sl-state-checks --bound --out outputs/sl/state_checks/bound_$(git rev-parse --short HEAD) \
+  outputs/sl/unified/search_encoders_line_study_trial015_fold0 \
+  > outputs/launches/state_checks_bound.log 2>&1 < /dev/null &)
+```
+
+The line-contrast operator (`unified.encoders.line_contrast`, with `programs: 0`) has one state token of a line.
+An SL step reads `line_contrast` lines of each kind (with cells, or bulk-only) that the CM-MIS sampler gives it:
+the sampler's lines and fill lines from the other SL training lines of the kind. A check also writes the cells of
+the SL training lines again from the encoder, and the scoring step those of the GeneEffect fit lines.
+`unified_line_contrast_residual` has the gene-mean term and the residual term of GeneEffect in its loss
+(`unified.geneeffect: mean_residual`); `unified_line_contrast`, the control, has the gene-mean term alone. The size
+search is of the arm with the residual, one fit at seed 0 for a trial.
+
+```bash
+PYTHONPATH=data/models/stack/site hpc/run.sh sl-search configs/sl/search_line_contrast.yaml --gpus 0,1,2,3 --trials 16
+for arm in line_contrast line_contrast_residual; do
+  PYTHONPATH=data/models/stack/site hpc/run.sh sl-unified configs/sl/unified_$arm.yaml --run-id unified_${arm}_seed0
+done
+```
+
 ### Representation studies (roadmap §1.2)
 
 Eight configs change one part of Stack-Large LoRA each (`model.representation`; `src.experiments.sl.embedding`). The
