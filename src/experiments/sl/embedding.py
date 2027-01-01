@@ -4006,7 +4006,9 @@ def load_data(
     cell_lines = [m for m in bridged.index
                   if m in {*fit, *stop, *rows["model_id"]}]  # fmt: skip
     bulk_lines = [m for m in fit if m not in with_cells]
-    lines = [*cell_lines, *bulk_lines, *bulk_sl]
+    # A bulk-only SL line with GeneEffect can already have a fit row.
+    extra_sl = sorted(set(bulk_sl).difference(bulk_lines))
+    lines = [*cell_lines, *bulk_lines, *extra_sl]
     position = {m: i for i, m in enumerate(lines)}
     parts = [bridged.loc[cell_lines].copy(), base.bridge.bulk.loc[bulk_lines]]
     sl_train = set(rows.loc[rows["split"] == "train", "model_id"])
@@ -4027,12 +4029,12 @@ def load_data(
         # with bulk RNA is that RNA, its bulk read
         both = [m for m in cell_lines if m in native]
         parts[0].loc[both] = base.bridge.bulk.loc[both, list(parts[0].columns)]
-    if bulk_sl:
+    if extra_sl:
         # the linear model's training side leaves some lineages out, so these lines'
         # bulk RNA is read here and normalised as the training side's
         bulk = read_depmap_matrix(Path(base.config["paths"]["bulk_expression"]))
         parts.append(
-            quantile_normalize(bulk.loc[bulk_sl, list(bridged.columns)], base.profile)
+            quantile_normalize(bulk.loc[extra_sl, list(bridged.columns)], base.profile)
         )
     expression = pd.concat(parts)
     # with the alignment, the rows a line reads are bulk RNA: scaled on the fit
@@ -4046,7 +4048,9 @@ def load_data(
         expression = principal_components(
             expression, scaled_on, int(config["alignment"]["components"])
         )
-    labelled = base.gene_effect.reindex(index=[*fit, *stop, *bulk_stop], columns=genes)
+    labelled = base.gene_effect.reindex(
+        index=dict.fromkeys([*fit, *stop, *bulk_stop]), columns=genes
+    )
     m_g = labelled.loc[fit].mean(axis=0)
     target_centre, target_sd = target_scale(labelled.loc[fit])
     targets = torch.full((len(lines), len(genes)), torch.nan)
@@ -4071,7 +4075,7 @@ def load_data(
     if bulk_cache is not None:
         # the bulk-only lines' pseudo-cells, moved by the offset between the two
         # inputs on the fit lines that have both
-        token_lines = [*cell_lines, *bulk_lines, *bulk_sl]
+        token_lines = lines
         centre, both_inputs = bulk_cell_centre(
             Path(bulk_cache), cell_lines, cells, counts, set(fit)
         )
