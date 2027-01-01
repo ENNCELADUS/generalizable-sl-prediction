@@ -202,3 +202,34 @@ def test_the_bound_adds_the_measured_residual_of_the_two_genes_to_the_score():
     assert scores["held_out"]["metric"] > scores["model"]["metric"] + 0.2
     assert record["weights"]["training"][1] > 0
     assert set(scores["held_out"]["lines"]) == set(scores["model"]["lines"])
+
+
+def test_the_terms_of_the_line_contrast_add_to_its_score_and_a_patch_moves_it():
+    from src.experiments.sl import state_checks
+
+    config, data, model, pairs, _ = built("lc")
+    randomize(model)
+    data.real[48:52] = True  # the validation lines: one kind
+    record = state_checks.contrast_record(model, data, pairs, config)
+    assert record["largest_difference"] < 1e-4 and record["lines"] == 4
+    assert record["reference_lines"] == 4
+    scores = record["scores"]
+    model_metric = scores["model"]["metric"]
+    assert {f"{t}_{s}" for t in state_checks.TERMS for s in ("zero", "gene_mean")} <= (
+        set(scores)
+    )
+    for name in ("static", "no_effect", "effect_gene_mean", "other_line_0"):
+        assert scores[name]["agreement"] < 1.0
+    assert (
+        abs(sum(record["effect"][k] for k in ("mean", "gene", "line", "gene_line")) - 1)
+        < 1e-9
+    )
+    assert record["rank"]["effect"] > 1 and model_metric == model_metric
+    # without a line part in the head, every patch of it is the model's score
+    for layer in model.head[1:]:
+        torch.nn.init.zeros_(layer.weight)
+    record = state_checks.contrast_record(model, data, pairs, config)
+    assert (
+        record["scores"]["effect_rest"]["metric"] == record["scores"]["model"]["metric"]
+    )
+    assert record["scores"]["static"]["metric"] == record["scores"]["model"]["metric"]
