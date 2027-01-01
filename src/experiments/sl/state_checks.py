@@ -20,6 +20,8 @@ Per run, ``<out>/<run>.json``:
   state to the GeneEffect residual, scored on lines that are not in the fit.
 - ``geneeffect`` (the line-contrast operator): the stage-one metrics of the model's
   own GeneEffect on the early-stop lines and on the validation lines.
+  ``geneeffect_ridge``: the same with a ridge from ``E`` in the place of the
+  residual readout (``ridge_readout``).
 
 With ``--bound``, the run's record is ``bound`` alone (``bound_record``): the
 validation metric of the model's score plus two terms of the measured GeneEffect
@@ -310,6 +312,52 @@ def contrast_record(
     }
 
 
+@embedding.scoring
+def ridge_readout(
+    model: UnifiedModel, data: embedding.Data
+) -> tuple[Tensor, dict[str, float]]:
+    """A ridge from the line part ``E`` to the standardized GeneEffect residual of
+    the model's target (``geneeffect_terms``), one weight (1, width) for every gene
+    as the residual readout has, fitted on the fit lines, each with the fit lines
+    of its kind as the reference (as ``predict_dependency``). Also the share of the
+    squared residual of those lines that the weight of the readout and the ridge
+    weight explain."""
+    u = model.gene_vectors()[:-1][:, : model.width]
+    means = data.gene_means
+    centre, sd = means.residual_scale
+    xtx = torch.zeros(model.width, model.width, dtype=torch.float64, device=u.device)
+    xty, yty = xtx[0].clone(), 0.0
+    blocks = [
+        (block, embedding.contrast_reference(model, data, int(kind[0]), data.fit))
+        for kind in unified.kinds(data, data.fit.cpu()) if len(kind)
+        for block in kind.split(8)
+    ]  # fmt: skip
+    for block, reference in blocks:
+        tokens = embedding.line_tokens(model, data, block, None, None)
+        tokens = tokens._replace(reference=reference)
+        e = torch.cat([model.effects(part, tokens)[0] for part in u.split(CHUNK)], 1)
+        # as a pass of one line: a line without a row of cells has E = 0
+        has = (data.offsets[block + 1] > data.offsets[block]).to(e.device)
+        e = e * has[:, None, None]
+        y = data.targets[block] * data.scale + data.centre - means.mean - centre
+        y = (y - means.kind_shift[data.real[block].long()]) / sd
+        keep = torch.isfinite(y)
+        x, y = e[keep].double(), y[keep].double()
+        xtx += x.T @ x
+        xty += x.T @ y
+        yty += float(y.square().sum())
+    # shortcut: one ridge value (1e-3 of the mean diagonal), no search
+    eye = torch.eye(model.width, dtype=torch.float64, device=u.device)
+    found = torch.linalg.solve(xtx + 1e-3 * xtx.diagonal().mean() * eye, xty)
+
+    def explained(w: Tensor) -> float:
+        return float(2 * w @ xty - w @ xtx @ w) / yty
+
+    own = model.geneeffect_head["residual"].weight[0].double()
+    shares = {"readout": explained(own), "ridge": explained(found)}
+    return found[None].float(), shares
+
+
 def has_cells(data: embedding.Data, lines: Sequence[int]) -> list[int]:
     """The lines of ``lines`` with a row of ``Data.cells``."""
     return [m for m in lines if data.offsets[m + 1] > data.offsets[m]]
@@ -597,10 +645,16 @@ def run(run_dirs: Sequence[Path], out: Path, device: str, bound: bool = False) -
             names = [
                 m for rows in sides.values() for m in rows if m in gene_effect.index
             ]
-            record["geneeffect"] = embedding.stage_one_metrics(
-                embedding.geneeffect_table(model, data, names, config),
-                gene_effect, base.definitions, sides,
-            )  # fmt: skip
+            for name in ("geneeffect", "geneeffect_ridge"):
+                if name == "geneeffect_ridge":
+                    # what a linear readout of E can hold (the control arm has none)
+                    weight, shares = ridge_readout(model, data)
+                    model.geneeffect_head["residual"].weight.data.copy_(weight)
+                    record["ridge_explained_on_fit"] = shares
+                record[name] = embedding.stage_one_metrics(
+                    embedding.geneeffect_table(model, data, names, config),
+                    gene_effect, base.definitions, sides,
+                )  # fmt: skip
         write_json(out / f"{run_dir.name}.json", record)
         log.info("%s: done", run_dir.name)
         del model, data, base, pairs

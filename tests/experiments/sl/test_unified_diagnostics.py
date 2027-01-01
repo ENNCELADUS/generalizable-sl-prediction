@@ -235,3 +235,25 @@ def test_the_terms_of_the_line_contrast_add_to_its_score_and_a_patch_moves_it():
         record["scores"]["effect_rest"]["metric"] == record["scores"]["model"]["metric"]
     )
     assert record["scores"]["static"]["metric"] == record["scores"]["model"]["metric"]
+
+
+def test_the_ridge_from_the_line_part_finds_a_planted_readout():
+    from src.experiments.sl import state_checks
+
+    config, data, model, _, _ = built("lc")
+    randomize(model)
+    readout, fit = model.geneeffect_head["residual"].weight, data.fit
+    planted = readout.detach().clone()
+    with_it = embedding.predict_dependency(model, data, fit, config)
+    readout.data.zero_()
+    without = embedding.predict_dependency(model, data, fit, config)
+    # targets whose residual is the planted term of the model's own pass
+    means = data.gene_means
+    zero = (
+        means.mean + means.residual_scale[0] + means.kind_shift[data.real[fit].long()]
+    )
+    data.targets[fit] = (zero - data.centre) / data.scale + (with_it - without).to(zero)
+    found, shares = state_checks.ridge_readout(model, data)
+    # below 1 by the ridge alone
+    assert torch.cosine_similarity(found, planted).item() > 0.99
+    assert shares["ridge"] > 0.99 and shares["readout"] == 0
