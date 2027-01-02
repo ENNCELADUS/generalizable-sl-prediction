@@ -120,6 +120,19 @@ pipeline, and statistical power, so two studies testing the same gene pair can a
 same cell line. We keep those discordant labels as reported and do not force a consensus or drop conflicting pairs.
 The primary ranking compares scores across screens of the same study in a line (Section 6.1). It does not compare scores across studies.
 
+In the focused Fielden screens, use GEMINI ≤ −1 for K562 and ≤ −0.5 for HeLa S3
+([Screen analysis](https://pmc.ncbi.nlm.nih.gov/articles/PMC12018271/#Sec15)).
+For Ito and Klingbeil, compute the GEMINI top decile separately on the scored constructs of each cell line.
+For Fong, preserve explicit S4 line hits when S3 lists an essential gene. For Ku, read qDMNT3B as DNMT3B
+before removing self-pairs. For Tang and Wong, use the calls in the SLKB deposit. The Tang supplement
+has a different gene panel. The Wong numeric fields alone do not reproduce the deposited calls.
+For Nebenführ, match the 457 source names in Supplement 2 to one-to-one human and mouse classes in
+[MGI](https://www.informatics.jax.org/downloads/reports/HOM_MouseHumanSequence.rpt)
+(SHA-256 `f824a9b19408052b1f02fc0869e858e51979f1c7b787ffa9085996ae78c424b3`).
+The [mapping](../../configs/benchmarks/sl_nebenfuehr_genes.csv) has 443 candidates.
+Accept a human name only if HGNC and DepMap agree on the Entrez ID. Leave other calls unresolved.
+The counts below describe the original split inventory.
+
 We took the sign convention of an SL effect from each study's text. When a study flagged a gene as lethal on its own,
 we left non-hit pairs involving that gene unresolved instead of calling them negatives.
 

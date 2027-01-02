@@ -1184,6 +1184,19 @@ The study is `outputs/sl/loss_search/v2_losses/`: `benchmark.json` (the labels' 
 `search/<study>.md` (every told trial), `trials/`, `selected.json`, `report/` and `logs/<run id>.<train|test>.log`.
 The runs are `outputs/sl/embedding/v2_losses_<arm>[_trial<NN>]_seed<N>/` with `best.pt` (with the LoRA).
 
+### Rebuild the SL labels
+
+Run this once from the repository root in a new output directory. Check the manifest, line membership,
+label counts and the source tables before replacing the active files in `data/sl_studies/benchmark_v2`.
+Keep the reviewed 2026-12-13 split. Start new runs with empty output directories.
+
+```bash
+.venv-tx1/bin/python -m src.data.builders.build_sl_study_benchmark \
+  --rules configs/benchmarks/sl_label_rules.csv --raw data \
+  --gene-effect data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv \
+  --hgnc data/sl_screens/raw/hgnc/hgnc_complete_set.txt --out data/sl_studies/rebuild
+```
+
 ### The default (SL protocol §26)
 
 Unified multitask Stack-Large LoRA (`unified_u1`) trains SL ranking (CM-MIS sampling and the within-study, within-line pairwise

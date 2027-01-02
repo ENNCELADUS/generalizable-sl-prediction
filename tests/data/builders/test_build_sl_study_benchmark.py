@@ -215,3 +215,106 @@ def test_trip13_uses_gene_calls_not_guide_counts(tmp_path):
     assert rows.gene_b.tolist() == ["A", "B", "C"]
     assert rows.label.tolist() == [1, 0, 0]
     assert rows.score.isna().all()
+
+
+def test_fielden_focused_uses_the_published_line_thresholds(tmp_path, monkeypatch):
+    from src.data.builders.sl_study_readers import anchor_a_to_l as reader
+
+    sheet = pd.DataFrame(
+        {
+            "gene_combination": ["ABL1;CCNH", "A;B", "B;C"],
+            "K562_GEMINI_score_sens": [-1.377743, -1.0, -0.75],
+            "Hela_GEMINI_score_sens": [-0.831572, -0.5, -0.49],
+        }
+    )
+    monkeypatch.setattr(reader, "_sheet", lambda *args: sheet)
+    rows = reader.read_Fielden2025_focused(tmp_path)
+    assert rows.groupby("line").label.agg(list).to_dict() == {
+        "K562": [1, 1, 0],
+        "HeLa S3": [1, 1, 0],
+    }
+
+
+def test_ku_corrects_query_spelling_before_excluding_self_pairs(tmp_path, monkeypatch):
+    from src.data.builders.sl_study_readers import combinatorial as c
+
+    sheet = pd.DataFrame(
+        {
+            "gene": ["DNMT3B", "NCL"],
+            "qDMNT3B": [-3.0, -3.0],
+            **{f"qG{i}": [0.0, 0.0] for i in range(10)},
+        }
+    )
+    monkeypatch.setattr(c, "_sheet", lambda *args: sheet)
+    monkeypatch.setattr(c, "_f", lambda *args: None)
+    pos = c.read_Ku2020_emap(tmp_path).query("label == 1")
+    assert pos[["gene_a", "gene_b"]].values.tolist() == [["DNMT3B", "NCL"]]
+
+
+def test_fong_keeps_explicit_line_hits_on_essential_genes(tmp_path, monkeypatch):
+    from src.data.builders.sl_study_readers import combinatorial as c
+
+    scores = pd.DataFrame(
+        dict(
+            target_a_id=["AAVS", "E", "E"],
+            target_b_id=["X", "P", "Q"],
+            L=[0.0, 1.0, 1.0],
+        )
+    )
+    tables = {
+        "cell-line-scores": scores,
+        "cell-line-fdrs": scores,
+        "S3": pd.DataFrame({"Essential genes": ["E"], "Context": ["L"]}),
+        "S4": pd.DataFrame({"Gene A": ["P"], "Gene B": ["E"], "context": ["L"]}),
+    }
+    monkeypatch.setattr(c, "_sheet", lambda path, name, **kw: tables[name])
+    monkeypatch.setattr(c, "_f", lambda *args: None)
+    monkeypatch.setattr(c, "FONG_LINEAGE", {"L": "lung"})
+    rows = c.read_Fong2024(tmp_path).set_index("gene_b")
+    assert rows.loc["P", "label"] == 1
+    assert pd.isna(rows.loc["Q", "label"])
+
+
+def test_nebenfuehr_requires_source_and_both_human_ids(tmp_path, monkeypatch):
+    study = "Nebenfuehr2026"
+
+    def source(raw):
+        sample = reader(raw).iloc[:3].copy()
+        return sample.assign(
+            study_id=study,
+            list_id="screen",
+            line="eHAP",
+            gene_a="Trp53",
+            gene_b=["Abl1", "C", "D"],
+        )
+
+    monkeypatch.setitem(builder.READERS, study, source)
+    (tmp_path / "rules.csv").write_text(
+        "study_id,reader,design,condition,status,lines\nNebenfuehr2026,Nebenfuehr2026,combinatorial,genetic,ready,eHAP\n"
+    )
+    (tmp_path / "sl_nebenfuehr_genes.csv").write_text(
+        "source,human,entrez,mgi_class\nTrp53,TP53,1,1\nAbl1,ABL1,2,2\nC,C,3,3\n"
+    )
+    monkeypatch.setattr(
+        pd,
+        "read_excel",
+        lambda *a, **k: pd.DataFrame({"gene": ["Trp53", "Abl1", "C", "D"]}),
+    )
+    (tmp_path / "ge.csv").write_text("Model,TP53 (1),ABL1 (2),C (4),D (5)\n")
+    (tmp_path / "hgnc.txt").write_text(
+        "symbol\tprev_symbol\talias_symbol\tentrez_id\nTP53\t\t\t1\nABL1\t\t\t2\nC\t\t\t3\nD\t\t\t5\n"
+    )
+    out = tmp_path / "bench"
+    builder.build(
+        tmp_path / "rules.csv",
+        tmp_path,
+        tmp_path / "ge.csv",
+        tmp_path / "hgnc.txt",
+        out,
+        identities(tmp_path / "ids.csv", "Nebenfuehr2026:eHAP"),
+    )
+    rows = pd.read_parquet(out / "labels.parquet")
+    assert rows.dropna(subset=["label"])[["gene_a", "gene_b"]].values.tolist() == [
+        ["ABL1", "TP53"]
+    ]
+    assert rows.label.isna().sum() == 2

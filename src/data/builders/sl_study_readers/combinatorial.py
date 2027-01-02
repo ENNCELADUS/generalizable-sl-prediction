@@ -157,9 +157,8 @@ def read_Fong2024(raw):
         p25 = np.nanpercentile(sc.loc[aavs, L], 2.5)  # pi_ab < Percentile2.5(pi_AAVS)
         score, fdr = sc.loc[keep, L].values, fd.loc[keep, L].values
         line_calls = set(calls.loc[calls.context == L, "k"])
-        pos = ((score < p25) & (fdr < 0.1)) | np.isin(
-            k_all[keep.values], list(line_calls)
-        )
+        published = np.isin(k_all[keep.values], list(line_calls))
+        pos = ((score < p25) & (fdr < 0.1)) | published
         ctx = {
             L,
             "Pan-cancer",
@@ -171,7 +170,7 @@ def read_Fong2024(raw):
             sc.loc[keep, "target_b_id"].astype(str).values,
         )
         unl = np.where(
-            np.isin(a, list(ess_l)) | np.isin(b, list(ess_l)),
+            ~published & (np.isin(a, list(ess_l)) | np.isin(b, list(ess_l))),
             "single_gene_essential_S3",
             "",
         )
@@ -362,7 +361,8 @@ def read_Ku2020_emap(raw):
     long = d.melt(
         id_vars="gene", value_vars=q, var_name="query", value_name="z"
     ).dropna(subset=["z"])
-    long["query"] = long["query"].str[1:]
+    # The EMAP query header transposes N and M. The array names the same gene DNMT3B.
+    long["query"] = long["query"].str[1:].replace({"DMNT3B": "DNMT3B"})
     long = long[long["query"] != long["gene"].astype(str)]
     dup = long.duplicated(["gene", "query"], keep=False).values
     return _out(

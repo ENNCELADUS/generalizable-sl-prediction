@@ -18,21 +18,32 @@ def test_kebabci_rule_needs_top_decile_gemini_and_low_lfc() -> None:
     gemini = pd.Series([float(value) for value in range(10)])
     lfc = pd.Series([-1.0] * 9 + [-1.0])
     lfc[8] = 0.0
-    label, cut = kebabci_labels(gemini, lfc, -0.51)
-    assert cut == pytest.approx(8.1)
+    label, cut = kebabci_labels(gemini, lfc, -0.51, pd.Series(["A"] * 10))
+    assert cut["A"] == pytest.approx(8.1)
     assert label.tolist() == [0] * 9 + [1]
 
 
 def test_kebabci_rule_leaves_rows_without_lfc_unlabelled() -> None:
     gemini = pd.Series([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0])
     lfc = pd.Series([-1.0] * 9 + [float("nan")])
-    label, _ = kebabci_labels(gemini, lfc, -0.51)
+    label, _ = kebabci_labels(gemini, lfc, -0.51, pd.Series(["A"] * 10))
     assert label.isna().tolist() == [False] * 9 + [True]
 
 
 def test_kebabci_rule_rejects_unscored_rows() -> None:
     with pytest.raises(ValueError, match="scored rows"):
-        kebabci_labels(pd.Series([1.0, float("nan")]), pd.Series([0.0, 0.0]), -0.5)
+        kebabci_labels(
+            pd.Series([1.0, float("nan")]),
+            pd.Series([0.0, 0.0]),
+            -0.5,
+            pd.Series(["A", "A"]),
+        )
+
+
+def test_gemini_cut_is_local_to_the_screen():
+    scores = pd.Series([1.0, 2.0, 100.0, 200.0])
+    labels, _ = kebabci_labels(scores, -scores, -0.5, pd.Series(["A", "A", "B", "B"]))
+    assert labels.tolist() == [0, 1, 0, 1]
 
 
 def _mapper() -> object:
@@ -63,7 +74,8 @@ def test_genes_take_their_geneeffect_symbol_when_hgnc_has_renamed_them() -> None
             "alias_symbol": [None, None],
         }
     )
-    name = geneeffect_namer(symbol_mapper(hgnc), {"FAM83A", "MAP3K10"})
+    name = geneeffect_namer(symbol_mapper(hgnc), {"FAM83A", "MAP3K10", "C9ORF72"})
+    assert name("C9orf72") == "C9ORF72"
     assert name("FAM83A") == "FAM83A"  # DepMap 26Q1 still uses the old symbol
     assert name("SACK1A") == "FAM83A"
     assert name("KIAA1804") == "MAP3K21"  # outside GeneEffect: current HGNC symbol

@@ -69,17 +69,17 @@ def _sorted_pair(a: str, b: str) -> tuple[str, str]:
 
 
 def kebabci_labels(
-    gemini: pd.Series, lfc: pd.Series, lfc_threshold: float
-) -> tuple[pd.Series, float]:
+    gemini: pd.Series, lfc: pd.Series, lfc_threshold: float, lines: pd.Series
+) -> tuple[pd.Series, dict[str, float]]:
     """Kebabci's rule over one screen's scored rows: label 1 when GEMINI is at or above
     the screen's 90th percentile and LFC is below ``lfc_threshold``. A row without an
     LFC cannot be called and stays unlabelled (NA)."""
     if gemini.isna().any():
         raise ValueError("kebabci_labels takes scored rows only")
-    cut = float(np.quantile(gemini.to_numpy(), GEMINI_QUANTILE))
-    called = (gemini >= cut) & (lfc < lfc_threshold)
+    cuts = gemini.groupby(lines).quantile(GEMINI_QUANTILE)
+    called = (gemini >= lines.map(cuts)) & (lfc < lfc_threshold)
     label = called.astype("Int8").where(lfc.notna(), pd.NA)
-    return label, cut
+    return label, cuts.to_dict()
 
 
 def read_ito(path: Path) -> pd.DataFrame:
@@ -121,7 +121,7 @@ def read_ito(path: Path) -> pd.DataFrame:
     long[["screen_gene_a", "screen_gene_b"]] = long["pair"].str.split(";", expand=True)
     long["n_constructs"] = 1
     long["label"], cut = kebabci_labels(
-        long["gemini"], long["lfc"], LFC_THRESHOLD["ito_2021"]
+        long["gemini"], long["lfc"], LFC_THRESHOLD["ito_2021"], long["screen_line"]
     )
     long.attrs["gemini_cut"] = cut
     return long.drop(columns="pair")
@@ -171,7 +171,10 @@ def read_klingbeil(gemini_path: Path, lfc_path: Path, fdr_path: Path) -> pd.Data
         rows.append(frame.loc[frame["gemini"].notna()])
     long = pd.concat(rows, ignore_index=True)
     long["label"], cut = kebabci_labels(
-        long["gemini"], long["lfc"], LFC_THRESHOLD["klingbeil_2024"]
+        long["gemini"],
+        long["lfc"],
+        LFC_THRESHOLD["klingbeil_2024"],
+        long["screen_line"],
     )
     genes = long["construct"].str.split(";", expand=True)
     long["screen_gene_a"] = genes[0].str.split(":").str[0]
@@ -314,8 +317,11 @@ def geneeffect_namer(
     def name(symbol: str) -> str:
         if symbol in stage_one:
             return symbol
-        hits = by_current.get(current(symbol), set())
-        return next(iter(hits)) if len(hits) == 1 else current(symbol)
+        approved = current(symbol)
+        if approved.upper() in stage_one:
+            return approved.upper()
+        hits = by_current.get(approved, set())
+        return next(iter(hits)) if len(hits) == 1 else approved
 
     return name
 

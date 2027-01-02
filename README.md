@@ -26,6 +26,10 @@ uv sync --locked                                          # Python 3.11–3.12
 .venv/bin/ruff format --check .
 ```
 
+The current label builder uses the published line thresholds for Fielden, preserves explicit Fong line hits and
+uses the GEMINI top decile of each line separately for Ito and Klingbeil. It checks gene names before it removes
+self-pairs. Keep the 2026-12-13 line split fixed. Do not mix the earlier scores below with a new label build.
+
 The SL loader test builds small input files on the CPU. It checks that each line contributes once to the fit scale, including bulk-only lines with both SL and GeneEffect labels. The config tests load each SL YAML file. The benchmark loader rejects extra scores without a report name.
 
 The [commit hook](.pre-commit-config.yaml) fixes lint, sorts imports and formats staged

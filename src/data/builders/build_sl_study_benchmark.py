@@ -47,7 +47,12 @@ def line_map(rules: pd.DataFrame) -> dict[tuple[str, str], str]:
 def merge_constructs(rows: pd.DataFrame) -> pd.DataFrame:
     """One row per (list, gene_a, gene_b)."""
     keys = ["list_id", "gene_a", "gene_b"]
-    grouped = rows.groupby(keys, sort=False)
+    # Only repeated pairs need construct aggregation. Keep the original row order.
+    repeated = rows.duplicated(keys, keep=False)
+    single = rows.loc[~repeated].assign(n_constructs=1)
+    if not repeated.any():
+        return single.reset_index(drop=True)
+    grouped = rows.loc[repeated].groupby(keys, sort=False)
     label = grouped["label"].agg(
         lambda x: 1 if (x == 1).any() else (0 if x.notna().all() else pd.NA)
     )
@@ -64,7 +69,9 @@ def merge_constructs(rows: pd.DataFrame) -> pd.DataFrame:
         n_constructs=grouped.size(),
     )
     merged.loc[merged["label"].notna(), "unlabelled_reason"] = ""
-    return merged.reset_index()
+    merged = merged.reset_index()
+    merged.index = rows.loc[repeated].drop_duplicates(keys).index
+    return pd.concat([single, merged]).sort_index().reset_index(drop=True)
 
 
 def drop_supplement_pairs(rows: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -95,16 +102,9 @@ def build(
     missing = sorted(set(ready["reader"]) - set(READERS))
     if missing:
         raise KeyError(f"ready rules without a reader: {missing}")
-    geneeffect = {
-        depmap_symbol(column)
-        for column in pd.read_csv(gene_effect, nrows=0).columns[1:]
-    }
-    hgnc = pd.read_csv(
-        hgnc_path,
-        sep="\t",
-        usecols=["symbol", "prev_symbol", "alias_symbol"],
-        dtype=str,
-    )
+    columns = pd.read_csv(gene_effect, nrows=0).columns[1:]
+    geneeffect = {depmap_symbol(c): c.rsplit("(", 1)[1][:-1] for c in columns}
+    hgnc = pd.read_csv(hgnc_path, sep="\t", dtype=str)
     name = geneeffect_namer(symbol_mapper(hgnc), geneeffect)
     lines = line_map(ready)
     spellings = identity_spellings(read_line_identities(identities))
@@ -127,8 +127,39 @@ def build(
         raise ValueError(f"identity spellings no reader returns: {unused}")
     rows["model_id"] = [lines.get(key, "") for key in keys]
     rows["screen_gene_a"], rows["screen_gene_b"] = rows["gene_a"], rows["gene_b"]
-    rows["gene_a"] = rows["gene_a"].map(name)
-    rows["gene_b"] = rows["gene_b"].map(name)
+    neb = rows["study_id"].eq("Nebenfuehr2026")
+    if neb.any():
+        mapping = pd.read_csv(
+            rules_path.with_name("sl_nebenfuehr_genes.csv"), dtype=str
+        )
+        source = raw / "sl_studies/raw/Nebenfuehr2026/NIHMS2142944-supplement-2.xlsx"
+        targets = pd.read_excel(source, usecols=["gene"])["gene"]
+        if not mapping.source.isin(targets).all() or not mapping.entrez.is_unique:
+            raise ValueError("Nebenfuehr: inconsistent source targets or human IDs")
+        # Match the one-to-one MGI class to the human records in both releases.
+        verified = mapping.merge(
+            hgnc,
+            left_on=["human", "entrez"],
+            right_on=["symbol", "entrez_id"],
+            validate="1:1",
+        )
+        verified = verified[
+            verified.human.str.upper().map(geneeffect).eq(verified.entrez)
+        ]
+        human = verified.set_index("source", verify_integrity=True).human.str.upper()
+        for gene in ("gene_a", "gene_b"):
+            mapped = rows.loc[neb, gene].map(human)
+            missing = mapped[mapped.isna()].index
+            rows.loc[missing, "label"] = pd.NA
+            rows.loc[missing, "unlabelled_reason"] = "unresolved human symbol"
+            rows.loc[neb, gene] = mapped.fillna(rows.loc[neb, gene])
+    # A composite anchor identifies one experimental background and one label.
+    for gene in ("gene_a", "gene_b"):
+        names = {
+            g: ";".join(name(s.strip()) for s in g.split(";"))
+            for g in rows[gene].unique()
+        }
+        rows.loc[~neb, gene] = rows.loc[~neb, gene].map(names)
     pair = rows["design"] == "combinatorial"
     swap = pair & (rows["gene_a"] > rows["gene_b"])
     rows.loc[swap, ["gene_a", "gene_b"]] = rows.loc[
@@ -137,7 +168,13 @@ def build(
     rows.loc[swap, ["screen_gene_a", "screen_gene_b"]] = rows.loc[
         swap, ["screen_gene_b", "screen_gene_a"]
     ].to_numpy()
-    rows = rows[rows["gene_a"] != rows["gene_b"]]
+    self_pair = rows["gene_a"] == rows["gene_b"]
+    for anchor in rows.loc[rows["design"] == "anchor", "gene_a"].unique():
+        if ";" in anchor:
+            self_pair |= rows["gene_a"].eq(anchor) & rows["gene_b"].isin(
+                anchor.split(";")
+            )
+    rows = rows[~self_pair]
     rows, dropped = drop_supplement_pairs(merge_constructs(rows))
     lists = (
         rows.groupby(

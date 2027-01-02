@@ -795,12 +795,12 @@ def read_Fielden2025_RPE1(raw: Path) -> pd.DataFrame:
     )
 
 
-# The focused screens: the RPE-1 cut, the authors' SL call, on each line's score
+# Fielden et al., Methods, Screen analysis. The focused lines have different cuts.
 _FIELDEN_FOCUSED = {
-    "K562": "K562_GEMINI_score_sens",
-    "HeLa S3": "Hela_GEMINI_score_sens",
+    "K562": ("K562_GEMINI_score_sens", -1.0),
+    "HeLa S3": ("Hela_GEMINI_score_sens", -0.5),
 }
-_rule("read_Fielden2025_focused", "`score` <= -1", "`score` > -1")
+_rule("read_Fielden2025_focused", "`score` <= cut", "`score` > cut")
 
 
 def read_Fielden2025_focused(raw: Path) -> pd.DataFrame:
@@ -808,11 +808,15 @@ def read_Fielden2025_focused(raw: Path) -> pd.DataFrame:
         raw / "sl_studies/raw/Fielden2025/41586_2025_8815_MOESM6_ESM.xlsx",
         "240522_Gemini_scores_all_cell_l",
     )
-    _need(d, ["gene_combination", *_FIELDEN_FOCUSED.values()], "Fielden2025 MOESM6")
+    _need(
+        d,
+        ["gene_combination", *(col for col, _ in _FIELDEN_FOCUSED.values())],
+        "Fielden2025 MOESM6",
+    )
     d = _pairs(d, "gene_combination")
     frames = [
         _label(
-            _num(d.assign(score=d[column]), ["score"]),
+            _num(d.assign(score=d[column], cut=cut), ["score"]),
             "read_Fielden2025_focused",
             "Fielden2025",
             f"Fielden2025|{line}",
@@ -825,7 +829,7 @@ def read_Fielden2025_focused(raw: Path) -> pd.DataFrame:
             None,
             gene_a_col="gene_a",
         )
-        for line, column in _FIELDEN_FOCUSED.items()
+        for line, (column, cut) in _FIELDEN_FOCUSED.items()
     ]
     return pd.concat(frames, ignore_index=True)
 
