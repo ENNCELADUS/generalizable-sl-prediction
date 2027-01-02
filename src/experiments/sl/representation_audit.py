@@ -478,7 +478,7 @@ def sl_score_gradient_rows(
             if not len(mine):
                 continue
             at = rng.choice(mine, min(per_line, len(mine)), replace=False)
-            u = model.gene_vectors()
+            u = pairs.vectors(model.gene_vectors())
             tokens = one_line(model, data, line, None, None)
             features = line_features(model, data, u, tokens, model_config)
             taps.clear()
@@ -545,7 +545,10 @@ def write_inputs(
         **{name: vectors.float().cpu().numpy()
            for name, (vectors, _) in data.sources.items()},
     )  # fmt: skip
-    keep = training_rows(data.rows) & (data.rows["a"].to_numpy() >= 0)
+    keep = (
+        training_rows(data.rows)
+        & data.rows["a"].between(0, len(data.genes) - 1).to_numpy()
+    )
     keep &= data.rows["label"].notna().to_numpy()
     row_at = {p: i for i, p in enumerate(at)}
     rows = data.rows.loc[keep, [*LIST_KEYS, "label", "line", "a", "b"]]

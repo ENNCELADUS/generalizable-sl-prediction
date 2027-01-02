@@ -104,12 +104,17 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from src.data.cm_mis import make_cm_mis_loader
-from src.data.io import jsonable, read_json, replace_with, write_json
+from src.data.io import jsonable, read_json, replace_with, write_json, write_parquet
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import assert_bound, bind, git_revision
 from src.experiments.sl import embedding, unified_response
-from src.experiments.sl.benchmark_baselines import METRICS, sl_metrics
-from src.experiments.sl.conditional import KEYS, write_scores
+from src.experiments.sl.benchmark_baselines import (
+    LIST_KEYS,
+    METRICS,
+    sl_metrics,
+    study_lists,
+)
+from src.experiments.sl.conditional import KEYS, training_rows, write_scores
 from src.experiments.sl.embedding import SCORER, SELECT
 from src.experiments.sl.representation_audit import spectrum_stats
 from src.experiments.sl.tracking import Tracker
@@ -1141,6 +1146,39 @@ def representation(
     return out
 
 
+@embedding.scoring
+def pooled_scores(model, data, pairs, scores):
+    """Subtract a fixed training panel's mean logit in each held context.
+
+    For an anchor, keep the anchor and use the panel's partners. No held
+    candidates contribute to the reference score.
+    """
+    rows = data.rows
+    fit = training_rows(study_lists(rows))
+    eligible = rows.loc[fit & rows.design.eq("combinatorial"), ["a", "b"]]
+    panel = eligible.drop_duplicates().sort_values(["a", "b"])
+    if panel.empty:
+        raise ValueError("No training pairs for the pooled score reference")
+    panel = panel.sample(n=min(1024, len(panel)), random_state=0)
+    a, b = torch.as_tensor(panel.to_numpy().T.copy(), device=data.device)
+    u = pairs.vectors(model.gene_vectors())
+    adjusted = scores.copy()
+    # The score key does not include condition. Shift all copies before deduplication.
+    held = rows.loc[rows.split.ne("train")]
+    for line, part in held.groupby("line"):
+        tokens = embedding.one_line(model, data, int(line), None, None)
+        groups = part.a.where(part.design.eq("anchor"), -1)
+        for anchor, group in part.groupby(groups):
+            left = a if anchor == -1 else torch.full_like(a, int(anchor))
+            flag = torch.full_like(a, anchor == -1, dtype=torch.bool)
+            # Only the head sets the offset. Keep optional pair-channel terms intact.
+            reference = model.head_score(
+                u[left], u[b], flag, tokens, tokens.of(left), tokens.of(b)
+            )
+            adjusted[group.index] -= float(reference.double().mean())
+    return embedding.finite_scores(adjusted, rows.model_id.to_numpy(), "pooled score")
+
+
 def evaluate(
     model: UnifiedModel,
     data: embedding.Data,
@@ -1189,7 +1227,11 @@ def evaluate(
             )
         finally:
             model.no_pair_term = False
-    write_scores(run_dir, rows[KEYS], {SCORER: scores})
+    write_parquet(
+        run_dir / "rows.parquet", rows[[*LIST_KEYS, "gene_a", "gene_b", "label"]]
+    )
+    matched = rows[KEYS].assign(pooled_score=pooled_scores(model, data, pairs, scores))
+    write_scores(run_dir, matched, {SCORER: scores})
     write_scores(run_dir, rows[KEYS], embedding.controls_named(controls))
     operator = operator_stats(model, scores)
     if operator is not None:
@@ -1201,7 +1243,7 @@ def evaluate(
         write_scores(
             run_dir, rows[KEYS], embedding.controls_named({"lethality": lethality})
         )
-        u = model.gene_vectors().ne(0).any(dim=1)
+        u = pairs.vectors(model.gene_vectors()).ne(0).any(dim=1)
         without = ~(u[pairs.a] & u[pairs.b]).cpu().numpy()
         operator |= {
             "lethality": sl_metrics(rows, lethality, top_k, measured),
@@ -1310,7 +1352,11 @@ def run_files(run_dir: Path) -> list[Path]:
     """The files of a finished run that a later reading needs."""
     files = [run_dir / name for name in ("best.pt", "resume.pt", "states/initial.pt")]
     files += sorted((run_dir / "scores").glob("*.parquet"))
-    return files + [p for p in [run_dir / "predictions.parquet"] if p.exists()]
+    return (
+        files
+        + [run_dir / "rows.parquet"]
+        + [p for p in [run_dir / "predictions.parquet"] if p.exists()]
+    )
 
 
 def verify(run_dir: Path, config: Mapping[str, Any]) -> None:

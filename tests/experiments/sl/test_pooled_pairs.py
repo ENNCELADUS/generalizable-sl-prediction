@@ -17,6 +17,10 @@ def test_pools_retain_line_and_screen_observations(tmp_path):
         [
             ("train", "a", "A", "B", "x", 1),
             ("train", "b", "B", "C", "x", 0),
+            ("train", "a", "B", "C", "x", 0),
+            ("train", "b", "B", "C", "other", 1),
+            ("train", "b", "A", "C", "other", 0),
+            ("train", "c", "A", "C", "x", 1),
             ("test", "a", "A", "B", "y", 1),
             ("test", "b", "B", "A", "y", 0),
             ("test", "b", "A", "C", "y", 1),
@@ -28,7 +32,9 @@ def test_pools_retain_line_and_screen_observations(tmp_path):
     )
     rows["condition"] = "genetic"
     rows["design"] = "combinatorial"
-    rows["list_id"] = rows.model_id
+    rows["list_id"] = rows.model_id + rows.label.astype(str)
+    rows.loc[rows.model_id.ne("x"), "list_id"] = rows.model_id
+    rows.loc[rows.model_id.eq("other"), "condition"] = "treatment"
     h = benchmark(rows)
     assert h.study_seen.tolist() == [True, False, False, False, False, False]
     assert h.study_new.tolist() == [False, True, True, True, True, False]

@@ -85,6 +85,8 @@ def test_pair_identity_falls_back_to_the_studys_rate():
     rate = pair_identity(training, held)
     assert rate[:3] == pytest.approx([1.0, 0.5, 0.0])
     assert rate[3] == pytest.approx(3 / 6)  # (G2, G3) never seen in training
+    unseen = held.assign(study_id="unobserved")
+    np.testing.assert_allclose(pair_identity(training, unseen), 0.5)
 
 
 def test_a_drug_anchor_list_is_ranked_by_gene_b():
@@ -842,3 +844,11 @@ def test_the_objective_configs_load_and_name_three_seeds_of_each_arm():
     assert len(report) == 6 and all(len(seeds) == 3 for seeds in report.values())
     full = late_fusion.load_config(root / "late_fusion_soft_target_full.yaml")["runs"]
     assert len(full) == 11 and all(len(seeds) == 3 for seeds in full.values())
+
+
+def test_each_component_of_a_genetic_anchor_needs_a_vector():
+    r = labels().iloc[:3].assign(design="anchor", gene_a=["G0;G3", "G0;X", "X"])
+    split = FixedSplit(train=("T0",), val=(), test=(), unlabeled_train=())
+    kept, counts = benchmark_rows(r, split, set(GENES))
+    assert kept.gene_a.tolist() == ["G0;G3"]
+    assert counts["rows_gene_without_score"] == 2

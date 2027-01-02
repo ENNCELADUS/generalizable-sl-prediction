@@ -533,16 +533,27 @@ def benchmark_rows(
     extra_train: Sequence[str] = (),
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Labelled rows of split lines whose genes every scorer can read: both genes of a
-    pair, gene B of an anchor list (its anchor may be a drug). ``extra_train``: lines
-    outside the split's three sides whose rows are training rows (the bulk-RNA
+    pair and every component of a genetic anchor. A drug needs no vector.
+    ``extra_train``: lines outside the split with training rows (the bulk-RNA
     training lines of SL protocol §5)."""
     side = {m: "train" for m in extra_train}
     side |= {m: s for s in SIDES for m in getattr(split, s)}
     labelled = labels[labels["label"].notna()]
     in_split = labelled["model_id"].isin(side)
+    anchors = labelled.loc[labelled["design"] == "anchor", "gene_a"].unique()
+    supported = {
+        a for a in anchors if a.startswith("drug:") or set(a.split(";")) <= genes
+    }
     known = labelled["gene_b"].isin(genes) & (
-        (labelled["design"] == "anchor") | labelled["gene_a"].isin(genes)
+        labelled["gene_a"].isin(genes)
+        | (labelled["design"].eq("anchor") & labelled["gene_a"].isin(supported))
     )
+    if "condition" in labelled:
+        known |= (
+            labelled["design"].eq("anchor")
+            & labelled["condition"].ne(HEADLINE)
+            & labelled["gene_b"].isin(genes)
+        )
     rows = labelled[in_split & known].assign(
         split=lambda r: r["model_id"].map(side), label=lambda r: r["label"].astype(int)
     )
@@ -563,10 +574,13 @@ def training_rate(training: pd.DataFrame, rows: pd.DataFrame) -> np.ndarray:
 
 def pair_identity(training: pd.DataFrame, rows: pd.DataFrame) -> np.ndarray:
     """The pair's hit rate over the same study's training lines; a pair never
-    labelled there scores the study's training hit rate, so it ties."""
+    labelled there ties at the study rate. A new study ties at the training rate."""
+    if training.empty:
+        raise ValueError("Pair identity needs SL training rows")
     fill = training.groupby("study_id")["label"].mean()
-    scored = training_rate(training, rows)
-    return np.where(np.isnan(scored), rows["study_id"].map(fill).to_numpy(), scored)
+    scores = training_rate(training, rows)
+    tied = rows["study_id"].map(fill).fillna(training["label"].mean())
+    return np.where(np.isnan(scores), tied.to_numpy(), scores)
 
 
 def training_calls(training: pd.DataFrame, rows: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -1000,7 +1014,9 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         labelled = set(labels.loc[labels["label"].notna(), "model_id"])
         bulk = bulk_only_lines(Path(config["split"]), split, labelled)
     rows, dropped = benchmark_rows(labels, split, genes, bulk)
-    training = rows[rows["split"] == "train"].reset_index(drop=True)
+    from src.experiments.sl.conditional import training_rows
+
+    training = rows[training_rows(study_lists(rows))].reset_index(drop=True)
     held = rows[rows["split"].isin(["val", "test"])].reset_index(drop=True)
     tables = {n: pd.read_parquet(p) for n, p in config["extra_scores"].items()}
 

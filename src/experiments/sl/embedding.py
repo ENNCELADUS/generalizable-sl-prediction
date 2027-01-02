@@ -1042,6 +1042,7 @@ class Data:
     live: LiveCells | None = None
     tracker: Tracker | None = None
     gene_means: GeneMeans | None = None
+    anchors: tuple[tuple[int, ...], ...] = ()
 
     @property
     def device(self) -> torch.device:
@@ -1922,6 +1923,14 @@ class PairRows:
     percentile: Tensor | None = None
     screen: Tensor | None = None
     cm_mis: HierarchicalRankingDataset | None = None
+    anchors: tuple[tuple[int, ...], ...] = ()
+
+    def vectors(self, u: Tensor) -> Tensor:
+        """Insert one differentiable mean per composite before the missing-gene row."""
+        if not self.anchors:
+            return u
+        means = [u[list(members)].mean(0, keepdim=True) for members in self.anchors]
+        return torch.cat([u[:-1], *means, u[-1:]])
 
 
 def cm_mis_screens(
@@ -2092,6 +2101,7 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
         percentile=percentile,
         screen=screen_code,
         cm_mis=cm_mis,
+        anchors=data.anchors,
     )
 
 
@@ -2261,7 +2271,7 @@ def pair_loss(
     each line's loss is ``score_loss``. Without mining, ``visits`` gets one record of
     each visit of a line (``visit_record``)."""
     cells, train = config["cells"], config["stage_two"]
-    u = model.gene_vectors()
+    u = pairs.vectors(model.gene_vectors())
     target = pairs.label if pairs.target is None else pairs.target
 
     def score(at: Tensor, tokens: Line) -> Tensor:
@@ -2338,7 +2348,7 @@ def cm_mis_loss(
     weighted by ``batch.mis_weights``). ``read``: what the model reads of each line
     of the batch, in the place of ``one_line``."""
     cells = config["cells"]
-    u = model.gene_vectors()
+    u = pairs.vectors(model.gene_vectors())
     at = torch.cat([batch.unique_pos_ids, batch.neg_ids]).to(data.device)
     line = pairs.line[at]
     parts, order = [], []
@@ -2537,7 +2547,7 @@ def pair_scores(
 ) -> np.ndarray:
     """The SL logit of each row position in ``rows``, with every cell of its line;
     ``tokens_of`` gives a line other tokens than its own (``basal_input_controls``)."""
-    u = model.gene_vectors()
+    u = pairs.vectors(model.gene_vectors())
     chunk = int(config["eval"]["rows_per_chunk"])
     at = torch.tensor(rows, device=data.device)
     out = torch.empty(len(at))
@@ -2557,7 +2567,6 @@ def pair_scores(
             ).cpu()
     lines = np.asarray(data.lines)[line_of.cpu().numpy()]
     return finite_scores(out.numpy().astype(np.float64), lines, "the SL score")
-    return out.numpy().astype(np.float64)
 
 
 def other_lines(data: Data, config: Mapping[str, Any]) -> list[dict[int, int]]:
@@ -3044,7 +3053,8 @@ def line_term_scores(
     and gene-in-line features stand in for ``line`` in ``f`` and ``D``; ``R`` does
     not change with it. The mean over ``R`` depends on the pair alone, so each
     distinct pair gets it once."""
-    u, line_u = model.gene_vectors(), model.line_vectors()
+    u = pairs.vectors(model.gene_vectors())
+    line_u = pairs.vectors(model.line_vectors())
     chunk = int(config["eval"]["rows_per_chunk"])
     at = torch.tensor(rows, device=data.device)
     unique, inverse = torch.unique(
@@ -3096,7 +3106,8 @@ def line_term_loss(
     ``cross_line_loss``. ``f`` gets the gradient only with ``train_f``."""
     cells = config["cells"]
     per_line, dropout = int(cells["per_step"]), float(cells["dropout"])
-    u, line_u = model.gene_vectors(), model.line_vectors()
+    u = pairs.vectors(model.gene_vectors())
+    line_u = pairs.vectors(model.line_vectors())
     lines = sorted(pairs.draws)
     drawn = torch.randint(
         len(lines), (int(config["line_term"]["reference_lines"]),), generator=generator
@@ -4140,6 +4151,14 @@ def load_data(
         knowledge = read_context_input(
             Path(spec["table"]), lines, fit, spec["components"]
         )
+    gene_at = {g: i for i, g in enumerate(genes)}
+    composites = sorted(
+        g
+        for g in rows.loc[rows.design.eq("anchor"), "gene_a"].unique()
+        if ";" in g and set(g.split(";")) <= gene_at.keys()
+    )
+    anchors = tuple(tuple(gene_at[g] for g in a.split(";")) for a in composites)
+    gene_at.update({a: len(genes) + i for i, a in enumerate(composites)})
     pairs = wide = None
     if config["model"]["pair_features"] is not None:
         wide = read_in_line(
@@ -4151,7 +4170,7 @@ def load_data(
     ):
         pairs = {
             name: torch.from_numpy(table).to(device)
-            for name, table in pair_index(genes, base.reference).items()
+            for name, table in pair_index([*genes, *composites], base.reference).items()
         }
     pair_channels: dict[str, np.ndarray] = {}
     channel_missing: set[int] = set()
@@ -4178,7 +4197,17 @@ def load_data(
                 "width": int(values.shape[2]),
                 "lines_without_value": without_here,
             }
-    gene_at = {g: i for i, g in enumerate(genes)}
+    if anchors:
+
+        def extend(values):
+            extra = [values[:, list(group)].mean(1, keepdims=True) for group in anchors]
+            return np.concatenate([values[:, :-1], *extra, values[:, -1:]], axis=1)
+
+        for tables in (in_line, gene_context_inputs):
+            for key, values in tables.items():
+                tables[key] = extend(values)
+        if wide is not None:
+            wide = extend(wide)
     rows = rows.assign(
         line=rows["model_id"].map(position),
         a=[gene_at.get(g, -1) for g in rows["gene_a"]],
@@ -4195,6 +4224,7 @@ def load_data(
             )
         )
     data = Data(
+        anchors=anchors,
         genes=genes,
         lines=lines,
         expression=torch.tensor(expression.to_numpy(np.float32), device=device),

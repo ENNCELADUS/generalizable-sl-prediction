@@ -418,6 +418,7 @@ def grid_genes(
     """``GRID_GENES`` genes of the rows ``at`` with a vector: one seeded draw."""
     u = model.gene_vectors()
     genes = torch.cat([pairs.a[at], pairs.b[at]]).unique()
+    genes = genes[(genes >= 0) & (genes < len(u) - 1)]
     genes = genes[u[genes].ne(0).any(dim=-1)].cpu().numpy()
     rng = np.random.default_rng(SEED)
     return np.sort(rng.choice(genes, min(GRID_GENES, len(genes)), replace=False))
@@ -440,7 +441,7 @@ def operator_record(
     """Of the operator form (module docstring; the design's A.1 to A.3, B.2, B.3)."""
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
-    line_of, u = pairs.line[at], model.gene_vectors()
+    line_of, u = pairs.line[at], pairs.vectors(model.gene_vectors())
     traced = NNsight(OperatorPass(model))
     readout = model.geneeffect_head["value"]
     scale = float(model.score_scale.exp())
@@ -756,7 +757,7 @@ def head_activations(
     predicted GeneEffect of the two genes."""
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
-    line_of, u = pairs.line[at], model.gene_vectors()
+    line_of, u = pairs.line[at], pairs.vectors(model.gene_vectors())
     reference = embedding.reference_line(model, data)
     names = ("v_a", "v_b", "r_a", "r_b", "cell", "flag", "score", "ge_a", "ge_b")
     out: dict[str, list[Tensor]] = {name: [] for name in names}
@@ -1003,7 +1004,7 @@ def line_record(
     tokens of the lines with every token."""
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
-    line_of, u = pairs.line[at], model.gene_vectors()
+    line_of, u = pairs.line[at], pairs.vectors(model.gene_vectors())
     width, k, t = model.width, model.programs, model.transition
     lines = sorted(set(line_of.tolist()))
     traced = NNsight(LinePass(model))
@@ -1335,7 +1336,7 @@ def source_record(
     encoder = model.gene_encoder
     names = list(encoder.projections)
     genes = torch.cat([pairs.a[at], pairs.b[at]]).unique()
-    genes = genes[genes >= 0]
+    genes = genes[(genes >= 0) & (genes < len(data.genes))]
     vectors = {n: getattr(model, f"vectors_{n}")[genes] for n in names}
     present = {n: getattr(model, f"present_{n}")[genes] for n in names}
     traced = NNsight(encoder)
@@ -1431,7 +1432,7 @@ def contrast_state_record(
     line_of = pairs.line[at]
     genes, place = torch.cat([pairs.a[at], pairs.b[at]]).unique(return_inverse=True)
     a, b = place.chunk(2)
-    p = model.gene_vectors()[genes][:, : model.width]
+    p = pairs.vectors(model.gene_vectors())[genes][:, : model.width]
     there = p.ne(0).any(dim=-1)
     adapter = model.fusion["adapter"]
     traced, rows = NNsight(ContrastPass(model)), Rows(len(at))
@@ -1592,7 +1593,7 @@ def grid_record(
     ``line_pair`` (the same two parts of what is left in each line)."""
     held = Held(data, config)
     at = torch.tensor(held.at, device=data.device)
-    u = model.gene_vectors()
+    u = pairs.vectors(model.gene_vectors())
     genes = grid_genes(model, pairs, at)
     first, second = np.triu_indices(len(genes), 1)
     a = torch.tensor(genes[first], device=data.device)

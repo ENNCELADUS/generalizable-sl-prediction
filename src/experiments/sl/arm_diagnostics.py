@@ -158,7 +158,9 @@ def row_draw(
     vectors: the training rows of a training line (``training_rows``), the rows of
     the genetic screens of a validation line."""
     rows = data.rows
-    known = (rows["a"].to_numpy() >= 0) & (rows["b"].to_numpy() >= 0)
+    known = rows["a"].between(0, len(data.genes) - 1).to_numpy() & (
+        rows["b"].to_numpy() >= 0
+    )
     keep = known & (
         training_rows(rows)
         | ((rows["split"] == "val") & (rows["condition"] == HEADLINE)).to_numpy()

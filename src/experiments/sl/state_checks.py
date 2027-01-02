@@ -112,7 +112,7 @@ def protocol_record(
     )
     genes, place = torch.cat([pairs.a[at], pairs.b[at]]).unique(return_inverse=True)
     a, b = place.chunk(2)
-    u = model.gene_vectors()
+    u = pairs.vectors(model.gene_vectors())
 
     def vectors(line: int) -> Tensor:
         tokens = embedding.one_line(model, data, line, None, None)
@@ -222,7 +222,7 @@ def contrast_record(
     genes, place = torch.cat([pairs.a[at], pairs.b[at]]).unique(return_inverse=True)
     a, b = place.chunk(2)
     width = model.width
-    p = model.gene_vectors()[genes][:, :width]
+    p = pairs.vectors(model.gene_vectors())[genes][:, :width]
     block = embedding.line_tokens(model, data, torch.tensor(lines), None, None)
     block = block._replace(
         reference=embedding.contrast_reference(
@@ -529,6 +529,10 @@ def bound_record(
     residual /= np.nanstd(residual[fit])
     rows = data.rows
     line = rows["line"].to_numpy()
+    # A composite or missing anchor has no measured single-gene residual.
+    residual = np.pad(
+        residual, ((0, 0), (0, len(pairs.anchors) + 1)), constant_values=np.nan
+    )
     r_a = residual[line, pairs.a.cpu().numpy()]
     r_b = residual[line, pairs.b.cpu().numpy()]
     terms = np.stack([-(r_a + r_b), r_a * r_b], axis=1)

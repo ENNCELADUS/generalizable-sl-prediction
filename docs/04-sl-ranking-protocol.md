@@ -1,6 +1,6 @@
 # Experiment Protocol: Held-Out-Cell-Line SL Ranking
 
-Living protocol, updated 2026-12-29. It holds the current method of **context-specific SL ranking in held-out
+Living protocol, updated 2027-01-02. It holds the current method of **context-specific SL ranking in held-out
 cell lines** under [the research blueprint](01-blueprint.md): objective (§1), metrics and test sets (§2), rules (§3),
 label ceilings (§4) and the default model (§26). Data documentation: [SL benchmark methods](data/sl-benchmark-methods.md) and [rationale](data/sl-benchmark-rationale.md). Commands:
 [runbook](../hpc/README.md).
@@ -31,15 +31,15 @@ generalises to **unseen cell lines** beyond pair identity, pan-essentiality, and
 
 ## 2. Metrics and test sets
 
-Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2026-12-12 (SL protocol §24; 8,101,917 rows in
-612 screens; labels SHA-256 `d67ddaf3…`; [methods and preprocessing](data/sl-benchmark-methods.md)), 113 eligible lines (76 train, 17 validation and 20 test). The
+Benchmark: `data/sl_studies/benchmark_v2/labels.parquet` as rebuilt on 2027-01-02 (8,101,882 rows in
+612 screens, labels SHA-256 `268edf40…`; [methods and preprocessing](data/sl-benchmark-methods.md)), 113 eligible lines (76 train, 17 validation and 20 test). The
 split of 2026-12-13 (`configs/benchmarks/cell_line_sl_split.json`, [methods §5](data/sl-benchmark-methods.md#5-cell-line-split)) puts every Perturb-seq line and its patient
-on the training side; do not compare validation or test scores across it or across the label rebuild of 2026-12-12.
+on the training side; do not compare validation or test scores across it or across the label rebuild of 2027-01-02.
 
 - **Ranking unit for all SL benchmark runs** (`ranking_unit: line_study`). Within a split, pool the labelled genetic rows of each (cell line, study) across screens and designs. Keep each observation. Require both classes after pooling. Compute the four metrics once per pool, average pools equally per line, then average lines equally. Use this rule for validation, controls and test. This includes two-stage baselines and rescoring. Keep earlier per-screen results separate. Recompute metrics from row scores before comparing models. A change in validation ranking can also change checkpoint selection.
 - **Four ranking metrics** (`src/experiments/sl/benchmark_baselines.py`)
   1. **Normalized AUPRC** (chance-corrected AUPRC): $(\mathrm{AUPRC} - \pi) / (1 - \pi)$, where $\pi$ is the ranking list's
-     positive rate (0 for random, 1 for perfect).
+     positive rate (0 for a tie across the list, 1 for perfect).
   2. **AUROC**.
   3. **Recall @ top 10%**: share of SL pairs in the top 10% of the ranking list, divided by $\min(\text{SL pairs}, \text{top 10\%})$
      so a perfect ranking always scores 1.
@@ -66,7 +66,13 @@ on the training side; do not compare validation or test scores across it or acro
 The preceding hierarchical metrics and the selection rules in §3 apply to Table I.
 For [Table II](../src/experiments/sl/pooled_pairs.py), use the original split and saved
 matched scores. Keep the basal input of each line. Use the exact Table I training
-rows, including the extra bulk training lines, to determine SL label exposure.
+mask on the archived rows for each fit. Only two-class genetic line and study pools,
+including eligible bulk training lines, establish SL exposure. Count eligibility, independent of sampler draws.
+Use `pooled_score` for Table II. Subtract the mean SL head logit for a fixed panel of up to 1,024
+unique combinatorial training pairs (sorted by gene indices, sample without replacement,
+random state 0) on the same line. In an anchor screen keep the anchor and use the same
+panel partners. No held-out observations enter the panel or set a scale. Report the
+raw logit separately as a diagnostic. Table I and selection always use the raw score.
 For validation, test and the descriptive test subset without measured GE, rank
 all genetic observations together within each of five pools. The [Table II display](../model-status.html#t2)
 uses only global seen and global new on test lines. The other pools remain in the diagnostic record.
@@ -141,8 +147,10 @@ Follows the [GeneEffect protocol rules](03-geneeffect-protocol.md#5-rules) plus 
   predictions is forbidden** (consumes the test line's distribution).
 - **Common universe and reporting.** Score all arms on one label-independent pair universe. For baseline adapters
   sharing `hpc/common/sl_common.py`, uncovered rows receive the median of covered held-out rows; models reading gene
-  order preserve the stored order (23% of rows have `gene_a > gene_b`). Report every test line; never drop a line after
-  inspecting its result.
+  order preserve the stored order (23% of rows have `gene_a > gene_b`). Require every gene in a genetic anchor to have an index. For a composite,
+  take the mean of its component vectors after encoding and keep one experimental label.
+  For pair identity, a study absent in training ties at the eligible training hit rate.
+  Report every test line. Never drop a line after inspecting its result.
 - **Pretraining exposure and scope.** Qualify results with Tx1-3B's Tahoe-100M pretraining exposure of held-out lines.
   A sigmoid output is a ranking score, not a calibrated probability; a single-gene GeneEffect result is not SL evidence.
 

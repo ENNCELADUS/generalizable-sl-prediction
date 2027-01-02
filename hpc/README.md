@@ -1603,31 +1603,18 @@ hpc/run.sh sl-arm-diagnostics-report configs/sl/arm_diagnostics.yaml --run-id ar
 
 ### Pooled SL scores (Table II)
 
-Run on CPU from a clean checkout. Use a new output directory. The scorer checks
-the archived row digest under `arm_diagnostics/arm_diagnostics/stack_lora_seed0`,
-the split and each run identity. It needs the original `embedding` folders for
-the 11 models in [the scorer](../src/experiments/sl/pooled_pairs.py) at seeds 0–2.
-Use the original line-specific predictions. Training and Table I selection do not change.
+Run on CPU in a new output directory. The scorer checks the current labels, split,
+archived rows, training count and matched score digests for all three seeds.
+The unified fits save `rows.parquet` and the raw and training-panel scores together
+in `scores/embedding.parquet`. The first arm is the paired AUROC reference.
 
 ```bash
 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.pooled_pairs \
-    --root outputs/sl --out outputs/sl/pooled_pairs/v1
+    --root outputs/sl --out outputs/sl/pooled_pairs/default --unified unified_u1
 ```
 
-Check `manifest.json` for completion. The run writes the observation masks,
-coverage by pool and screen, seed scores, means, sample SDs, paired AUROC
-intervals and the scores inside each screen with both classes (`screens.csv`).
+Check `manifest.json`, `coverage.csv`, `seeds.csv`, `scores.csv` and `screens.csv`.
 See [pool definitions](../docs/04-sl-ranking-protocol.md#table-ii-pooled-pair-diagnostic).
-
-To score arms of the unified study, name them. The run reads
-`unified/<arm>_seed{0,1,2}/scores/embedding.parquet`; the first arm is the reference
-of the paired AUROC differences. It takes less than one minute for two arms.
-
-```bash
-OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv-tx1/bin/python -m src.experiments.sl.pooled_pairs \
-    --root outputs/sl --out outputs/sl/pooled_pairs/unified_decoupled_mlp \
-    --unified unified_u1 unified_u1_decoupled_mlp
-```
 
 ### Deferred pair-holdout feasibility study
 

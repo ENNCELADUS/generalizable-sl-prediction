@@ -13,11 +13,11 @@ sampler_seed: 42
 bootstrap: 1000
 # the labels before the model's filters (SL protocol §24) and the split's sides
 benchmark:
-  rows: 8101917
+  rows: 8101882
   screens: 612
   lines: 135
   val_lines: 17
-  test_lines: 16
+  test_lines: 20
 studies:
   asymmetric_soft_target:
     low: 0.25

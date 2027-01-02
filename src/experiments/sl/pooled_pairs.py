@@ -20,26 +20,14 @@ from src.experiments.sl.benchmark_baselines import (
     TOP,
     positive_ranks,
     strata,
+    study_lists,
 )
-from src.experiments.sl.conditional import KEYS
+from src.experiments.sl.conditional import KEYS, training_rows
 
 SPLIT = Path("configs/benchmarks/cell_line_sl_split.json")
 SPLIT_SHA = "2b059c375ce46584e0bf76dec6a8f1c9529bfba821ade004913dfdb4dd1abfa9"
 GROUP_SHA = "328afe798a9e85cc0a6e7a56bb3702edaa85db0c8101e7b730e32db45bab6a0c"
-ROWS_SHA = "36bb92a8969437a3ca7bdddcf3448a089d3b29c01d57f173d31312a35bf31cdf"
-ARMS = {
-    "stack_lora": "Sum + adapter",
-    "ge_linear": "Linear + adapter",
-    "ge_mlp": "MLP + adapter",
-    "ge_mlp_multiplicative": "Multiplicative",
-    "ge_mlp_film": "FiLM",
-    "ge_mlp_residual": "Residual GE",
-    "ge_mlp_mean_residual": "Mean + residual GE",
-    "ge_mlp_width512": "Width 512",
-    "ge_mlp_width768": "Width 768",
-    "ge_mlp_joint_sl_only": "SL alone",
-    "ge_mlp_joint_ge_0p1": "GE weight 0.1",
-}
+LABELS_SHA = "268edf40fefb19709c63d4a97dca4e517313fc38be3a5f31e26d2305c34b1fdd"
 POOLS = ["all", "study_seen", "study_new", "global_seen", "global_new"]
 VALUES = ["auprc", *METRICS, "four_metric_mean"]
 
@@ -51,7 +39,7 @@ def digest(path):
 
 def benchmark(rows):
     """Retain every genetic observation, including repeats and single-class screens."""
-    training = rows[rows.split == "train"]
+    training = rows[training_rows(study_lists(rows))]
     held = rows[rows.split.isin(["val", "test"]) & (rows.condition == HEADLINE)].copy()
     group = strata(training, held)
     held["study_seen"] = np.isin(group, ["seen_agree", "seen_flip"])
@@ -137,16 +125,16 @@ def screens(held, idx):
     }
 
 
-def aligned(path, held):
+def aligned(path, held, column="score"):
     scores = pd.read_parquet(
         path,
-        columns=[*KEYS, "score"],
+        columns=[*KEYS, column],
         filters=[("model_id", "in", held.model_id.unique().tolist())],
     )
     index = pd.MultiIndex.from_frame(held[KEYS])
     values = (
-        scores.set_index(KEYS, verify_integrity=True)
-        .score.reindex(index)
+        scores.set_index(KEYS, verify_integrity=True)[column]
+        .reindex(index)
         .to_numpy(float)
     )
     if not np.isfinite(values).all():
@@ -154,20 +142,20 @@ def aligned(path, held):
     return values
 
 
-def run(root, out, unified=()):
-    """Score the 11 embedding models, or the named arms of the unified study."""
-    kind = "unified" if unified else "embedding"
-    arms = {arm: arm for arm in unified} or ARMS
+def run(root, out, unified):
+    """Read the exact benchmark and scores saved by the three unified fits."""
+    arms = {arm: arm for arm in unified}
     start = datetime.now(timezone.utc).isoformat()
-    source = root / "arm_diagnostics/arm_diagnostics/stack_lora_seed0/rows.parquet"
-    if (
-        digest(SPLIT) != SPLIT_SHA
-        or digest(SPLIT.with_suffix(".csv")) != GROUP_SHA
-        or digest(source) != ROWS_SHA
-    ):
-        raise ValueError("Table II requires the 2026-12-13 split and its archived rows")
+    source = root / "unified" / f"{unified[0]}_seed0" / "rows.parquet"
+    if digest(SPLIT) != SPLIT_SHA or digest(SPLIT.with_suffix(".csv")) != GROUP_SHA:
+        raise ValueError("Table II requires the reviewed 2026-12-13 split")
+    rows_sha = digest(source)
+    labels_sha = digest(Path("data/sl_studies/benchmark_v2/labels.parquet"))
+    if labels_sha != LABELS_SHA:
+        raise ValueError("Table II requires the 2027-01-02 label rebuild")
     rows = pd.read_parquet(source)
     counts = rows.groupby("split").size().to_dict()
+    fit_count = int(training_rows(study_lists(rows)).sum())
     held = benchmark(rows)
     del rows
     side = pd.read_csv(SPLIT.with_suffix(".csv"))
@@ -222,12 +210,8 @@ def run(root, out, unified=()):
     blocks = {key: {} for key in partitions}
     for arm in arms:
         for seed in range(3):
-            rid = (
-                f"cm_mis_seed{seed}_trial17"
-                if arm == "stack_lora"
-                else f"{arm}_seed{seed}"
-            )
-            folder = root / kind / rid
+            rid = f"{arm}_seed{seed}"
+            folder = root / "unified" / rid
             m = json.loads((folder / "metrics.json").read_text())
             cfg = json.loads((folder / "run_config.json").read_text())["config"]
             if (
@@ -235,12 +219,19 @@ def run(root, out, unified=()):
                 or m.get("validation_only")
                 or cfg["seed"] != seed
                 or m["provenance"]["split_sha256"] != SPLIT_SHA
+                or cfg["ranking_unit"] != "line_study"
+                or m["provenance"]["labels_sha256"] != labels_sha
+                or m["counts"]["training_rows"] != fit_count
+                or m["provenance"]["files"]["rows.parquet"] != rows_sha
+                or digest(folder / "rows.parquet") != rows_sha
                 or not cfg["bulk_training_lines"]
                 or any(m["counts"]["rows"][s] != n for s, n in counts.items())
             ):
                 raise ValueError(f"Run or split mismatch in {rid}")
             path = folder / "scores/embedding.parquet"
-            pred = aligned(path, held)
+            if digest(path) != m["provenance"]["files"]["scores/embedding.parquet"]:
+                raise ValueError(f"Score digest mismatch in {rid}")
+            pred = aligned(path, held, "pooled_score")
             sources.append(dict(run=rid, sha256=digest(path), **m["provenance"]))
             for key, idx in partitions.items():
                 side_name, pool = key
@@ -287,7 +278,10 @@ def run(root, out, unified=()):
             git=subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], text=True
             ).strip(),
-            rows_sha256=ROWS_SHA,
+            rows_sha256=rows_sha,
+            labels_sha256=labels_sha,
+            training_rows=fit_count,
+            score_column="pooled_score",
             split_sha256=SPLIT_SHA,
             counts=counts,
             models=arms,
@@ -304,7 +298,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--unified",
         nargs="+",
-        default=(),
+        default=["unified_u1"],
         metavar="ARM",
         help="score these arms of the unified study; the first is the reference",
     )

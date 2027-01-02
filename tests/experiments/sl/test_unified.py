@@ -1444,3 +1444,32 @@ def test_the_line_contrast_configs_are_the_encoder_config_but_for_the_contrast()
         }
         for key in set(base) - {"unified", "model"}:
             assert config[key] == base[key]
+
+
+@pytest.mark.parametrize("arm", ["u1", "op"])
+def test_composite_anchor_uses_both_genes_and_keeps_a_single_label(arm):
+    config, data, model, pairs, _ = built(arm)
+    pairs.anchors = ((1, 2),)
+    u = model.gene_vectors().detach().requires_grad_()
+    v = pairs.vectors(u)
+    assert torch.equal(v[-1], u[-1])
+    assert torch.allclose(v[-2], (u[1] + u[2]) / 2)
+    v[-2].sum().backward()
+    assert torch.all(u.grad[1:3] == 0.5)
+    assert not u.grad[-1].any()
+    pairs.a[0] = len(data.genes)
+    actual = embedding.pair_scores(model, data, pairs, np.array([0]), config)
+    assert actual.shape == (1,) and np.isfinite(actual).all()
+
+
+def test_pooled_reference_removes_offsets_without_held_labels():
+    config, data, model, pairs, _ = built("u1")
+    every = np.arange(len(data.rows))
+    scores = embedding.pair_scores(model, data, pairs, every, config)
+    baseline = unified.pooled_scores(model, data, pairs, scores)
+    held = data.rows.split.ne("train")
+    data.rows.loc[held, "label"] = 1 - data.rows.loc[held, "label"]
+    raw = model.head_score
+    model.head_score = lambda *args, **kwargs: raw(*args, **kwargs) + 12
+    shifted = unified.pooled_scores(model, data, pairs, scores + 12)
+    np.testing.assert_allclose(shifted[held], baseline[held], atol=2e-6)
